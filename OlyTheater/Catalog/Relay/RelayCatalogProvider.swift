@@ -1,0 +1,180 @@
+import Foundation
+
+/// 通过 OlyTheaterRelay 提供的完整全球电影/剧集目录实现
+nonisolated final class RelayCatalogProvider: CatalogProvider {
+  private let client: RelayCatalogClient
+  private let languageCode: String
+
+  init(
+    client: RelayCatalogClient,
+    languageCode: String = RelayRequestSigner.normalizedLanguageCode()
+  ) {
+    self.client = client
+    self.languageCode = RelayRequestSigner.normalizedLanguageCode(languageCode)
+  }
+
+  func fetchTrending(
+    kind: MediaKind? = nil,
+    timeWindow: String = "week",
+    page: Int = 1
+  ) async throws -> PagedMediaResult {
+    let typeSegment = kind?.rawValue ?? "all"
+    let window = (timeWindow == "day" || timeWindow == "week") ? timeWindow : "week"
+    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+      tmdbPath: "/trending/\(typeSegment)/\(window)",
+      queryItems: [
+        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "page", value: String(max(page, 1))),
+      ],
+      cacheTTL: 600
+    )
+    return PagedMediaResult(
+      page: dto.page,
+      totalPages: dto.totalPages,
+      totalResults: dto.totalResults,
+      items: dto.results.compactMap { $0.toDomain(defaultKind: kind) }
+    )
+  }
+
+  func fetchMovieList(category: String, page: Int = 1) async throws -> PagedMediaResult {
+    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+      tmdbPath: "/movie/\(category)",
+      queryItems: [
+        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "page", value: String(max(page, 1))),
+      ],
+      cacheTTL: 900
+    )
+    return PagedMediaResult(
+      page: dto.page,
+      totalPages: dto.totalPages,
+      totalResults: dto.totalResults,
+      items: dto.results.compactMap { $0.toDomain(defaultKind: .movie) }
+    )
+  }
+
+  func fetchTVList(category: String, page: Int = 1) async throws -> PagedMediaResult {
+    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+      tmdbPath: "/tv/\(category)",
+      queryItems: [
+        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "page", value: String(max(page, 1))),
+      ],
+      cacheTTL: 900
+    )
+    return PagedMediaResult(
+      page: dto.page,
+      totalPages: dto.totalPages,
+      totalResults: dto.totalResults,
+      items: dto.results.compactMap { $0.toDomain(defaultKind: .tv) }
+    )
+  }
+
+  func discover(_ filter: DiscoverFilter) async throws -> PagedMediaResult {
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "language", value: languageCode),
+      URLQueryItem(name: "page", value: String(min(max(filter.page, 1), 500))),
+      URLQueryItem(name: "sort_by", value: filter.sortBy),
+    ]
+    if !filter.genreIDs.isEmpty {
+      let sortedGenres = filter.genreIDs.sorted().map(String.init).joined(separator: ",")
+      items.append(URLQueryItem(name: "with_genres", value: sortedGenres))
+    }
+    if let year = filter.year {
+      let key = filter.kind == .movie ? "primary_release_year" : "first_air_date_year"
+      items.append(URLQueryItem(name: key, value: String(year)))
+    }
+    if let minVote = filter.minVoteAverage, minVote > 0 {
+      items.append(URLQueryItem(name: "vote_average.gte", value: String(format: "%.1f", minVote)))
+      items.append(URLQueryItem(name: "vote_count.gte", value: "50"))
+    }
+
+    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+      tmdbPath: "/discover/\(filter.kind.rawValue)",
+      queryItems: items,
+      cacheTTL: 600
+    )
+    return PagedMediaResult(
+      page: dto.page,
+      totalPages: dto.totalPages,
+      totalResults: dto.totalResults,
+      items: dto.results.compactMap { $0.toDomain(defaultKind: filter.kind) }
+    )
+  }
+
+  func fetchDetail(for id: CanonicalMediaID) async throws -> MediaDetail {
+    let queryItems = [
+      URLQueryItem(name: "language", value: languageCode),
+      URLQueryItem(name: "append_to_response", value: "credits,external_ids,images,recommendations"),
+      URLQueryItem(name: "include_image_language", value: "\(String(languageCode.prefix(2))),en,null"),
+    ]
+    switch id.kind {
+    case .movie:
+      let dto: TMDBMovieDetailDTO = try await client.getJSON(
+        tmdbPath: "/movie/\(id.tmdbID)",
+        queryItems: queryItems,
+        cacheTTL: 1800
+      )
+      return dto.toDomain(preferredLanguage: languageCode)
+    case .tv:
+      let dto: TMDBTVDetailDTO = try await client.getJSON(
+        tmdbPath: "/tv/\(id.tmdbID)",
+        queryItems: queryItems,
+        cacheTTL: 1800
+      )
+      return dto.toDomain(preferredLanguage: languageCode)
+    }
+  }
+
+  func fetchSeasonDetail(tvID: Int, seasonNumber: Int) async throws -> SeasonDetail {
+    let dto: TMDBSeasonDetailDTO = try await client.getJSON(
+      tmdbPath: "/tv/\(tvID)/season/\(seasonNumber)",
+      queryItems: [URLQueryItem(name: "language", value: languageCode)],
+      cacheTTL: 1800
+    )
+    return dto.toDomain()
+  }
+
+  func fetchPersonDetail(personID: Int) async throws -> PersonDetail {
+    let dto: TMDBPersonDetailDTO = try await client.getJSON(
+      tmdbPath: "/person/\(personID)",
+      queryItems: [
+        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "append_to_response", value: "combined_credits"),
+      ],
+      cacheTTL: 1800
+    )
+    return dto.toDomain()
+  }
+
+  func fetchGenres(kind: MediaKind) async throws -> [MediaGenre] {
+    let dto: TMDBGenreListDTO = try await client.getJSON(
+      tmdbPath: "/genre/\(kind.rawValue)/list",
+      queryItems: [URLQueryItem(name: "language", value: languageCode)],
+      cacheTTL: 86_400
+    )
+    return dto.genres.map { $0.toDomain() }
+  }
+
+  func search(query: String, page: Int = 1) async throws -> PagedMediaResult {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      return PagedMediaResult(page: 1, totalPages: 0, totalResults: 0, items: [])
+    }
+    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+      tmdbPath: "/search/multi",
+      queryItems: [
+        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "page", value: String(max(page, 1))),
+        URLQueryItem(name: "query", value: trimmed),
+      ],
+      cacheTTL: 300
+    )
+    return PagedMediaResult(
+      page: dto.page,
+      totalPages: dto.totalPages,
+      totalResults: dto.totalResults,
+      items: dto.results.compactMap { $0.toDomain(defaultKind: nil) }
+    )
+  }
+}

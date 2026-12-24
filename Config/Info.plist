@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>OlyRelayBaseURL</key>
+	<string>$(OLY_RELAY_BASE_URL)</string>
+	<key>OlyRelaySigningKeyID</key>
+	<string>$(OLY_RELAY_SIGNING_KEY_ID)</string>
+	<key>OlyRelaySigningSecret</key>
+	<string>$(OLY_RELAY_SIGNING_SECRET)</string>
+</dict>
+</plist>

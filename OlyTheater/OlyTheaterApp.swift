@@ -1,32 +1,32 @@
-//
-//  OlyTheaterApp.swift
-//  OlyTheater
-//
-//  Created by Angelo on 12/24/26.
-//
-
 import SwiftData
 import SwiftUI
 
 @main
 struct OlyTheaterApp: App {
-  var sharedModelContainer: ModelContainer = {
-    let schema = Schema([
-      Item.self,
-    ])
-    let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+  private let container: AppContainer
 
+  init() {
+    let modelContainer: ModelContainer
     do {
-      return try ModelContainer(for: schema, configurations: [modelConfiguration])
+      modelContainer = try PersistenceStore.makeContainer()
     } catch {
-      fatalError("Could not create ModelContainer: \(error)")
+      fatalError("Could not initialize OlyTheater ModelContainer: \(error)")
     }
-  }()
+    self.container = AppContainer(modelContainer: modelContainer)
+  }
 
   var body: some Scene {
     WindowGroup {
       ContentView()
+        .environment(container)
     }
-    .modelContainer(sharedModelContainer)
+    .modelContainer(container.modelContainer)
+
+    #if os(macOS)
+    Settings {
+      SettingsWindowView()
+        .environment(container)
+    }
+    #endif
   }
 }

@@ -1,82 +1,94 @@
-//
-//  ContentView.swift
-//  OlyTheater
-//
-//  Created by Angelo on 12/24/26.
-//
-
-import SwiftData
 import SwiftUI
 
+enum SidebarSection: String, CaseIterable, Identifiable {
+  case home
+  case movies
+  case tvShows
+  case lists
+  case search
+  case sources
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .home: "Home"
+    case .movies: "Movies"
+    case .tvShows: "TV Shows"
+    case .lists: "Watchlist"
+    case .search: "Search"
+    case .sources: "Sources"
+    }
+  }
+
+  var systemImage: String {
+    switch self {
+    case .home: "sparkles.tv"
+    case .movies: "film"
+    case .tvShows: "tv"
+    case .lists: "bookmark"
+    case .search: "magnifyingglass"
+    case .sources: "server.rack"
+    }
+  }
+}
+
+enum CatalogRoute: Hashable {
+  case media(CanonicalMediaID)
+  case person(Int)
+}
+
 struct ContentView: View {
-  @Environment(\.modelContext) private var modelContext
-  @Query private var items: [Item]
+  @State private var selection: SidebarSection? = .home
+  @State private var path = NavigationPath()
 
   var body: some View {
-    NavigationViewWrapper {
-      List {
-        ForEach(items) { item in
-          NavigationLink {
-            Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-          } label: {
-            Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
-          }
-        }
-        .onDelete(perform: deleteItems)
-      }
-#if os(macOS)
-      .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-#endif
-      .toolbar {
-#if os(iOS)
-        ToolbarItem(placement: .navigationBarTrailing) {
-          EditButton()
-        }
-#endif
-        ToolbarItem {
-          Button(action: addItem) {
-            Label("Add Item", systemImage: "plus")
-          }
-        }
-      }
-    }
-  }
-
-  private func addItem() {
-    withAnimation {
-      let newItem = Item(timestamp: Date())
-      modelContext.insert(newItem)
-    }
-  }
-
-  private func deleteItems(offsets: IndexSet) {
-    withAnimation {
-      for index in offsets {
-        modelContext.delete(items[index])
-      }
-    }
-  }
-}
-
-private struct NavigationViewWrapper<Content: View>: View {
-  let content: () -> Content
-
-  var body: some View {
-#if os(macOS)
     NavigationSplitView {
-      content()
+      List(SidebarSection.allCases, selection: $selection) { section in
+        Label(section.title, systemImage: section.systemImage)
+          .tag(section)
+      }
+      .navigationSplitViewColumnWidth(min: 180, ideal: 210)
     } detail: {
-      Text("Select an item")
+      NavigationStack(path: $path) {
+        rootView(for: selection ?? .home)
+          .navigationDestination(for: CatalogRoute.self) { route in
+            switch route {
+            case let .media(mediaID):
+              MediaDetailView(
+                mediaID: mediaID,
+                onSelectMedia: { path.append(CatalogRoute.media($0)) },
+                onSelectPerson: { path.append(CatalogRoute.person($0)) }
+              )
+            case let .person(personID):
+              PersonDetailView(
+                personID: personID,
+                onSelectMedia: { path.append(CatalogRoute.media($0)) }
+              )
+            }
+          }
+      }
     }
-#else
-    NavigationStack {
-      content()
+    .onChange(of: selection) {
+      path = NavigationPath()
     }
-#endif
   }
-}
 
-#Preview {
-  ContentView()
-    .modelContainer(for: Item.self, inMemory: true)
+  @ViewBuilder
+  private func rootView(for section: SidebarSection) -> some View {
+    switch section {
+    case .home:
+      HomeView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+    case .movies:
+      DiscoverGridView(kind: .movie, onSelectMedia: { path.append(CatalogRoute.media($0)) })
+    case .tvShows:
+      DiscoverGridView(kind: .tv, onSelectMedia: { path.append(CatalogRoute.media($0)) })
+    case .search:
+      GlobalSearchView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+    case .lists:
+      WatchlistView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+    case .sources:
+      SourcesManagementView()
+    }
+  }
 }

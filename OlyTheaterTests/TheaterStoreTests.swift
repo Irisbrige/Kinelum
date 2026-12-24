@@ -1,0 +1,128 @@
+import Foundation
+@testable import OlyTheater
+import SwiftData
+import Testing
+
+@Suite(.serialized)
+@MainActor
+struct TheaterStoreTests {
+  private struct Harness {
+    let store: TheaterStore
+    let container: ModelContainer
+  }
+
+  private func makeStore() throws -> Harness {
+    let container = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let store = TheaterStore(modelContext: container.mainContext, vault: vault)
+    return Harness(store: store, container: container)
+  }
+
+  @Test func savesSourcesWithEncryptedSecretsAndOrdersByPriority() async throws {
+    let harness = try makeStore()
+    let store = harness.store
+    let embyA = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Secondary Emby",
+      baseURL: try #require(URL(string: "https://emby-b.example.com")),
+      isEnabled: true,
+      priority: 2,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: ["lib-1"]
+    )
+    let embyB = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Primary Emby",
+      baseURL: try #require(URL(string: "https://emby-a.example.com")),
+      isEnabled: true,
+      priority: 1,
+      syncWatchProgress: true,
+      enablePlayableIndex: true,
+      includedLibraryIDs: []
+    )
+
+    try await store.saveSource(config: embyA, secret: MediaSourceSecret(accessToken: "token-b"))
+    try await store.saveSource(config: embyB, secret: MediaSourceSecret(accessToken: "token-a", userID: "u1"))
+
+    let sources = try store.fetchSources()
+    #expect(sources.map(\.displayName) == ["Primary Emby", "Secondary Emby"])
+
+    let secretA = try await store.loadSecret(for: embyB.id)
+    #expect(secretA?.accessToken == "token-a")
+    #expect(secretA?.userID == "u1")
+
+    try store.deleteSource(id: embyA.id)
+    #expect(try store.fetchSources().count == 1)
+  }
+
+  @Test func crossSourceUnifiedWatchProgressAndWatchedThreshold() throws {
+    let harness = try makeStore()
+    let store = harness.store
+    let movieID = CanonicalMediaID(kind: .movie, tmdbID: 693134)
+    let sourceA = UUID()
+    let sourceB = UUID()
+
+    // 在 Emby A 观看到 40%
+    let p1 = try store.upsertProgress(
+      canonicalID: movieID,
+      positionSeconds: 4000,
+      durationSeconds: 10000,
+      sourceID: sourceA
+    )
+    #expect(!p1.isWatched)
+    #expect(p1.positionSeconds == 4000)
+    #expect(p1.lastSourceID == sourceA)
+
+    // 切到 Emby B 继续看到 92%，触发已看并归零断点
+    let p2 = try store.upsertProgress(
+      canonicalID: movieID,
+      positionSeconds: 9200,
+      durationSeconds: 10000,
+      sourceID: sourceB
+    )
+    #expect(p2.isWatched)
+    #expect(p2.positionSeconds == 0)
+    #expect(p2.lastSourceID == sourceB)
+
+    // 已看影片不再出现在继续观看列表
+    #expect(try store.continueWatchingItems().isEmpty)
+  }
+
+  @Test func episodeProgressKeysAndPlayableIndexAreIsolated() throws {
+    let harness = try makeStore()
+    let store = harness.store
+    let showID = CanonicalMediaID(kind: .tv, tmdbID: 1399)
+    let sourceID = UUID()
+
+    _ = try store.upsertProgress(
+      canonicalID: showID,
+      season: 1,
+      episode: 1,
+      positionSeconds: 600,
+      durationSeconds: 3000,
+      sourceID: sourceID
+    )
+    _ = try store.upsertProgress(
+      canonicalID: showID,
+      season: 1,
+      episode: 2,
+      positionSeconds: 1200,
+      durationSeconds: 3000,
+      sourceID: sourceID
+    )
+
+    let ep1 = try store.progress(for: showID, season: 1, episode: 1)
+    let ep2 = try store.progress(for: showID, season: 1, episode: 2)
+    #expect(ep1?.positionSeconds == 600)
+    #expect(ep2?.positionSeconds == 1200)
+
+    try store.replacePlayableIndex(for: sourceID, canonicalKeys: [showID.storageKey])
+    #expect(try store.playableSourceIDs(for: showID) == [sourceID])
+  }
+}
