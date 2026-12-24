@@ -106,6 +106,15 @@ final class TheaterStore {
     return try modelContext.fetch(descriptor).first?.toValue()
   }
 
+  func allProgress(for canonicalID: CanonicalMediaID) throws -> [WatchProgress] {
+    let key = canonicalID.storageKey
+    let descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.canonicalKey == key },
+      sortBy: [SortDescriptor(\WatchProgressRecord.lastPlayedAt, order: .reverse)]
+    )
+    return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
   @discardableResult
   func upsertProgress(
     canonicalID: CanonicalMediaID,
@@ -114,6 +123,10 @@ final class TheaterStore {
     positionSeconds: TimeInterval,
     durationSeconds: TimeInterval,
     sourceID: UUID?,
+    titleSnapshot: String? = nil,
+    episodeTitleSnapshot: String? = nil,
+    backdropPathSnapshot: String? = nil,
+    posterPathSnapshot: String? = nil,
     watchedThreshold: Double = 0.90,
     playedAt: Date = .now
   ) throws -> WatchProgress {
@@ -139,6 +152,18 @@ final class TheaterStore {
       if let sourceID {
         existing.lastSourceID = sourceID
       }
+      if let titleSnapshot, !titleSnapshot.isEmpty {
+        existing.titleSnapshot = titleSnapshot
+      }
+      if let episodeTitleSnapshot, !episodeTitleSnapshot.isEmpty {
+        existing.episodeTitleSnapshot = episodeTitleSnapshot
+      }
+      if let backdropPathSnapshot, !backdropPathSnapshot.isEmpty {
+        existing.backdropPathSnapshot = backdropPathSnapshot
+      }
+      if let posterPathSnapshot, !posterPathSnapshot.isEmpty {
+        existing.posterPathSnapshot = posterPathSnapshot
+      }
       existing.lastPlayedAt = playedAt
       existing.updatedAt = .now
       record = existing
@@ -151,6 +176,10 @@ final class TheaterStore {
         durationSeconds: clampedDuration,
         isWatched: reachedEnd,
         lastSourceID: sourceID,
+        titleSnapshot: titleSnapshot,
+        episodeTitleSnapshot: episodeTitleSnapshot,
+        backdropPathSnapshot: backdropPathSnapshot,
+        posterPathSnapshot: posterPathSnapshot,
         lastPlayedAt: playedAt
       )
       modelContext.insert(created)

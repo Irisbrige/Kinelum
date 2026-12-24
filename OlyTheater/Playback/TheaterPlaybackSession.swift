@@ -57,6 +57,7 @@ final class TheaterPlaybackSession {
   var upNextEpisode: EpisodeDetail?
   var upNextCountdownSeconds: Int?
   var isUpNextDismissed: Bool = false
+  var activeIntroRange: ClosedRange<TimeInterval>?
   var state: PlaybackState = .idle
   var currentTime: TimeInterval = 0
   var duration: TimeInterval = 0
@@ -78,6 +79,11 @@ final class TheaterPlaybackSession {
   var isSwitchingSource: Bool = false
   var errorMessage: String?
 
+  private var isPointerInsideWindow: Bool = true
+  private var isHoveringControls: Bool = false
+  private var isInteractingWithControls: Bool = false
+  private var isEpisodeSidebarOpen: Bool = false
+
   var displayTitle: String {
     if let s = currentSeasonNumber, let e = currentEpisodeNumber {
       let epSuffix = currentEpisodeTitle.map { " · \($0)" } ?? ""
@@ -93,6 +99,15 @@ final class TheaterPlaybackSession {
 
   var backupStreams: [ResolvedStream] {
     availableStreams.filter { $0.id != activeStream.id }
+  }
+
+  /// 当前播放时间位于片头区间时，返回可一键跳转的片头结束时间点
+  var activeSkipIntroTarget: TimeInterval? {
+    guard let range = activeIntroRange,
+          currentTime >= range.lowerBound,
+          currentTime < range.upperBound - 1.5
+    else { return nil }
+    return range.upperBound
   }
 
   private let container: AppContainer
@@ -184,6 +199,11 @@ final class TheaterPlaybackSession {
     await loadStream(targetStream, startTime: resumeAt, autoPlay: true)
   }
 
+  func skipIntro() async {
+    guard let target = activeSkipIntroTarget else { return }
+    await seek(to: target, precise: true)
+  }
+
   func cancelUpNext() {
     upNextTask?.cancel()
     upNextTask = nil
@@ -240,14 +260,22 @@ final class TheaterPlaybackSession {
     let clamped = min(max(newVolume, 0), 1)
     volume = clamped
     engine.setVolume(clamped)
-    if clamped > 0, isMuted {
+    if clamped > 0.001, isMuted {
       isMuted = false
       engine.setMuted(false)
+    } else if clamped <= 0.001, !isMuted {
+      isMuted = true
+      engine.setMuted(true)
     }
+    notifyUserActivity()
   }
 
   func toggleMute() {
     isMuted.toggle()
+    if !isMuted, volume <= 0.001 {
+      volume = 0.5
+      engine.setVolume(0.5)
+    }
     engine.setMuted(isMuted)
     notifyUserActivity()
   }
@@ -294,10 +322,68 @@ final class TheaterPlaybackSession {
 
   func notifyUserActivity() {
     isChromeVisible = true
+    scheduleChromeAutoHide(after: 2.0)
+  }
+
+  func handlePointerHoverChanged(_ inside: Bool) {
+    isPointerInsideWindow = inside
+    if inside {
+      notifyUserActivity()
+    } else {
+      isHoveringControls = false
+      scheduleChromeAutoHide(after: 0.22)
+    }
+  }
+
+  func setControlsHovering(_ hovering: Bool) {
+    isHoveringControls = hovering
+    if hovering {
+      isChromeVisible = true
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.4 : 0.22)
+    }
+  }
+
+  func setInteractingWithControls(_ interacting: Bool) {
+    isInteractingWithControls = interacting
+    if interacting {
+      isChromeVisible = true
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.6 : 0.22)
+    }
+  }
+
+  func setEpisodeSidebarOpen(_ open: Bool) {
+    isEpisodeSidebarOpen = open
+    if open {
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.6 : 0.22)
+    }
+  }
+
+  private func scheduleChromeAutoHide(after delay: TimeInterval) {
     chromeHideTask?.cancel()
+    chromeHideTask = nil
+    guard state == .playing,
+          !isHoveringControls,
+          !isInteractingWithControls,
+          !isEpisodeSidebarOpen
+    else { return }
     chromeHideTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(3.0))
-      guard !Task.isCancelled, let self, self.state == .playing else { return }
+      try? await Task.sleep(for: .milliseconds(Int((delay * 1000).rounded())))
+      guard !Task.isCancelled,
+            let self,
+            self.state == .playing,
+            !self.isHoveringControls,
+            !self.isInteractingWithControls,
+            !self.isEpisodeSidebarOpen
+      else { return }
       self.isChromeVisible = false
     }
   }
@@ -361,6 +447,7 @@ final class TheaterPlaybackSession {
       activeSourceConfig = config
       activeSourceSecret = secret
       externalSubtitles = ticket.externalSubtitles
+      activeIntroRange = ticket.introRange
 
       playbackLogger.info(
         "Loading stream \(stream.sourceName, privacy: .public) / \(stream.displayLabel, privacy: .public) at \(startTime ?? 0, privacy: .public)s"
@@ -377,6 +464,9 @@ final class TheaterPlaybackSession {
       selectedAudioTrackID = engine.selectedAudioTrackID
       embeddedSubtitleTracks = engine.embeddedSubtitleTracks
       selectedEmbeddedSubtitleTrackID = engine.selectedEmbeddedSubtitleTrackID
+      if activeIntroRange == nil {
+        activeIntroRange = Self.detectIntroRange(from: engine.chapters)
+      }
 
       if autoPlay {
         engine.play()
@@ -399,8 +489,18 @@ final class TheaterPlaybackSession {
       guard let self else { return }
       self.state = newState
       self.container.sleepAssertionManager.setSession(self.id, isPlaying: newState.isActivePlayback)
-      if case let .failed(err) = newState {
+      switch newState {
+      case let .failed(err):
         self.errorMessage = err.localizedMessage
+      case .loading, .ready:
+        self.errorMessage = nil
+      case .playing:
+        self.errorMessage = nil
+        self.scheduleChromeAutoHide(after: self.isPointerInsideWindow ? 2.0 : 0.22)
+      case .idle, .paused, .ended:
+        self.chromeHideTask?.cancel()
+        self.chromeHideTask = nil
+        self.isChromeVisible = true
       }
     }
     engine.onTimeUpdate = { [weak self] time in
@@ -430,6 +530,10 @@ final class TheaterPlaybackSession {
 
   private func evaluateUpNextTrigger(at time: TimeInterval) {
     guard duration > 60, !isUpNextDismissed, upNextEpisode == nil else { return }
+    if let creditsStart = activeTicket?.creditsStart, creditsStart > 30, time >= creditsStart {
+      triggerUpNextIfEligible(countdownSeconds: 10)
+      return
+    }
     let remaining = duration - time
     if remaining <= 20 && remaining > 0 {
       triggerUpNextIfEligible(countdownSeconds: 10)
@@ -469,8 +573,24 @@ final class TheaterPlaybackSession {
       episode: currentEpisodeNumber,
       positionSeconds: currentTime,
       durationSeconds: duration,
-      sourceID: activeStream.sourceID
+      sourceID: activeStream.sourceID,
+      titleSnapshot: launchRequest.media.title,
+      episodeTitleSnapshot: currentEpisodeTitle,
+      backdropPathSnapshot: launchRequest.media.backdropPath,
+      posterPathSnapshot: launchRequest.media.posterPath
     )
+  }
+
+  nonisolated static func detectIntroRange(from chapters: [ChapterMark]) -> ClosedRange<TimeInterval>? {
+    for chapter in chapters {
+      let lower = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if lower == "intro" || lower == "opening" || lower == "op" || lower.contains("opening credits") || lower.contains("片头") {
+        if chapter.endTime > chapter.startTime + 5 && (chapter.endTime - chapter.startTime) <= 210 {
+          return chapter.startTime...chapter.endTime
+        }
+      }
+    }
+    return nil
   }
 
   private func reportRemoteProgress(event: PlaybackReportEvent, isPaused: Bool) async {

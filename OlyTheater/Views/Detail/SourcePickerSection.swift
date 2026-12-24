@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 多播放源聚合选线组件（同时服务于电影详情页与剧集单集选源弹窗）
+/// 多播放源聚合选线组件（影院玻璃卡片风格，同时服务于电影详情页与剧集单集选源弹窗）
 struct SourcePickerSection: View {
   let snapshot: SourceResolutionSnapshot?
   let sourceNames: [UUID: String]
@@ -10,34 +10,29 @@ struct SourcePickerSection: View {
   let onRefresh: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Text("Playback Sources")
-          .font(.title3.weight(.semibold))
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 10) {
+        Text("Available Sources")
+          .font(.system(size: 19, weight: .bold, design: .rounded))
+          .foregroundStyle(.white)
 
         if let snapshot, !snapshot.isFinished {
           ProgressView()
             .controlSize(.small)
+            .tint(.white)
+        } else if let snapshot, !snapshot.streams.isEmpty {
+          CinemaSpecBadge(text: "\(snapshot.streams.count) STREAM\(snapshot.streams.count == 1 ? "" : "S")", tint: TheaterTheme.successGreen)
         }
 
         Spacer()
 
-        if let snapshot, let best = snapshot.streams.first {
-          Button {
-            onPlayStream(best)
-          } label: {
-            Label("Play Best (\(best.sourceName))", systemImage: "play.fill")
-          }
-          .buttonStyle(.borderedProminent)
-        }
-
         Button {
           onRefresh()
         } label: {
-          Image(systemName: "arrow.clockwise")
+          Label("Refresh", systemImage: "arrow.clockwise")
+            .labelStyle(.iconOnly)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
       }
 
       if let snapshot {
@@ -47,25 +42,27 @@ struct SourcePickerSection: View {
 
         if snapshot.streams.isEmpty {
           if snapshot.isFinished {
-            HStack(spacing: 10) {
-              Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+              Image(systemName: snapshot.sourceStates.isEmpty ? "server.rack" : "magnifyingglass")
+                .font(.title3)
+                .foregroundStyle(.white.opacity(0.45))
               Text(
                 snapshot.sourceStates.isEmpty
-                  ? "No enabled Emby sources. Add a server in Sources to stream."
+                  ? "No enabled Emby sources. Add a server in Sources to start streaming."
                   : "No matching stream found across \(snapshot.sourceStates.count) enabled source(s)."
               )
               .font(.callout)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(.white.opacity(0.65))
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
           }
         } else {
-          VStack(spacing: 8) {
-            ForEach(snapshot.streams) { stream in
-              streamRow(stream)
+          VStack(spacing: 10) {
+            ForEach(Array(snapshot.streams.enumerated()), id: \.element.id) { index, stream in
+              streamCard(stream, isTopPick: index == 0)
             }
           }
         }
@@ -79,71 +76,80 @@ struct SourcePickerSection: View {
         ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
           let name = sourceNames[id] ?? "Source"
           let state = states[id] ?? .loading
-          HStack(spacing: 5) {
+          HStack(spacing: 6) {
             statusDot(for: state)
             Text(statusText(name: name, state: state))
-              .font(.caption2)
+              .font(.system(size: 11, weight: .medium, design: .rounded))
+              .foregroundStyle(.white.opacity(0.82))
           }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(Color.secondary.opacity(0.12), in: Capsule())
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(TheaterTheme.surfaceCard, in: Capsule())
+          .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
         }
       }
     }
   }
 
-  private func streamRow(_ stream: ResolvedStream) -> some View {
+  private func streamCard(_ stream: ResolvedStream, isTopPick: Bool) -> some View {
     let isPreferred = preferredSourceID == stream.sourceID
-    return HStack(spacing: 12) {
+    return HStack(spacing: 14) {
       Button {
         onPlayStream(stream)
       } label: {
-        HStack(spacing: 12) {
-          Image(systemName: "play.circle.fill")
-            .font(.title2)
-            .foregroundStyle(Color.accentColor)
+        HStack(spacing: 14) {
+          ZStack {
+            Circle()
+              .fill(isTopPick ? Color.white : TheaterTheme.accentBlue.opacity(0.22))
+              .frame(width: 40, height: 40)
+            Image(systemName: "play.fill")
+              .font(.system(size: 15, weight: .bold))
+              .foregroundStyle(isTopPick ? Color.black : TheaterTheme.accentBlue)
+              .offset(x: 1)
+          }
 
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-              Text(stream.sourceName)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.18), in: Capsule())
+              CinemaSpecBadge(text: stream.sourceName, tint: TheaterTheme.accentBlue)
 
               if let res = stream.resolutionBadge {
-                specBadge(res, tint: .blue)
+                CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : .white)
               }
               if let hdr = stream.hdrFormat {
-                specBadge(hdr, tint: .purple)
+                let tint: Color = hdr.contains("Dolby") ? TheaterTheme.dolbyPurple : TheaterTheme.hdrAmber
+                CinemaSpecBadge(text: hdr, tint: tint)
               }
               if let codec = stream.videoCodec {
-                specBadge(codec, tint: .gray)
+                CinemaSpecBadge(text: codec, tint: .white)
               }
               if let container = stream.container {
-                specBadge(container, tint: .gray)
+                CinemaSpecBadge(text: container, tint: .white)
               }
             }
 
             HStack(spacing: 10) {
               Text(stream.displayLabel)
-                .font(.callout.weight(.medium))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
                 .lineLimit(1)
+
               if let audio = stream.audioSummary {
                 Text(audio)
                   .font(.caption)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(.white.opacity(0.62))
                   .lineLimit(1)
               }
+
               if let size = stream.fileSizeBytes, size > 0 {
                 Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                   .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(.white.opacity(0.58))
               }
+
               if let ms = stream.latencyMs {
                 Text("\(ms) ms")
                   .font(.caption2.monospacedDigit())
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(TheaterTheme.successGreen.opacity(0.9))
               }
             }
           }
@@ -158,43 +164,51 @@ struct SourcePickerSection: View {
         onTogglePreferredSource(stream.sourceID)
       } label: {
         Image(systemName: isPreferred ? "pin.fill" : "pin")
-          .foregroundStyle(isPreferred ? .orange : .secondary)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(isPreferred ? TheaterTheme.cinemaGold : .white.opacity(0.55))
+          .padding(8)
+          .background(
+            Circle()
+              .fill(isPreferred ? TheaterTheme.cinemaGold.opacity(0.18) : Color.white.opacity(0.06))
+          )
       }
-      .buttonStyle(.borderless)
+      .buttonStyle(.plain)
       .help(isPreferred ? "Unpin preferred source" : "Pin as preferred source for this title")
     }
-    .padding(12)
-    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-  }
-
-  private func specBadge(_ text: String, tint: Color) -> some View {
-    Text(text)
-      .font(.caption2.weight(.semibold))
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(tint.opacity(0.16), in: Capsule())
+    .padding(14)
+    .background(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(isTopPick ? TheaterTheme.surfaceCardHover : TheaterTheme.surfaceCard)
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(
+              isTopPick ? TheaterTheme.accentBlue.opacity(0.45) : TheaterTheme.borderSubtle,
+              lineWidth: isTopPick ? 1.1 : 0.8
+            )
+        )
+    )
   }
 
   @ViewBuilder
   private func statusDot(for state: SourceQueryState) -> some View {
     switch state {
     case .loading:
-      Circle().fill(.yellow).frame(width: 6, height: 6)
+      Circle().fill(TheaterTheme.hdrAmber).frame(width: 7, height: 7)
     case .found:
-      Circle().fill(.green).frame(width: 6, height: 6)
+      Circle().fill(TheaterTheme.successGreen).frame(width: 7, height: 7)
     case .notFound:
-      Circle().fill(.gray).frame(width: 6, height: 6)
+      Circle().fill(Color.white.opacity(0.35)).frame(width: 7, height: 7)
     case .failed:
-      Circle().fill(.red).frame(width: 6, height: 6)
+      Circle().fill(Color.red).frame(width: 7, height: 7)
     }
   }
 
   private func statusText(name: String, state: SourceQueryState) -> String {
     switch state {
-    case .loading: "\(name): searching..."
-    case let .found(count): "\(name): \(count) stream\(count == 1 ? "" : "s")"
-    case .notFound: "\(name): not found"
-    case .failed: "\(name): offline/error"
+    case .loading: "\(name) · searching"
+    case let .found(count): "\(name) · \(count) found"
+    case .notFound: "\(name) · not found"
+    case .failed: "\(name) · offline"
     }
   }
 }

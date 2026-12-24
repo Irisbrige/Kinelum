@@ -26,6 +26,9 @@ struct TheaterVideoSurface: NSViewRepresentable {
     interactive.onMouseActivity = { [weak session] in
       session?.notifyUserActivity()
     }
+    interactive.onMouseExited = { [weak session] in
+      session?.handlePointerHoverChanged(false)
+    }
     interactive.onScrollVolume = { [weak session] delta in
       guard let session else { return }
       session.setVolume(session.volume + delta)

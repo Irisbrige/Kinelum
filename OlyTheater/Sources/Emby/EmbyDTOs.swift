@@ -45,6 +45,7 @@ nonisolated struct EmbyItemsResponseDTO: Decodable, Sendable {
 nonisolated struct EmbyItemDTO: Decodable, Sendable {
   let id: String
   let name: String
+  let seriesName: String?
   let type: String?
   let productionYear: Int?
   let indexNumber: Int?
@@ -59,6 +60,7 @@ nonisolated struct EmbyItemDTO: Decodable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case id = "Id"
     case name = "Name"
+    case seriesName = "SeriesName"
     case type = "Type"
     case productionYear = "ProductionYear"
     case indexNumber = "IndexNumber"

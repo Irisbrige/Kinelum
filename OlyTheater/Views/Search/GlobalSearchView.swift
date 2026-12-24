@@ -9,45 +9,82 @@ struct GlobalSearchView: View {
   @State private var isSearching = false
   @State private var errorMessage: String?
 
-  private let columns = [GridItem(.adaptive(minimum: 156, maximum: 180), spacing: 18)]
+  private var cardWidth: CGFloat {
+    #if os(iOS)
+    112
+    #else
+    160
+    #endif
+  }
+
+  private var columns: [GridItem] {
+    #if os(iOS)
+    [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
+    #else
+    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    #endif
+  }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          ContentUnavailableView(
-            "Search Movies & TV Shows",
-            systemImage: "magnifyingglass",
-            description: Text("Browse the complete global catalog via OlyTheaterRelay.")
-          )
-          .frame(maxWidth: .infinity, minHeight: 320)
-        } else if isSearching && results.isEmpty {
-          ProgressView("Searching...")
-            .frame(maxWidth: .infinity, minHeight: 240)
-        } else if let errorMessage {
-          ContentUnavailableView(
-            "Search Failed",
-            systemImage: "exclamationmark.triangle",
-            description: Text(errorMessage)
-          )
-        } else if results.isEmpty {
-          ContentUnavailableView.search(text: query)
-        } else {
-          LazyVGrid(columns: columns, spacing: 22) {
-            ForEach(results) { item in
-              Button {
-                onSelectMedia(item.canonicalID)
-              } label: {
-                PosterCardView(item: item)
+    ZStack {
+      TheaterCanvasBackground()
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VStack(spacing: 14) {
+              Image(systemName: "magnifyingglass.circle.fill")
+                .font(.system(size: 52))
+                .foregroundStyle(TheaterTheme.accentBlue.opacity(0.8))
+              Text("Explore the Global Catalog")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.white)
+              Text("Search movies and TV shows across TMDB, then stream from any of your Emby servers.")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            }
+            .frame(maxWidth: .infinity, minHeight: 360)
+          } else if isSearching && results.isEmpty {
+            ProgressView("Searching...")
+              .tint(.white)
+              .foregroundStyle(.white.opacity(0.7))
+              .frame(maxWidth: .infinity, minHeight: 260)
+          } else if let errorMessage {
+            VStack(spacing: 10) {
+              Image(systemName: "exclamationmark.triangle")
+                .font(.largeTitle)
+                .foregroundStyle(TheaterTheme.hdrAmber)
+              Text(errorMessage)
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
+                .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, minHeight: 260)
+          } else if results.isEmpty {
+            ContentUnavailableView.search(text: query)
+          } else {
+            CinemaSectionHeader(title: "Results", subtitle: "\(results.count) matches")
+            LazyVGrid(columns: columns, spacing: 22) {
+              ForEach(results) { item in
+                Button {
+                  onSelectMedia(item.canonicalID)
+                } label: {
+                  PosterCardView(item: item, width: cardWidth)
+                }
+                .buttonStyle(.plain)
               }
-              .buttonStyle(.plain)
             }
           }
         }
+        .padding(20)
       }
-      .padding(24)
     }
     .navigationTitle("Search")
+    #if os(iOS)
+    .navigationBarTitleDisplayMode(.inline)
+    #endif
     .searchable(text: $query, prompt: "Search movies, TV shows...")
     .task(id: query) {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

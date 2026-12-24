@@ -2,61 +2,103 @@ import SwiftUI
 
 struct PosterCardView: View {
   let item: MediaSummary
-  var width: CGFloat = 156
+  var width: CGFloat = 158
 
   @State private var isHovering = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      ZStack(alignment: .topTrailing) {
+    VStack(alignment: .leading, spacing: 8) {
+      ZStack(alignment: .bottomLeading) {
         RelayImageView(
           path: item.posterPath,
           size: .w342,
           placeholderSymbol: item.canonicalID.kind == .movie ? "film" : "tv"
         )
         .frame(width: width, height: width * 1.5)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(Color.white.opacity(isHovering ? 0.35 : 0.12), lineWidth: 1)
+
+        // 底部微弱渐隐，衬托微徽标
+        LinearGradient(
+          colors: [.clear, .clear, .black.opacity(0.65)],
+          startPoint: .top,
+          endPoint: .bottom
         )
-        .shadow(color: .black.opacity(isHovering ? 0.45 : 0.22), radius: isHovering ? 12 : 6, y: 4)
 
-        if let rating = item.voteAverage, rating > 0 {
-          HStack(spacing: 3) {
-            Image(systemName: "star.fill")
-              .font(.system(size: 9))
-              .foregroundStyle(.yellow)
-            Text(String(format: "%.1f", rating))
-              .font(.caption2.weight(.semibold).monospacedDigit())
-              .foregroundStyle(.white)
+        // 右上角评分徽标
+        VStack {
+          HStack {
+            Spacer()
+            if let rating = item.voteAverage, rating > 0 {
+              HStack(spacing: 3) {
+                Image(systemName: "star.fill")
+                  .font(.system(size: 8.5, weight: .bold))
+                  .foregroundStyle(TheaterTheme.cinemaGold)
+                Text(String(format: "%.1f", rating))
+                  .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                  .foregroundStyle(.white)
+              }
+              .padding(.horizontal, 6.5)
+              .padding(.vertical, 3)
+              .background(.ultraThinMaterial, in: Capsule())
+              .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
+              .padding(7)
+            }
           }
-          .padding(.horizontal, 6)
-          .padding(.vertical, 3)
-          .background(.black.opacity(0.68), in: Capsule())
-          .padding(6)
+          Spacer()
         }
+
+        // macOS 悬停中心播放提示
+        #if os(macOS)
+        if isHovering {
+          ZStack {
+            Color.black.opacity(0.25)
+            Image(systemName: "play.fill")
+              .font(.system(size: 20, weight: .bold))
+              .foregroundStyle(.white)
+              .padding(14)
+              .background(.ultraThinMaterial, in: Circle())
+              .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+          }
+          .transition(.opacity)
+        }
+        #endif
+
+        // 左下角类型小徽标
+        HStack(spacing: 4) {
+          Text(item.canonicalID.kind == .movie ? "MOVIE" : "SERIES")
+            .font(.system(size: 9, weight: .bold, design: .rounded))
+            .tracking(0.5)
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(.black.opacity(0.58), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
+        }
+        .padding(7)
       }
-      .scaleEffect(isHovering ? 1.025 : 1.0)
-      .animation(.easeOut(duration: 0.16), value: isHovering)
+      .frame(width: width, height: width * 1.5)
+      .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(
+            isHovering ? Color.white.opacity(0.42) : TheaterTheme.borderSubtle,
+            lineWidth: isHovering ? 1.2 : 0.8
+          )
+      )
+      .shadow(color: .black.opacity(isHovering ? 0.55 : 0.30), radius: isHovering ? 16 : 8, y: isHovering ? 8 : 4)
+      .scaleEffect(isHovering ? 1.03 : 1.0)
+      .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovering)
 
-      Text(item.title)
-        .font(.callout.weight(.medium))
-        .lineLimit(1)
-        .foregroundStyle(.primary)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(item.title)
+          .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(.white)
+          .lineLimit(1)
 
-      HStack(spacing: 6) {
         if let year = item.releaseYear {
           Text(String(year))
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.white.opacity(0.52))
         }
-        Text(item.canonicalID.kind == .movie ? "Movie" : "TV")
-          .font(.caption2.weight(.medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 5)
-          .padding(.vertical, 1)
-          .background(Color.secondary.opacity(0.14), in: Capsule())
       }
     }
     .frame(width: width, alignment: .leading)

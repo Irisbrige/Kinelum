@@ -1,17 +1,47 @@
 import OlyPlaybackModel
 import SwiftUI
 
-/// 沉浸式影院播放界面（含播放内无缝切源菜单、浮动播控栏与外挂字幕渲染）
+/// 沉浸式影院播放界面（macOS 独立无边框影院窗 / iOS 全屏播放）
 struct TheaterPlayerView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
-  @State private var showEpisodeDrawer = false
+  @State private var isTimelineHovering = false
+  @State private var timelineHoverFraction: Double?
+  @State private var showEpisodeSidebar = false
+  @State private var showVolumePopover = false
+  @State private var isHoveringVolumeControl = false
+  @State private var isDraggingVolume = false
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
 
   init(launchRequest: PlaybackLaunchRequest, container: AppContainer) {
     _session = State(initialValue: TheaterPlaybackSession(launchRequest: launchRequest, container: container))
+  }
+
+  private var shouldShowChrome: Bool {
+    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume || showVolumePopover
+  }
+
+  private var volumeIconName: String {
+    if session.isMuted || session.volume <= 0.001 { return "speaker.slash.fill" }
+    if session.volume < 0.34 { return "speaker.wave.1.fill" }
+    if session.volume < 0.67 { return "speaker.wave.2.fill" }
+    return "speaker.wave.3.fill"
+  }
+
+  private var displayedTime: TimeInterval {
+    isScrubbing ? scrubTime : session.currentTime
+  }
+
+  private var progressFraction: Double {
+    guard session.duration > 0 else { return 0 }
+    return min(max(displayedTime / session.duration, 0), 1)
+  }
+
+  private var bufferedFraction: Double {
+    guard session.duration > 0 else { return 0 }
+    return min(max(session.bufferedTime / session.duration, 0), 1)
   }
 
   var body: some View {
@@ -26,33 +56,63 @@ struct TheaterPlayerView: View {
       }
 
       if session.state == .loading || session.isSwitchingSource {
-        ProgressView(session.isSwitchingSource ? "Switching source..." : "Loading stream...")
-          .tint(.white)
-          .foregroundStyle(.white)
-          .padding(18)
-          .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        VStack(spacing: 10) {
+          ProgressView()
+            .tint(.white)
+            .controlSize(.regular)
+          Text(session.isSwitchingSource ? "Switching source..." : "Preparing Direct Play...")
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.9))
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.8))
       }
 
       if let errorMessage = session.errorMessage {
         errorOverlay(message: errorMessage)
       }
 
-      if let upNext = session.upNextEpisode {
-        upNextOverlay(episode: upNext)
+      // 跳过片头悬浮胶囊
+      if session.activeSkipIntroTarget != nil, session.upNextEpisode == nil, !showEpisodeSidebar {
+        skipIntroOverlay
+          .transition(.move(edge: .trailing).combined(with: .opacity))
       }
 
-      if session.isChromeVisible || session.state != .playing {
-        chromeOverlay
-          .transition(.opacity)
+      // 片尾自动连播下一集卡片
+      if let upNext = session.upNextEpisode, !showEpisodeSidebar {
+        upNextOverlay(episode: upNext)
+          .transition(.move(edge: .trailing).combined(with: .opacity))
+      }
+
+      chromeOverlay
+        .opacity(shouldShowChrome ? 1 : 0)
+        .allowsHitTesting(shouldShowChrome)
+        .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
+
+      // 右侧选集侧边栏（非模态）
+      if showEpisodeSidebar {
+        episodeSidebarOverlay
+          .transition(.move(edge: .trailing).combined(with: .opacity))
       }
     }
-    .animation(.easeInOut(duration: 0.2), value: session.isChromeVisible)
+    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showEpisodeSidebar)
+    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.activeSkipIntroTarget != nil)
+    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.upNextEpisode?.id)
+    .onHover { hovering in
+      session.handlePointerHoverChanged(hovering)
+    }
+    .onChange(of: showEpisodeSidebar) { _, isOpen in
+      session.setEpisodeSidebarOpen(isOpen)
+    }
+    .onChange(of: showVolumePopover) { _, isOpen in
+      session.setInteractingWithControls(isOpen || isScrubbing || isDraggingVolume)
+    }
     .focusable()
+    .focusEffectDisabled()
     .onKeyPress { press in
       handleKeyPress(press)
-    }
-    .sheet(isPresented: $showEpisodeDrawer) {
-      episodeDrawerSheet
     }
     .task {
       await session.start()
@@ -61,17 +121,42 @@ struct TheaterPlayerView: View {
       session.close()
     }
     #if os(macOS)
-    .frame(minWidth: 900, minHeight: 540)
+    .frame(minWidth: 880, minHeight: 500)
     #endif
   }
 
+  // MARK: - Chrome Overlay
+
   private var chromeOverlay: some View {
-    VStack {
-      topBar
-      Spacer()
-      bottomControlBar
+    ZStack {
+      // 顶部与底部柔和暗角遮罩，让玻璃控件更清晰
+      VStack {
+        LinearGradient(
+          colors: [.black.opacity(0.72), .clear],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        .frame(height: 120)
+        Spacer()
+        LinearGradient(
+          colors: [.clear, .black.opacity(0.80)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        .frame(height: 170)
+      }
+      .ignoresSafeArea()
+      .allowsHitTesting(false)
+
+      VStack {
+        topBar
+        Spacer()
+        bottomControlBar
+      }
+      .padding(.horizontal, 22)
+      .padding(.vertical, 18)
+      .padding(.trailing, showEpisodeSidebar ? episodeSidebarWidth + 12 : 0)
     }
-    .padding(20)
   }
 
   private var topBar: some View {
@@ -80,52 +165,44 @@ struct TheaterPlayerView: View {
         session.close()
         dismiss()
       } label: {
-        Label("Close", systemImage: "xmark")
-          .labelStyle(.iconOnly)
-          .padding(8)
-          .background(.black.opacity(0.55), in: Circle())
+        Image(systemName: "xmark")
+          .font(.system(size: 13, weight: .bold))
+          .foregroundStyle(.white)
+          .frame(width: 34, height: 34)
+          .background(.ultraThinMaterial, in: Circle())
+          .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
       }
       .buttonStyle(.plain)
-      .foregroundStyle(.white)
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 3) {
         Text(session.displayTitle)
-          .font(.headline)
+          .font(.system(size: 15, weight: .bold, design: .rounded))
           .foregroundStyle(.white)
           .lineLimit(1)
+
         HStack(spacing: 6) {
-          Text(session.activeStream.sourceName)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(.white.opacity(0.18), in: Capsule())
+          CinemaSpecBadge(text: session.activeStream.sourceName, tint: TheaterTheme.accentBlue)
           if let res = session.activeStream.resolutionBadge {
-            Text(res)
-              .font(.caption2.weight(.medium))
+            CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : .white)
           }
           if let hdr = session.activeStream.hdrFormat {
-            Text(hdr)
-              .font(.caption2.weight(.medium))
+            CinemaSpecBadge(text: hdr, tint: hdr.contains("Dolby") ? TheaterTheme.dolbyPurple : TheaterTheme.hdrAmber)
           }
         }
-        .foregroundStyle(.white.opacity(0.85))
       }
 
       Spacer()
 
-      // 剧集选集抽屉按钮
+      // 右侧选集侧边栏切换按钮
       if !session.seasonEpisodes.isEmpty {
         Button {
-          showEpisodeDrawer = true
+          withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            showEpisodeSidebar.toggle()
+          }
         } label: {
-          Label("Episodes", systemImage: "list.bullet.rectangle")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.55), in: Capsule())
-            .foregroundStyle(.white)
+          Label("Episodes", systemImage: showEpisodeSidebar ? "sidebar.right" : "list.bullet.rectangle")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: showEpisodeSidebar))
       }
 
       // 播放内无缝切源菜单
@@ -148,48 +225,36 @@ struct TheaterPlayerView: View {
           }
         } label: {
           Label("Switch Source", systemImage: "server.rack")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.55), in: Capsule())
+            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
       }
     }
+    .onHover { hovering in
+      session.setControlsHovering(hovering)
+    }
   }
 
   private var bottomControlBar: some View {
-    VStack(spacing: 10) {
-      HStack(spacing: 10) {
-        Text(MediaMetadata.formatTime(isScrubbing ? scrubTime : session.currentTime))
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(.white.opacity(0.9))
-          .frame(width: 58, alignment: .trailing)
+    VStack(spacing: 12) {
+      // 纯 SwiftUI 自定义时间轴（彻底避免 macOS NSSlider 隐藏后残留焦点圆点/系统着色）
+      HStack(spacing: 12) {
+        Text(MediaMetadata.formatTime(displayedTime))
+          .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(.white.opacity(0.92))
+          .frame(width: 56, alignment: .trailing)
 
-        Slider(
-          value: Binding(
-            get: { isScrubbing ? scrubTime : session.currentTime },
-            set: { newValue in
-              isScrubbing = true
-              scrubTime = newValue
-            }
-          ),
-          in: 0...max(session.duration, 1),
-          onEditingChanged: { editing in
-            if !editing {
-              isScrubbing = false
-              let target = scrubTime
-              Task { await session.seek(to: target, precise: true) }
-            }
-          }
-        )
-        .tint(.white)
+        timelineScrubber
 
-        Text(MediaMetadata.formatTime(session.duration))
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(.white.opacity(0.9))
-          .frame(width: 58, alignment: .leading)
+        Text("-\(MediaMetadata.formatTime(max(session.duration - displayedTime, 0)))")
+          .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(.white.opacity(0.78))
+          .frame(width: 60, alignment: .leading)
       }
 
       HStack(spacing: 18) {
@@ -197,19 +262,24 @@ struct TheaterPlayerView: View {
           Task { await session.skip(by: -skipIntervalSeconds) }
         } label: {
           Image(systemName: "gobackward.10")
+            .font(.system(size: 17, weight: .semibold))
         }
 
         Button {
           session.togglePlayPause()
         } label: {
           Image(systemName: session.state == .playing ? "pause.fill" : "play.fill")
-            .font(.title2)
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: 44, height: 44)
+            .background(Color.white.opacity(0.96), in: Circle())
         }
 
         Button {
           Task { await session.skip(by: skipIntervalSeconds) }
         } label: {
           Image(systemName: "goforward.10")
+            .font(.system(size: 17, weight: .semibold))
         }
 
         Spacer()
@@ -230,7 +300,10 @@ struct TheaterPlayerView: View {
           }
         } label: {
           Text(String(format: "%.2gx", session.playbackRate))
-            .font(.caption.weight(.semibold).monospacedDigit())
+            .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.14), in: Capsule())
         }
 
         // 音轨菜单
@@ -249,6 +322,7 @@ struct TheaterPlayerView: View {
             }
           } label: {
             Image(systemName: "waveform")
+              .font(.system(size: 15, weight: .semibold))
           }
         }
 
@@ -291,27 +365,266 @@ struct TheaterPlayerView: View {
             }
           } label: {
             Image(systemName: "captions.bubble")
+              .font(.system(size: 15, weight: .semibold))
           }
+        }
+
+        Button {
+          session.toggleFillMode()
+        } label: {
+          Image(systemName: session.fillsContainer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 14.5, weight: .semibold))
         }
 
         Button {
           session.rotateClockwise()
         } label: {
           Image(systemName: "rotate.right")
+            .font(.system(size: 15, weight: .semibold))
         }
 
-        Button {
-          session.toggleMute()
-        } label: {
-          Image(systemName: session.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-        }
+        volumeControl
       }
       .buttonStyle(.plain)
       .foregroundStyle(.white)
     }
-    .padding(.horizontal, 18)
+    .padding(.horizontal, 20)
     .padding(.vertical, 14)
-    .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
+    .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+    .onHover { hovering in
+      session.setControlsHovering(hovering)
+    }
+  }
+
+  // MARK: - Custom Timeline Scrubber (Pure SwiftUI)
+
+  private var timelineScrubber: some View {
+    GeometryReader { geo in
+      let width = max(geo.size.width, 1)
+      let isActive = isScrubbing || isTimelineHovering
+      let trackHeight: CGFloat = isActive ? 6 : 4
+      let knobSize: CGFloat = isActive ? 13 : 9
+      let knobOffset = min(max(width * progressFraction - knobSize * 0.5, 0), max(width - knobSize, 0))
+
+      ZStack(alignment: .leading) {
+        Capsule()
+          .fill(Color.white.opacity(0.22))
+          .frame(height: trackHeight)
+
+        Capsule()
+          .fill(Color.white.opacity(0.36))
+          .frame(width: width * bufferedFraction, height: trackHeight)
+
+        Capsule()
+          .fill(Color.white)
+          .frame(width: width * progressFraction, height: trackHeight)
+
+        if let hoverFrac = timelineHoverFraction, !isScrubbing {
+          Rectangle()
+            .fill(Color.white.opacity(0.75))
+            .frame(width: 1.5, height: 10)
+            .offset(x: min(max(width * hoverFrac - 0.75, 0), max(width - 1.5, 0)))
+        }
+
+        Circle()
+          .fill(Color.white)
+          .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
+          .frame(width: knobSize, height: knobSize)
+          .offset(x: knobOffset)
+
+        if let bubbleFrac = isScrubbing ? progressFraction : timelineHoverFraction, session.duration > 0 {
+          let bubbleTime = bubbleFrac * session.duration
+          Text(MediaMetadata.formatTime(bubbleTime))
+            .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.black.opacity(0.82), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+            .fixedSize()
+            .position(
+              x: min(max(width * bubbleFrac, 30), max(width - 30, 30)),
+              y: -12
+            )
+            .allowsHitTesting(false)
+        }
+      }
+      .frame(maxHeight: .infinity)
+      .contentShape(Rectangle())
+      .onContinuousHover { phase in
+        switch phase {
+        case let .active(location):
+          isTimelineHovering = true
+          timelineHoverFraction = min(max(location.x / width, 0), 1)
+          session.notifyUserActivity()
+        case .ended:
+          isTimelineHovering = false
+          timelineHoverFraction = nil
+        }
+      }
+      .gesture(
+        DragGesture(minimumDistance: 0)
+          .onChanged { value in
+            guard session.duration > 0 else { return }
+            if !isScrubbing {
+              isScrubbing = true
+              session.setInteractingWithControls(true)
+            }
+            let frac = min(max(value.location.x / width, 0), 1)
+            scrubTime = frac * session.duration
+          }
+          .onEnded { value in
+            guard session.duration > 0 else {
+              isScrubbing = false
+              session.setInteractingWithControls(false)
+              return
+            }
+            let frac = min(max(value.location.x / width, 0), 1)
+            let target = frac * session.duration
+            scrubTime = target
+            isScrubbing = false
+            session.setInteractingWithControls(false)
+            Task { await session.seek(to: target, precise: true) }
+          }
+      )
+      .animation(.easeOut(duration: 0.12), value: isActive)
+    }
+    .frame(height: 22)
+  }
+
+  // MARK: - Volume Control (Mute + Drag Slider)
+
+  @ViewBuilder
+  private var volumeControl: some View {
+    #if os(macOS)
+    HStack(spacing: 8) {
+      Button {
+        session.toggleMute()
+      } label: {
+        Image(systemName: volumeIconName)
+          .font(.system(size: 15, weight: .semibold))
+          .frame(width: 22, height: 22)
+      }
+      .help(session.isMuted ? "Unmute (M)" : "Mute (M)")
+
+      customVolumeSlider(width: 82)
+
+      Text("\(Int(((session.isMuted ? 0 : session.volume) * 100).rounded()))%")
+        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.75))
+        .frame(width: 32, alignment: .leading)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 5)
+    .background(
+      Capsule()
+        .fill(isHoveringVolumeControl || isDraggingVolume ? Color.white.opacity(0.14) : Color.white.opacity(0.08))
+    )
+    .onHover { hovering in
+      isHoveringVolumeControl = hovering
+      session.setControlsHovering(hovering)
+    }
+    #else
+    Button {
+      showVolumePopover.toggle()
+    } label: {
+      Image(systemName: volumeIconName)
+        .font(.system(size: 15, weight: .semibold))
+        .frame(width: 26, height: 26)
+    }
+    .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
+      HStack(spacing: 12) {
+        Button {
+          session.toggleMute()
+        } label: {
+          Image(systemName: volumeIconName)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+
+        customVolumeSlider(width: 132)
+
+        Text("\(Int(((session.isMuted ? 0 : session.volume) * 100).rounded()))%")
+          .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(.white.opacity(0.85))
+          .frame(width: 34, alignment: .trailing)
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 10)
+      .background(TheaterTheme.surfaceElevated)
+      .presentationCompactAdaptation(.popover)
+    }
+    #endif
+  }
+
+  private func customVolumeSlider(width: CGFloat) -> some View {
+    let effectiveVolume = Double(session.isMuted ? 0 : session.volume)
+    return GeometryReader { geo in
+      let trackW = max(geo.size.width, 1)
+      let knobSize: CGFloat = (isDraggingVolume || isHoveringVolumeControl) ? 11 : 8
+      let knobOffset = min(max(trackW * effectiveVolume - knobSize * 0.5, 0), max(trackW - knobSize, 0))
+
+      ZStack(alignment: .leading) {
+        Capsule()
+          .fill(Color.white.opacity(0.24))
+          .frame(height: 4)
+
+        Capsule()
+          .fill(Color.white)
+          .frame(width: trackW * effectiveVolume, height: 4)
+
+        Circle()
+          .fill(Color.white)
+          .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+          .frame(width: knobSize, height: knobSize)
+          .offset(x: knobOffset)
+      }
+      .frame(maxHeight: .infinity)
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 0)
+          .onChanged { value in
+            if !isDraggingVolume {
+              isDraggingVolume = true
+              session.setInteractingWithControls(true)
+            }
+            let frac = Float(min(max(value.location.x / trackW, 0), 1))
+            session.setVolume(frac)
+          }
+          .onEnded { value in
+            let frac = Float(min(max(value.location.x / trackW, 0), 1))
+            session.setVolume(frac)
+            isDraggingVolume = false
+            session.setInteractingWithControls(false)
+          }
+      )
+    }
+    .frame(width: width, height: 20)
+  }
+
+  // MARK: - Overlays
+
+  private var skipIntroOverlay: some View {
+    VStack {
+      Spacer()
+      HStack {
+        Spacer()
+        Button {
+          Task { await session.skipIntro() }
+        } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "forward.end.fill")
+            Text("Skip Intro")
+          }
+        }
+        .buttonStyle(CinemaPrimaryButtonStyle())
+      }
+      .padding(.trailing, 24)
+      .padding(.bottom, shouldShowChrome ? 136 : 36)
+    }
   }
 
   private var subtitleOverlay: some View {
@@ -323,12 +636,12 @@ struct TheaterPlayerView: View {
             .font(.title3.weight(.semibold))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
       }
-      .padding(.bottom, session.isChromeVisible ? 110 : 36)
+      .padding(.bottom, shouldShowChrome ? 132 : 40)
     }
     .allowsHitTesting(false)
   }
@@ -337,7 +650,7 @@ struct TheaterPlayerView: View {
     VStack(spacing: 14) {
       Image(systemName: "exclamationmark.triangle.fill")
         .font(.system(size: 32))
-        .foregroundStyle(.yellow)
+        .foregroundStyle(TheaterTheme.hdrAmber)
       Text("Playback Error")
         .font(.headline)
         .foregroundStyle(.white)
@@ -352,19 +665,19 @@ struct TheaterPlayerView: View {
         Button("Retry") {
           Task { await session.start() }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
 
         if let backup = session.backupStreams.first {
           Button("Switch to \(backup.sourceName)") {
             Task { await session.switchStream(to: backup) }
           }
-          .buttonStyle(.bordered)
-          .tint(.white)
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
         }
       }
     }
     .padding(24)
-    .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.9))
   }
 
   private func upNextOverlay(episode: EpisodeDetail) -> some View {
@@ -372,88 +685,208 @@ struct TheaterPlayerView: View {
       Spacer()
       HStack {
         Spacer()
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
           HStack {
-            Text("UP NEXT")
-              .font(.caption2.weight(.bold))
-              .foregroundStyle(.white.opacity(0.75))
+            CinemaSpecBadge(text: "UP NEXT", tint: TheaterTheme.accentBlue)
             Spacer()
             if let seconds = session.upNextCountdownSeconds {
               Text("\(seconds)s")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.9))
             }
           }
-          Text("S\(episode.seasonNumber)·E\(episode.episodeNumber) \(episode.name)")
-            .font(.headline)
-            .foregroundStyle(.white)
-            .lineLimit(1)
+
+          HStack(spacing: 10) {
+            RelayImageView(path: episode.stillPath, size: .w780, placeholderSymbol: "play.rectangle")
+              .frame(width: 88, height: 50)
+              .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+              Text("S\(episode.seasonNumber) · E\(episode.episodeNumber)")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(TheaterTheme.accentBlue)
+              Text(episode.name)
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            }
+          }
+
           HStack(spacing: 8) {
             Button("Play Now") {
               Task { await session.switchEpisode(to: episode) }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
 
             Button("Cancel") {
               session.cancelUpNext()
             }
-            .buttonStyle(.bordered)
-            .tint(.white)
-            .controlSize(.small)
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
           }
         }
-        .padding(14)
-        .frame(width: 280, alignment: .leading)
-        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .frame(width: 300, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9))
+        .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
       }
-      .padding(.trailing, 20)
-      .padding(.bottom, 120)
+      .padding(.trailing, 24)
+      .padding(.bottom, 136)
     }
   }
 
-  private var episodeDrawerSheet: some View {
-    NavigationStack {
-      List(session.seasonEpisodes) { ep in
-        let isCurrent = ep.seasonNumber == session.currentSeasonNumber && ep.episodeNumber == session.currentEpisodeNumber
-        Button {
-          showEpisodeDrawer = false
-          guard !isCurrent else { return }
-          Task { await session.switchEpisode(to: ep) }
-        } label: {
-          HStack(spacing: 12) {
-            Text("E\(ep.episodeNumber)")
-              .font(.headline.monospacedDigit())
-              .frame(width: 38, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(ep.name)
-                .font(.body.weight(isCurrent ? .semibold : .regular))
-              if let overview = ep.overview {
-                Text(overview)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .lineLimit(2)
+  // MARK: - Right Episode Sidebar (Non-Modal)
+
+  private var episodeSidebarWidth: CGFloat {
+    #if os(iOS)
+    300
+    #else
+    340
+    #endif
+  }
+
+  private var episodeSidebarOverlay: some View {
+    HStack(spacing: 0) {
+      #if os(iOS)
+      Color.black.opacity(0.001)
+        .contentShape(Rectangle())
+        .onTapGesture {
+          withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            showEpisodeSidebar = false
+          }
+        }
+      #else
+      Spacer(minLength: 0)
+      #endif
+
+      VStack(spacing: 0) {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Episodes")
+              .font(.system(size: 16, weight: .bold, design: .rounded))
+              .foregroundStyle(.white)
+            if let s = session.currentSeasonNumber {
+              Text("Season \(s) · \(session.seasonEpisodes.count) episodes")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.6))
+            }
+          }
+          Spacer()
+          Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+              showEpisodeSidebar = false
+            }
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 12, weight: .bold))
+              .foregroundStyle(.white.opacity(0.9))
+              .frame(width: 28, height: 28)
+              .background(Color.white.opacity(0.12), in: Circle())
+          }
+          .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+
+        Divider()
+          .overlay(Color.white.opacity(0.12))
+
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(spacing: 10) {
+              ForEach(session.seasonEpisodes) { ep in
+                let isCurrent = ep.seasonNumber == session.currentSeasonNumber && ep.episodeNumber == session.currentEpisodeNumber
+                Button {
+                  guard !isCurrent else { return }
+                  Task { await session.switchEpisode(to: ep) }
+                } label: {
+                  HStack(spacing: 10) {
+                    ZStack(alignment: .bottomTrailing) {
+                      RelayImageView(path: ep.stillPath, size: .w780, placeholderSymbol: "play.rectangle")
+                        .frame(width: 96, height: 54)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                      if isCurrent {
+                        Image(systemName: "waveform")
+                          .font(.system(size: 10, weight: .bold))
+                          .foregroundStyle(.white)
+                          .padding(4)
+                          .background(TheaterTheme.accentBlue, in: Circle())
+                          .padding(4)
+                      }
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                      HStack(spacing: 6) {
+                        Text("E\(ep.episodeNumber)")
+                          .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                          .foregroundStyle(isCurrent ? TheaterTheme.accentBlue : .white.opacity(0.65))
+                        if let runtime = ep.runtimeMinutes, runtime > 0 {
+                          Text("· \(runtime)m")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.45))
+                        }
+                      }
+                      Text(ep.name)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                      if let overview = ep.overview, !overview.isEmpty {
+                        Text(overview)
+                          .font(.caption2)
+                          .foregroundStyle(.white.opacity(0.55))
+                          .lineLimit(2)
+                          .multilineTextAlignment(.leading)
+                      }
+                    }
+                    Spacer(minLength: 0)
+                  }
+                  .padding(9)
+                  .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                      .fill(isCurrent ? TheaterTheme.accentBlue.opacity(0.18) : Color.white.opacity(0.06))
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                          .strokeBorder(isCurrent ? TheaterTheme.accentBlue.opacity(0.6) : Color.white.opacity(0.1), lineWidth: 0.9)
+                      )
+                  )
+                }
+                .buttonStyle(.plain)
+                .id(ep.id)
               }
             }
-            Spacer()
-            if isCurrent {
-              Image(systemName: "play.fill")
-                .foregroundStyle(Color.accentColor)
+            .padding(14)
+          }
+          .onAppear {
+            if let current = session.seasonEpisodes.first(where: {
+              $0.seasonNumber == session.currentSeasonNumber && $0.episodeNumber == session.currentEpisodeNumber
+            }) {
+              proxy.scrollTo(current.id, anchor: .center)
             }
           }
         }
-        .buttonStyle(.plain)
       }
-      .navigationTitle("Episodes")
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") { showEpisodeDrawer = false }
+      .frame(width: episodeSidebarWidth)
+      .frame(maxHeight: .infinity)
+      .background {
+        ZStack {
+          Rectangle().fill(.ultraThinMaterial)
+          Color.black.opacity(0.55)
         }
+        .ignoresSafeArea(edges: .vertical)
+      }
+      .overlay(alignment: .leading) {
+        Rectangle()
+          .fill(Color.white.opacity(0.14))
+          .frame(width: 0.8)
+          .ignoresSafeArea(edges: .vertical)
+      }
+      .shadow(color: .black.opacity(0.55), radius: 24, x: -8)
+      .onHover { hovering in
+        session.setControlsHovering(hovering)
       }
     }
-    #if os(macOS)
-    .frame(minWidth: 420, minHeight: 460)
-    #endif
   }
 
   private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
@@ -461,6 +894,12 @@ struct TheaterPlayerView: View {
     case .space:
       session.togglePlayPause()
       return .handled
+    case .return:
+      if session.activeSkipIntroTarget != nil {
+        Task { await session.skipIntro() }
+        return .handled
+      }
+      return .ignored
     case .leftArrow:
       Task { await session.skip(by: -skipIntervalSeconds) }
       return .handled
@@ -474,6 +913,12 @@ struct TheaterPlayerView: View {
       session.setVolume(session.volume - 0.05)
       return .handled
     case .escape:
+      if showEpisodeSidebar {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+        }
+        return .handled
+      }
       session.close()
       dismiss()
       return .handled

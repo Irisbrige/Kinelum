@@ -11,12 +11,52 @@ nonisolated struct WatchProgress: Identifiable, Hashable, Sendable {
   let durationSeconds: TimeInterval
   let isWatched: Bool
   let lastSourceID: UUID?
+  let titleSnapshot: String?
+  let episodeTitleSnapshot: String?
+  let backdropPathSnapshot: String?
+  let posterPathSnapshot: String?
   let lastPlayedAt: Date
   let updatedAt: Date
+
+  init(
+    progressKey: String,
+    canonicalID: CanonicalMediaID,
+    seasonNumber: Int? = nil,
+    episodeNumber: Int? = nil,
+    positionSeconds: TimeInterval,
+    durationSeconds: TimeInterval,
+    isWatched: Bool,
+    lastSourceID: UUID? = nil,
+    titleSnapshot: String? = nil,
+    episodeTitleSnapshot: String? = nil,
+    backdropPathSnapshot: String? = nil,
+    posterPathSnapshot: String? = nil,
+    lastPlayedAt: Date,
+    updatedAt: Date
+  ) {
+    self.progressKey = progressKey
+    self.canonicalID = canonicalID
+    self.seasonNumber = seasonNumber
+    self.episodeNumber = episodeNumber
+    self.positionSeconds = positionSeconds
+    self.durationSeconds = durationSeconds
+    self.isWatched = isWatched
+    self.lastSourceID = lastSourceID
+    self.titleSnapshot = titleSnapshot
+    self.episodeTitleSnapshot = episodeTitleSnapshot
+    self.backdropPathSnapshot = backdropPathSnapshot
+    self.posterPathSnapshot = posterPathSnapshot
+    self.lastPlayedAt = lastPlayedAt
+    self.updatedAt = updatedAt
+  }
 
   var progressFraction: Double {
     guard durationSeconds > 0 else { return 0 }
     return min(max(positionSeconds / durationSeconds, 0), 1)
+  }
+
+  var remainingSeconds: TimeInterval {
+    max(durationSeconds - positionSeconds, 0)
   }
 }
 

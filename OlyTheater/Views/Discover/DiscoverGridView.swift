@@ -3,6 +3,7 @@ import SwiftUI
 struct DiscoverGridView: View {
   @Environment(AppContainer.self) private var container
   let kind: MediaKind
+  var kindBinding: Binding<MediaKind>? = nil
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var genres: [MediaGenre] = []
@@ -14,51 +15,83 @@ struct DiscoverGridView: View {
   @State private var isLoading = false
   @State private var errorMessage: String?
 
-  private let columns = [GridItem(.adaptive(minimum: 156, maximum: 180), spacing: 18)]
+  private var cardWidth: CGFloat {
+    #if os(iOS)
+    112
+    #else
+    160
+    #endif
+  }
+
+  private var columns: [GridItem] {
+    #if os(iOS)
+    [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
+    #else
+    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    #endif
+  }
+
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    28
+    #endif
+  }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        filterBar
+    ZStack {
+      TheaterCanvasBackground()
 
-        if let errorMessage, items.isEmpty {
-          VStack(spacing: 12) {
-            Text(errorMessage)
-              .font(.callout)
-              .foregroundStyle(.secondary)
-            Button("Retry") {
-              Task { await reload() }
-            }
-            .buttonStyle(.borderedProminent)
-          }
-          .frame(maxWidth: .infinity, minHeight: 240)
-        } else {
-          LazyVGrid(columns: columns, spacing: 22) {
-            ForEach(items) { item in
-              Button {
-                onSelectMedia(item.canonicalID)
-              } label: {
-                PosterCardView(item: item)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          filterBar
+
+          if let errorMessage, items.isEmpty {
+            VStack(spacing: 12) {
+              Text(errorMessage)
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
+                .textSelection(.enabled)
+              Button("Retry") {
+                Task { await reload() }
               }
-              .buttonStyle(.plain)
-              .onAppear {
-                if item.id == items.last?.id, currentPage < totalPages, !isLoading {
-                  Task { await loadNextPage() }
+              .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+            }
+            .frame(maxWidth: .infinity, minHeight: 260)
+          } else {
+            LazyVGrid(columns: columns, spacing: 22) {
+              ForEach(items) { item in
+                Button {
+                  onSelectMedia(item.canonicalID)
+                } label: {
+                  PosterCardView(item: item, width: cardWidth)
+                }
+                .buttonStyle(.plain)
+                .onAppear {
+                  if item.id == items.last?.id, currentPage < totalPages, !isLoading {
+                    Task { await loadNextPage() }
+                  }
                 }
               }
             }
-          }
 
-          if isLoading {
-            ProgressView()
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 20)
+            if isLoading {
+              ProgressView()
+                .tint(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            }
           }
         }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 18)
       }
-      .padding(24)
     }
-    .navigationTitle(kind == .movie ? "Movies" : "TV Shows")
+    .navigationTitle(kindBinding != nil ? "Catalog" : (kind == .movie ? "Movies" : "TV Shows"))
+    #if os(iOS)
+    .navigationBarTitleDisplayMode(.inline)
+    #endif
     .task(id: kind) {
       await loadGenresAndInitial()
     }
@@ -71,23 +104,34 @@ struct DiscoverGridView: View {
   }
 
   private var filterBar: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Picker("Sort", selection: $sortBy) {
-          Text("Popular").tag("popularity.desc")
-          Text("Top Rated").tag("vote_average.desc")
-          Text("Newest").tag(kind == .movie ? "primary_release_date.desc" : "first_air_date.desc")
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        if let kindBinding {
+          HStack(spacing: 4) {
+            mediaKindPill(title: "Movies", target: .movie, binding: kindBinding)
+            mediaKindPill(title: "TV Shows", target: .tv, binding: kindBinding)
+          }
+          .padding(3)
+          .background(TheaterTheme.surfaceCard, in: Capsule())
+          .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 320)
 
-        Spacer()
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            sortPill(title: "Popular", value: "popularity.desc")
+            sortPill(title: "Top Rated", value: "vote_average.desc")
+            sortPill(
+              title: "Newest",
+              value: kind == .movie ? "primary_release_date.desc" : "first_air_date.desc"
+            )
+          }
+        }
       }
 
       if !genres.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
-            genreChip(title: "All", genreID: nil)
+            genreChip(title: "All Genres", genreID: nil)
             ForEach(genres) { genre in
               genreChip(title: genre.name, genreID: genre.id)
             }
@@ -97,20 +141,63 @@ struct DiscoverGridView: View {
     }
   }
 
+  private func mediaKindPill(title: String, target: MediaKind, binding: Binding<MediaKind>) -> some View {
+    let active = binding.wrappedValue == target
+    return Button {
+      withAnimation(.easeInOut(duration: 0.18)) {
+        binding.wrappedValue = target
+      }
+    } label: {
+      Text(title)
+        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(active ? Color.black : .white.opacity(0.78))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(active ? Color.white : .clear, in: Capsule())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func sortPill(title: String, value: String) -> some View {
+    let active = sortBy == value
+    return Button {
+      sortBy = value
+    } label: {
+      Text(title)
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .foregroundStyle(active ? .white : .white.opacity(0.65))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+          Capsule()
+            .fill(active ? TheaterTheme.accentBlue.opacity(0.85) : TheaterTheme.surfaceCard)
+            .overlay(
+              Capsule()
+                .strokeBorder(active ? Color.white.opacity(0.3) : TheaterTheme.borderSubtle, lineWidth: 0.8)
+            )
+        )
+    }
+    .buttonStyle(.plain)
+  }
+
   private func genreChip(title: String, genreID: Int?) -> some View {
     let isSelected = selectedGenreID == genreID
     return Button {
       selectedGenreID = genreID
     } label: {
       Text(title)
-        .font(.caption.weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5.5)
         .background(
-          isSelected ? Color.accentColor : Color.secondary.opacity(0.15),
-          in: Capsule()
+          Capsule()
+            .fill(isSelected ? Color.white : TheaterTheme.surfaceCard)
+            .overlay(
+              Capsule()
+                .strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+            )
         )
-        .foregroundStyle(isSelected ? .white : .primary)
+        .foregroundStyle(isSelected ? Color.black : .white.opacity(0.82))
     }
     .buttonStyle(.plain)
   }

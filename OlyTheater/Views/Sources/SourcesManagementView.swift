@@ -8,42 +8,63 @@ struct SourcesManagementView: View {
   @State private var showingAddSheet = false
   @State private var errorMessage: String?
 
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    28
+    #endif
+  }
+
   var body: some View {
-    Group {
-      if sources.isEmpty {
-        ContentUnavailableView {
-          Label("No Playback Sources", systemImage: "server.rack")
-        } description: {
-          Text("Add one or more Emby servers to aggregate playable streams across movies and TV shows. Credentials are encrypted with AES-256-GCM inside the app.")
-        } actions: {
-          Button("Add Emby Source") {
-            showingAddSheet = true
-          }
-          .buttonStyle(.borderedProminent)
-        }
-      } else {
-        List {
-          Section {
-            ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
-              sourceRow(source, index: index)
+    ZStack {
+      TheaterCanvasBackground()
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          if sources.isEmpty {
+            emptyStateCard
+          } else {
+            CinemaSectionHeader(
+              title: "Playback Sources",
+              subtitle: "\(sources.filter(\.isEnabled).count) of \(sources.count) enabled"
+            )
+
+            VStack(spacing: 12) {
+              ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
+                sourceCard(source, index: index)
+              }
             }
-          } header: {
-            Text("Configured Sources (Ordered by Priority)")
-          } footer: {
-            Text("When multiple sources have the same movie or episode, OlyTheater resolves all enabled sources concurrently and ranks them by priority and video quality.")
+
+            HStack(spacing: 10) {
+              Image(systemName: "lock.shield.fill")
+                .foregroundStyle(TheaterTheme.successGreen)
+              Text("All server tokens and credentials are encrypted inside the app with AES-256-GCM. Enabled sources are queried concurrently and ranked by priority and video quality.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.60))
+            }
+            .padding(14)
+            .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
           }
 
           if let errorMessage {
-            Section("Error") {
-              Text(errorMessage)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-            }
+            Text(errorMessage)
+              .font(.callout)
+              .foregroundStyle(.red)
+              .textSelection(.enabled)
+              .padding(12)
+              .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
         }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 20)
       }
     }
     .navigationTitle("Sources")
+    #if os(iOS)
+    .navigationBarTitleDisplayMode(.inline)
+    #endif
     .toolbar {
       ToolbarItem {
         Button {
@@ -57,67 +78,72 @@ struct SourcesManagementView: View {
       AddEmbySourceSheet(nextPriority: sources.count) {
         reloadSources()
       }
+      .preferredColorScheme(.dark)
     }
     .task {
       reloadSources()
     }
   }
 
-  private func sourceRow(_ source: MediaSourceConfig, index: Int) -> some View {
-    HStack(spacing: 14) {
-      Image(systemName: "server.rack")
-        .font(.title3)
-        .foregroundStyle(source.isEnabled ? Color.accentColor : Color.secondary)
-
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 8) {
-          Text(source.displayName)
-            .font(.headline)
-          Text(source.kind.rawValue.uppercased())
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.16), in: Capsule())
-          Text("#\(index + 1)")
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-
-        Text(source.baseURL.absoluteString)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-
-        if let status = connectionStatuses[source.id] {
-          Text(status)
-            .font(.caption2)
-            .foregroundStyle(status.hasPrefix("OK") ? .green : .orange)
-        }
+  private var emptyStateCard: some View {
+    VStack(spacing: 16) {
+      ZStack {
+        Circle()
+          .fill(TheaterTheme.accentBlue.opacity(0.16))
+          .frame(width: 72, height: 72)
+        Image(systemName: "server.rack")
+          .font(.system(size: 30))
+          .foregroundStyle(TheaterTheme.accentBlue)
       }
+      Text("Connect Your Emby Servers")
+        .font(.title3.weight(.bold))
+        .foregroundStyle(.white)
+      Text("Add one or more Emby servers to unlock Direct Play streaming and live multi-source selection across the entire catalog.")
+        .font(.callout)
+        .foregroundStyle(.white.opacity(0.65))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 420)
+      Button {
+        showingAddSheet = true
+      } label: {
+        Label("Add Emby Source", systemImage: "plus")
+      }
+      .buttonStyle(CinemaPrimaryButtonStyle())
+      .padding(.top, 4)
+    }
+    .padding(32)
+    .frame(maxWidth: .infinity, minHeight: 340)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9))
+  }
 
-      Spacer()
-
-      HStack(spacing: 8) {
-        Button {
-          moveSource(at: index, delta: -1)
-        } label: {
-          Image(systemName: "arrow.up")
+  private func sourceCard(_ source: MediaSourceConfig, index: Int) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(source.isEnabled ? TheaterTheme.accentBlue.opacity(0.20) : Color.white.opacity(0.06))
+            .frame(width: 42, height: 42)
+          Image(systemName: "server.rack")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(source.isEnabled ? TheaterTheme.accentBlue : .white.opacity(0.4))
         }
-        .buttonStyle(.borderless)
-        .disabled(index == 0)
 
-        Button {
-          moveSource(at: index, delta: 1)
-        } label: {
-          Image(systemName: "arrow.down")
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 8) {
+            Text(source.displayName)
+              .font(.system(size: 15, weight: .bold, design: .rounded))
+              .foregroundStyle(.white)
+            CinemaSpecBadge(text: source.kind.rawValue.uppercased(), tint: TheaterTheme.accentBlue)
+            CinemaSpecBadge(text: "#\(index + 1)", tint: .white)
+          }
+          Text(source.baseURL.absoluteString)
+            .font(.caption)
+            .foregroundStyle(.white.opacity(0.55))
+            .lineLimit(1)
         }
-        .buttonStyle(.borderless)
-        .disabled(index >= sources.count - 1)
 
-        Button("Test") {
-          Task { await testSource(source) }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        Spacer()
 
         Toggle("", isOn: Binding(
           get: { source.isEnabled },
@@ -126,16 +152,60 @@ struct SourcesManagementView: View {
           }
         ))
         .labelsHidden()
+        .tint(TheaterTheme.accentBlue)
+      }
+
+      HStack(spacing: 10) {
+        if let status = connectionStatuses[source.id] {
+          HStack(spacing: 5) {
+            Circle()
+              .fill(status.hasPrefix("OK") ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
+              .frame(width: 7, height: 7)
+            Text(status)
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(status.hasPrefix("OK") ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
+          }
+        } else {
+          Text(source.syncWatchProgress ? "Progress sync on" : "Progress sync off")
+            .font(.caption2)
+            .foregroundStyle(.white.opacity(0.45))
+        }
+
+        Spacer()
+
+        Button {
+          moveSource(at: index, delta: -1)
+        } label: {
+          Image(systemName: "arrow.up")
+        }
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
+        .disabled(index == 0)
+
+        Button {
+          moveSource(at: index, delta: 1)
+        } label: {
+          Image(systemName: "arrow.down")
+        }
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
+        .disabled(index >= sources.count - 1)
+
+        Button("Test") {
+          Task { await testSource(source) }
+        }
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
 
         Button(role: .destructive) {
           deleteSource(source)
         } label: {
           Image(systemName: "trash")
+            .foregroundStyle(.red.opacity(0.9))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
       }
     }
-    .padding(.vertical, 4)
+    .padding(16)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9))
   }
 
   private func reloadSources() {

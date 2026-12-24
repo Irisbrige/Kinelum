@@ -17,6 +17,9 @@ final class AppContainer {
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
 
+  /// macOS 独立播放窗口启动请求注册表
+  private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
+
   init(
     modelContainer: ModelContainer,
     vault: CredentialVault = CredentialVault(),
@@ -38,6 +41,19 @@ final class AppContainer {
     self.relayClient = client
     self.catalogProvider = catalogProvider ?? RelayCatalogProvider(client: client)
     self.imageLoader = PosterImageLoader(client: client)
+  }
+
+  func registerPlaybackRequest(_ request: PlaybackLaunchRequest) -> UUID {
+    playbackLaunchRequests[request.id] = request
+    return request.id
+  }
+
+  func playbackRequest(for id: UUID) -> PlaybackLaunchRequest? {
+    playbackLaunchRequests[id]
+  }
+
+  func releasePlaybackRequest(id: UUID) {
+    playbackLaunchRequests.removeValue(forKey: id)
   }
 
   /// 加载所有已启用的播放源及其解密凭据，供 SourceAggregator 并发解析使用

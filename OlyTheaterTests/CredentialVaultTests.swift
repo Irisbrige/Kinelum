@@ -68,4 +68,19 @@ struct CredentialVaultTests {
     #expect(!String(describing: secret).contains("top-secret"))
     #expect(!String(reflecting: secret).contains("raw-password"))
   }
+
+  @Test func localSandboxMasterKeyStorePersistsKeyAcrossVaultInstances() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("OlyTheaterVaultTest-\(UUID().uuidString)", isDirectory: true)
+    let keyFile = tempDir.appendingPathComponent(".vault-master-v1.key")
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let vault1 = CredentialVault(keyProvider: LocalSandboxMasterKeyStore(fileURL: keyFile))
+    let secret = MediaSourceSecret(accessToken: "emby-persisted-token", userID: "u99")
+    let blob = try await vault1.seal(secret)
+
+    let vault2 = CredentialVault(keyProvider: LocalSandboxMasterKeyStore(fileURL: keyFile))
+    let opened = try await vault2.open(blob)
+    #expect(opened == secret)
+  }
 }

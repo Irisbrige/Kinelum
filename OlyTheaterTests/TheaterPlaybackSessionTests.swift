@@ -280,4 +280,105 @@ struct TheaterPlaybackSessionTests {
     #expect(persisted?.positionSeconds == 2500)
     #expect(persisted?.lastSourceID == sourceB.id)
   }
+
+  @Test func volumeAdjustmentAndQuickPointerExitAutoHideWork() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterChromeTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: false,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let movieID = CanonicalMediaID(kind: .movie, tmdbID: 123)
+    let stream = ResolvedStream(
+      id: "s1",
+      sourceID: source.id,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "1",
+      mediaSourceID: "ms1",
+      displayLabel: "1080p",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "H264",
+      hdrFormat: nil,
+      audioSummary: "AAC",
+      bitRate: 8_000_000,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let detail = MediaDetail(
+      canonicalID: movieID,
+      imdbID: nil,
+      title: "Test",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: nil,
+      runtimeMinutes: 100,
+      voteAverage: nil,
+      status: nil,
+      genres: [],
+      cast: [],
+      seasons: [],
+      recommendations: []
+    )
+    let request = PlaybackLaunchRequest(
+      media: detail,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      episodeTitle: nil,
+      initialStream: stream,
+      availableStreams: [stream]
+    )
+    let mockEngine = MockTheaterEngine()
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+    await session.start()
+
+    // 音量拖动至 0 自动静音，拖回正值自动取消静音，静音状态下点击恢复默认音量
+    session.setVolume(0)
+    #expect(session.isMuted)
+    #expect(mockEngine.isMuted)
+
+    session.toggleMute()
+    #expect(!session.isMuted)
+    #expect(session.volume == 0.5)
+
+    session.setVolume(0.75)
+    #expect(session.volume == 0.75)
+    #expect(!session.isMuted)
+
+    // 指针移出窗口后在极短间隔内自动隐藏控制栏
+    #expect(session.isChromeVisible)
+    session.handlePointerHoverChanged(false)
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(!session.isChromeVisible)
+
+    // 指针移回窗口立即恢复显示
+    session.handlePointerHoverChanged(true)
+    #expect(session.isChromeVisible)
+    session.close()
+  }
 }

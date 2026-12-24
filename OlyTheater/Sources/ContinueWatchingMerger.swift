@@ -18,6 +18,7 @@ nonisolated enum ContinueWatchingMerger {
 
     for item in remote {
       let key = item.canonicalID.progressKey(season: item.seasonNumber, episode: item.episodeNumber)
+      let existing = byKey[key]
       let candidate = WatchProgress(
         progressKey: key,
         canonicalID: item.canonicalID,
@@ -27,10 +28,14 @@ nonisolated enum ContinueWatchingMerger {
         durationSeconds: item.durationSeconds,
         isWatched: item.isWatched,
         lastSourceID: item.sourceID,
+        titleSnapshot: item.titleSnapshot ?? existing?.titleSnapshot,
+        episodeTitleSnapshot: item.episodeTitleSnapshot ?? existing?.episodeTitleSnapshot,
+        backdropPathSnapshot: existing?.backdropPathSnapshot,
+        posterPathSnapshot: existing?.posterPathSnapshot,
         lastPlayedAt: item.lastPlayedAt,
         updatedAt: item.lastPlayedAt
       )
-      if let existing = byKey[key] {
+      if let existing {
         if candidate.lastPlayedAt > existing.lastPlayedAt {
           byKey[key] = candidate
         }

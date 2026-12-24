@@ -146,20 +146,12 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       ?? info.mediaSources?.first
     let headers = await apiClient.authHeaders(secret: secret)
 
+    let containerExt = Self.normalizedContainerExtension(mediaSource?.container ?? stream.container)
     let playURL: URL
-    if let direct = mediaSource?.directStreamUrl, !direct.isEmpty {
-      if direct.hasPrefix("http://") || direct.hasPrefix("https://"), let abs = URL(string: direct) {
-        playURL = abs
-      } else if let rel = URL(string: direct, relativeTo: config.baseURL)?.absoluteURL {
-        playURL = rel
-      } else {
-        playURL = try await apiClient.directPlayURL(
-          baseURL: config.baseURL,
-          itemID: stream.remoteItemID,
-          mediaSourceID: stream.mediaSourceID,
-          token: secret.accessToken
-        )
-      }
+    if let direct = mediaSource?.directStreamUrl, !direct.isEmpty,
+       let resolved = Self.resolveDirectStreamURL(direct, baseURL: config.baseURL, token: secret.accessToken)
+    {
+      playURL = resolved
     } else if mediaSource?.sourceProtocol?.caseInsensitiveCompare("Http") == .orderedSame,
               let path = mediaSource?.path,
               let directHTTP = URL(string: path)
@@ -170,7 +162,8 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
         baseURL: config.baseURL,
         itemID: stream.remoteItemID,
         mediaSourceID: stream.mediaSourceID,
-        token: secret.accessToken
+        token: secret.accessToken,
+        containerExtension: containerExt
       )
     }
 
@@ -198,12 +191,20 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       }
     }
 
+    let itemDetail = try? await apiClient.fetchItemDetail(
+      baseURL: config.baseURL,
+      userID: userID,
+      itemID: stream.remoteItemID,
+      secret: secret
+    )
+    let markers = Self.extractIntroAndCredits(from: itemDetail?.chapters ?? [], totalDurationTicks: itemDetail?.runTimeTicks)
+
     return PlaybackTicket(
       stream: stream,
       playbackSource: PlaybackSource(url: playURL, httpHeaders: headers),
       externalSubtitles: externalSubtitles,
-      introRange: nil,
-      creditsStart: nil,
+      introRange: markers.introRange,
+      creditsStart: markers.creditsStart,
       playSessionID: info.playSessionId
     )
   }
@@ -256,6 +257,8 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
           positionSeconds: posSec,
           durationSeconds: durSec,
           isWatched: item.userData?.played ?? false,
+          titleSnapshot: kind == .tv ? (item.seriesName ?? item.name) : item.name,
+          episodeTitleSnapshot: kind == .tv ? item.name : nil,
           lastPlayedAt: playedAt
         )
       )
@@ -298,6 +301,139 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     raw.lowercased()
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
       .joined()
+  }
+
+  /// 将 Emby / FFmpeg 返回的容器名规范化为标准文件扩展名（如 "matroska,webm" → "mkv"）
+  nonisolated static func normalizedContainerExtension(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let tokens = Set(
+      raw
+        .lowercased()
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    )
+    if tokens.contains("mkv") || tokens.contains("matroska") { return "mkv" }
+    if tokens.contains("mp4") { return "mp4" }
+    if tokens.contains("webm") { return "webm" }
+    if tokens.contains("ts") || tokens.contains("mpegts") { return "ts" }
+    if tokens.contains("m2ts") || tokens.contains("mts") { return "m2ts" }
+    if tokens.contains("flv") { return "flv" }
+    if tokens.contains("m4v") { return "m4v" }
+    if tokens.contains("mov") { return "mov" }
+    if tokens.contains("avi") { return "avi" }
+    if tokens.contains("wmv") || tokens.contains("asf") { return "wmv" }
+    if tokens.contains("mpg") || tokens.contains("mpeg") { return "mpg" }
+    return nil
+  }
+
+  /// 解析 Emby 返回的 DirectStreamUrl，保留反代子路径（如 /emby）并在同源缺少 api_key 时补齐
+  nonisolated static func resolveDirectStreamURL(
+    _ direct: String,
+    baseURL: URL,
+    token: String
+  ) -> URL? {
+    let trimmed = direct.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+
+    let resolved: URL
+    if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+      guard let abs = URL(string: trimmed) else { return nil }
+      resolved = abs
+    } else {
+      guard var baseComp = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+            let relComp = URLComponents(string: trimmed)
+      else {
+        return URL(string: trimmed, relativeTo: baseURL)?.absoluteURL
+      }
+      let basePath = baseComp.path.hasSuffix("/") ? String(baseComp.path.dropLast()) : baseComp.path
+      let relPath = relComp.path.hasPrefix("/") ? relComp.path : "/\(relComp.path)"
+      if !basePath.isEmpty, !relPath.lowercased().hasPrefix(basePath.lowercased() + "/") {
+        baseComp.path = basePath + relPath
+      } else {
+        baseComp.path = relPath
+      }
+      baseComp.percentEncodedQuery = relComp.percentEncodedQuery
+      guard let combined = baseComp.url else { return nil }
+      resolved = combined
+    }
+
+    // 若仍指向同一 Emby 宿主且缺少 api_key，补齐以防跨引擎/302 跳转丢头
+    if resolved.host?.caseInsensitiveCompare(baseURL.host ?? "") == .orderedSame,
+       var comp = URLComponents(url: resolved, resolvingAgainstBaseURL: false)
+    {
+      var items = comp.queryItems ?? []
+      let hasKey = items.contains {
+        $0.name.caseInsensitiveCompare("api_key") == .orderedSame
+          || $0.name.caseInsensitiveCompare("X-Emby-Token") == .orderedSame
+      }
+      if !hasKey {
+        items.append(URLQueryItem(name: "api_key", value: token))
+        comp.queryItems = items
+        if let updated = comp.url {
+          return updated
+        }
+      }
+    }
+    return resolved
+  }
+
+  /// 从 Emby Chapters / MarkerType 中提取片头区间与片尾起点
+  nonisolated static func extractIntroAndCredits(
+    from chapters: [EmbyChapterDTO],
+    totalDurationTicks: Int64?
+  ) -> (introRange: ClosedRange<TimeInterval>?, creditsStart: TimeInterval?) {
+    guard !chapters.isEmpty else { return (nil, nil) }
+
+    var introStart: TimeInterval?
+    var introEnd: TimeInterval?
+    var creditsStart: TimeInterval?
+
+    let sorted = chapters
+      .compactMap { ch -> (start: TimeInterval, name: String, marker: String)? in
+        guard let ticks = ch.startPositionTicks else { return nil }
+        return (
+          start: Double(ticks) / 10_000_000.0,
+          name: (ch.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          marker: (ch.markerType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        )
+      }
+      .sorted { $0.start < $1.start }
+
+    for (idx, chapter) in sorted.enumerated() {
+      if chapter.marker == "introstart" {
+        introStart = chapter.start
+      } else if chapter.marker == "introend" {
+        introEnd = chapter.start
+      } else if chapter.marker == "creditsstart" {
+        creditsStart = chapter.start
+      } else if introStart == nil,
+                (chapter.name == "intro" || chapter.name == "opening" || chapter.name == "op" || chapter.name.contains("opening credits") || chapter.name.contains("片头"))
+      {
+        introStart = chapter.start
+        if idx + 1 < sorted.count {
+          let nextStart = sorted[idx + 1].start
+          if nextStart > chapter.start && (nextStart - chapter.start) <= 210 {
+            introEnd = nextStart
+          }
+        }
+      } else if creditsStart == nil,
+                (chapter.name == "credits" || chapter.name == "outro" || chapter.name == "ed" || chapter.name.contains("end credits") || chapter.name.contains("片尾"))
+      {
+        creditsStart = chapter.start
+      }
+    }
+
+    var resolvedIntro: ClosedRange<TimeInterval>?
+    if let start = introStart, let end = introEnd, end > start + 5 {
+      resolvedIntro = start...end
+    } else if let start = introStart, let total = totalDurationTicks {
+      let dur = Double(total) / 10_000_000.0
+      let fallbackEnd = min(start + 90, dur)
+      if fallbackEnd > start + 5 {
+        resolvedIntro = start...fallbackEnd
+      }
+    }
+    return (resolvedIntro, creditsStart)
   }
 
   private static func mapToStreams(

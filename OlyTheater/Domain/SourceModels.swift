@@ -111,7 +111,33 @@ nonisolated struct RemoteProgressItem: Hashable, Sendable {
   let positionSeconds: TimeInterval
   let durationSeconds: TimeInterval
   let isWatched: Bool
+  let titleSnapshot: String?
+  let episodeTitleSnapshot: String?
   let lastPlayedAt: Date
+
+  init(
+    sourceID: UUID,
+    canonicalID: CanonicalMediaID,
+    seasonNumber: Int? = nil,
+    episodeNumber: Int? = nil,
+    positionSeconds: TimeInterval,
+    durationSeconds: TimeInterval,
+    isWatched: Bool,
+    titleSnapshot: String? = nil,
+    episodeTitleSnapshot: String? = nil,
+    lastPlayedAt: Date
+  ) {
+    self.sourceID = sourceID
+    self.canonicalID = canonicalID
+    self.seasonNumber = seasonNumber
+    self.episodeNumber = episodeNumber
+    self.positionSeconds = positionSeconds
+    self.durationSeconds = durationSeconds
+    self.isWatched = isWatched
+    self.titleSnapshot = titleSnapshot
+    self.episodeTitleSnapshot = episodeTitleSnapshot
+    self.lastPlayedAt = lastPlayedAt
+  }
 }
 
 nonisolated enum SourceQueryState: Equatable, Sendable {

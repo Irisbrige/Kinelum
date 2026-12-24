@@ -8,5 +8,10 @@
 	<string>$(OLY_RELAY_SIGNING_KEY_ID)</string>
 	<key>OlyRelaySigningSecret</key>
 	<string>$(OLY_RELAY_SIGNING_SECRET)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

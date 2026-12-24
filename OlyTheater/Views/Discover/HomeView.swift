@@ -15,55 +15,98 @@ struct HomeView: View {
   @State private var popularMovies: [MediaSummary] = []
   @State private var popularTV: [MediaSummary] = []
   @State private var topRatedMovies: [MediaSummary] = []
+  @State private var heroIndex = 0
   @State private var isLoading = false
   @State private var errorMessage: String?
 
+  private var heroCandidates: [MediaSummary] {
+    Array(trending.prefix(5))
+  }
+
+  private var posterWidth: CGFloat {
+    #if os(iOS)
+    132
+    #else
+    160
+    #endif
+  }
+
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    28
+    #endif
+  }
+
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 28) {
-        if !container.relayConfiguration.isConfigured {
-          missingSecretBanner
+    ZStack {
+      TheaterCanvasBackground()
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 28) {
+          if !container.relayConfiguration.isConfigured {
+            missingSecretBanner
+              .padding(.horizontal, horizontalPadding)
+              .padding(.top, 12)
+          }
+
+          if let errorMessage, trending.isEmpty {
+            errorStateView(message: errorMessage)
+              .padding(.horizontal, horizontalPadding)
+          } else {
+            if !heroCandidates.isEmpty {
+              heroShowcase
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, 8)
+            }
+
+            if !continueWatching.isEmpty {
+              continueWatchingSection
+            }
+
+            if !trending.isEmpty {
+              carouselSection(title: "Trending This Week", subtitle: "Global Top Picks", items: trending)
+            }
+            if !popularMovies.isEmpty {
+              carouselSection(title: "Popular Movies", subtitle: "Now Streaming", items: popularMovies)
+            }
+            if !popularTV.isEmpty {
+              carouselSection(title: "Popular TV Shows", subtitle: "Binge-Worthy", items: popularTV)
+            }
+            if !topRatedMovies.isEmpty {
+              carouselSection(title: "Top Rated Classics", subtitle: "Critically Acclaimed", items: topRatedMovies)
+            }
+
+            if isLoading && trending.isEmpty {
+              VStack(spacing: 12) {
+                ProgressView()
+                  .tint(.white)
+                Text("Curating your cinema...")
+                  .font(.callout)
+                  .foregroundStyle(.white.opacity(0.6))
+              }
+              .frame(maxWidth: .infinity, minHeight: 300)
+            }
+          }
         }
-
-        if let errorMessage, trending.isEmpty {
-          errorStateView(message: errorMessage)
-        } else {
-          if let hero = trending.first {
-            heroBanner(hero)
-          }
-
-          if !continueWatching.isEmpty {
-            continueWatchingRow
-          }
-
-          if !trending.isEmpty {
-            carouselRow(title: "Trending This Week", items: trending)
-          }
-          if !popularMovies.isEmpty {
-            carouselRow(title: "Popular Movies", items: popularMovies)
-          }
-          if !popularTV.isEmpty {
-            carouselRow(title: "Popular TV Shows", items: popularTV)
-          }
-          if !topRatedMovies.isEmpty {
-            carouselRow(title: "Top Rated Movies", items: topRatedMovies)
-          }
-
-          if isLoading && trending.isEmpty {
-            ProgressView("Loading catalog...")
-              .frame(maxWidth: .infinity, minHeight: 260)
-          }
-        }
+        .padding(.bottom, 36)
       }
-      .padding(24)
+      .refreshable {
+        await loadHome(force: true)
+      }
     }
     .navigationTitle("Home")
+    #if os(iOS)
+    .navigationBarTitleDisplayMode(.inline)
+    #endif
     .toolbar {
       ToolbarItem {
         Button {
           Task { await loadHome(force: true) }
         } label: {
-          Label("Refresh", systemImage: "arrow.clockwise")
+          Image(systemName: "arrow.clockwise")
+            .foregroundStyle(.white.opacity(0.85))
         }
         .disabled(isLoading)
       }
@@ -71,122 +114,164 @@ struct HomeView: View {
     .task {
       if trending.isEmpty {
         await loadHome(force: false)
+      } else {
+        continueWatching = await container.loadMergedContinueWatching(limit: 15)
       }
     }
   }
 
-  private var missingSecretBanner: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "key.fill")
-        .foregroundStyle(.orange)
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Relay Signing Secret Not Configured")
-          .font(.headline)
-        Text("Copy Config/Relay.local.xcconfig.example to Config/Relay.local.xcconfig and set OLY_RELAY_SIGNING_SECRET, then rebuild.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-      Spacer()
-    }
-    .padding(14)
-    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-  }
+  private var heroShowcase: some View {
+    let active = heroCandidates[min(heroIndex, heroCandidates.count - 1)]
+    let heroHeight: CGFloat = {
+      #if os(iOS)
+      360
+      #else
+      420
+      #endif
+    }()
 
-  private func heroBanner(_ item: MediaSummary) -> some View {
-    ZStack(alignment: .bottomLeading) {
-      RelayImageView(path: item.backdropPath ?? item.posterPath, size: .w1280)
-        .frame(height: 320)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    return ZStack(alignment: .bottomLeading) {
+      RelayImageView(path: active.backdropPath ?? active.posterPath, size: .w1280)
+        .frame(height: heroHeight)
 
-      LinearGradient(
-        colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)],
-        startPoint: .top,
-        endPoint: .bottom
-      )
-      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      TheaterTheme.heroScrim
+      #if os(macOS)
+      TheaterTheme.horizontalHeroScrim
+      #endif
 
-      VStack(alignment: .leading, spacing: 8) {
-        Text(item.title)
-          .font(.largeTitle.weight(.bold))
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          CinemaSpecBadge(
+            text: active.canonicalID.kind == .movie ? "FEATURED MOVIE" : "FEATURED SERIES",
+            tint: TheaterTheme.accentBlue
+          )
+          if let year = active.releaseYear {
+            CinemaSpecBadge(text: String(year), tint: .white)
+          }
+          if let rating = active.voteAverage, rating > 0 {
+            CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: TheaterTheme.cinemaGold)
+          }
+        }
+
+        Text(active.title)
+          .font(.system(size: heroTitleSize, weight: .heavy, design: .rounded))
           .foregroundStyle(.white)
           .lineLimit(2)
+          .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
 
-        if let overview = item.overview {
+        if let overview = active.overview {
           Text(overview)
-            .font(.callout)
-            .foregroundStyle(.white.opacity(0.82))
+            .font(.system(size: 13.5))
+            .foregroundStyle(.white.opacity(0.80))
             .lineLimit(2)
-            .frame(maxWidth: 620, alignment: .leading)
+            .frame(maxWidth: 560, alignment: .leading)
         }
 
         HStack(spacing: 12) {
           Button {
-            onSelectMedia(item.canonicalID)
+            onSelectMedia(active.canonicalID)
           } label: {
-            Label("View Details", systemImage: "play.fill")
+            Label("Watch Now", systemImage: "play.fill")
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.large)
+          .buttonStyle(CinemaPrimaryButtonStyle())
+
+          Button {
+            onSelectMedia(active.canonicalID)
+          } label: {
+            Label("Details", systemImage: "info.circle")
+          }
+          .buttonStyle(CinemaGlassButtonStyle())
+
+          Spacer()
+
+          // 轮播切换指示器
+          if heroCandidates.count > 1 {
+            HStack(spacing: 6) {
+              ForEach(heroCandidates.indices, id: \.self) { idx in
+                Button {
+                  withAnimation(.easeInOut(duration: 0.25)) {
+                    heroIndex = idx
+                  }
+                } label: {
+                  Capsule()
+                    .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.32))
+                    .frame(width: idx == heroIndex ? 20 : 6, height: 6)
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
         }
         .padding(.top, 4)
       }
-      .padding(24)
+      .padding(heroPadding)
     }
-    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .frame(height: heroHeight)
+    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1)
+    )
+    .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
+    .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .onTapGesture {
-      onSelectMedia(item.canonicalID)
+      onSelectMedia(active.canonicalID)
     }
   }
 
-  private var continueWatchingRow: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Continue Watching")
-        .font(.title3.weight(.semibold))
+  private var heroTitleSize: CGFloat {
+    #if os(iOS)
+    26
+    #else
+    36
+    #endif
+  }
+
+  private var heroPadding: CGFloat {
+    #if os(iOS)
+    18
+    #else
+    28
+    #endif
+  }
+
+  private var continueWatchingSection: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      CinemaSectionHeader(title: "Continue Watching", subtitle: "Synced Across Sources")
+        .padding(.horizontal, horizontalPadding)
 
       ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 14) {
+        LazyHStack(spacing: 16) {
           ForEach(continueWatching) { item in
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
-              VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                  Image(systemName: item.canonicalID.kind == .movie ? "film" : "tv")
-                    .foregroundStyle(Color.accentColor)
-                  Text(continueTitle(for: item))
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                  Spacer()
-                }
-                ProgressView(value: item.progressFraction)
-                  .tint(Color.accentColor)
-                Text("\(MediaMetadata.formatTime(item.positionSeconds)) / \(MediaMetadata.formatTime(item.durationSeconds))")
-                  .font(.caption2.monospacedDigit())
-                  .foregroundStyle(.secondary)
-              }
-              .padding(12)
-              .frame(width: 220, alignment: .leading)
-              .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              ContinueWatchingCardView(
+                item: item,
+                width: continueCardWidth
+              )
             }
             .buttonStyle(.plain)
           }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 4)
       }
     }
   }
 
-  private func continueTitle(for item: WatchProgress) -> String {
-    if let s = item.seasonNumber, let e = item.episodeNumber {
-      return "TV #\(item.canonicalID.tmdbID) · S\(s)·E\(e)"
-    }
-    return "Movie #\(item.canonicalID.tmdbID)"
+  private var continueCardWidth: CGFloat {
+    #if os(iOS)
+    248
+    #else
+    286
+    #endif
   }
 
-  private func carouselRow(title: String, items: [MediaSummary]) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(title)
-        .font(.title3.weight(.semibold))
+  private func carouselSection(title: String, subtitle: String, items: [MediaSummary]) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      CinemaSectionHeader(title: title, subtitle: subtitle)
+        .padding(.horizontal, horizontalPadding)
 
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 16) {
@@ -194,26 +279,53 @@ struct HomeView: View {
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
-              PosterCardView(item: item)
+              PosterCardView(item: item, width: posterWidth)
             }
             .buttonStyle(.plain)
           }
         }
+        .padding(.horizontal, horizontalPadding)
         .padding(.vertical, 4)
       }
     }
   }
 
+  private var missingSecretBanner: some View {
+    HStack(spacing: 12) {
+      Image(systemName: "key.fill")
+        .foregroundStyle(TheaterTheme.hdrAmber)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Relay Signing Secret Not Configured")
+          .font(.callout.weight(.semibold))
+          .foregroundStyle(.white)
+        Text("Edit Config/Relay.local.xcconfig and set OLY_RELAY_SIGNING_SECRET, then rebuild.")
+          .font(.caption)
+          .foregroundStyle(.white.opacity(0.68))
+      }
+      Spacer()
+    }
+    .padding(14)
+    .background(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(TheaterTheme.hdrAmber.opacity(0.14))
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(TheaterTheme.hdrAmber.opacity(0.35), lineWidth: 1)
+        )
+    )
+  }
+
   private func errorStateView(message: String) -> some View {
-    VStack(spacing: 12) {
+    VStack(spacing: 14) {
       Image(systemName: "wifi.exclamationmark")
-        .font(.system(size: 36))
-        .foregroundStyle(.secondary)
+        .font(.system(size: 38))
+        .foregroundStyle(.white.opacity(0.55))
       Text("Unable to Load Catalog")
         .font(.headline)
+        .foregroundStyle(.white)
       Text(message)
         .font(.callout)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.white.opacity(0.65))
         .multilineTextAlignment(.center)
         .textSelection(.enabled)
         .frame(maxWidth: 420)
@@ -221,14 +333,16 @@ struct HomeView: View {
         Button("Retry") {
           Task { await loadHome(force: true) }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
         Button("Copy Error") {
           copyToPasteboard(message)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
       }
     }
+    .padding(28)
     .frame(maxWidth: .infinity, minHeight: 280)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
   }
 
   private func loadHome(force: Bool) async {

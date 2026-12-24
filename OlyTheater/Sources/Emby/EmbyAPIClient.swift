@@ -37,7 +37,7 @@ actor EmbyAPIClient {
 
   init(
     session: URLSession = .shared,
-    deviceID: String = KeychainClientIDStore(service: "com.irisbrige.OlyTheater.emby.deviceid").loadOrCreateClientID()
+    deviceID: String = LocalClientIDStore(service: "com.irisbrige.OlyTheater.emby.deviceid").loadOrCreateClientID()
   ) {
     self.session = session
     self.deviceID = deviceID
@@ -98,6 +98,22 @@ actor EmbyAPIClient {
     return try decode([EmbyUserDTO].self, from: data)
   }
 
+  func fetchItemDetail(
+    baseURL: URL,
+    userID: String,
+    itemID: String,
+    secret: MediaSourceSecret
+  ) async throws -> EmbyItemDTO {
+    let url = try buildURL(
+      baseURL: baseURL,
+      path: "/emby/Users/\(userID)/Items/\(itemID)",
+      queryItems: [URLQueryItem(name: "Fields", value: "Chapters")]
+    )
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemDTO.self, from: data)
+  }
+
   func fetchItems(
     baseURL: URL,
     userID: String,
@@ -150,7 +166,17 @@ actor EmbyAPIClient {
     )
     var request = makeAuthorizedRequest(url: url, secret: secret, method: "POST")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = Data("{}".utf8)
+    let profilePayload: [String: Any] = [
+      "DeviceProfile": [
+        "Name": "OlyTheater",
+        "MaxStreamingBitrate": 140_000_000,
+        "DirectPlayProfiles": [
+          ["Type": "Video"],
+          ["Type": "Audio"],
+        ],
+      ],
+    ]
+    request.httpBody = try JSONSerialization.data(withJSONObject: profilePayload)
     let data = try await execute(request)
     return try decode(EmbyPlaybackInfoResponseDTO.self, from: data)
   }
@@ -218,11 +244,13 @@ actor EmbyAPIClient {
     baseURL: URL,
     itemID: String,
     mediaSourceID: String,
-    token: String
+    token: String,
+    containerExtension: String? = nil
   ) throws -> URL {
-    try buildURL(
+    let suffix = containerExtension.map { ".\($0)" } ?? ""
+    return try buildURL(
       baseURL: baseURL,
-      path: "/emby/Videos/\(itemID)/stream",
+      path: "/emby/Videos/\(itemID)/stream\(suffix)",
       queryItems: [
         URLQueryItem(name: "Static", value: "true"),
         URLQueryItem(name: "MediaSourceId", value: mediaSourceID),

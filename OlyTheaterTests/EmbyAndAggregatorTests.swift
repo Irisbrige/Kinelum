@@ -179,10 +179,32 @@ struct EmbyAndAggregatorTests {
     let ticket = try await provider.buildPlaybackTicket(for: streams[0], config: config, secret: secret)
     #expect(ticket.playSessionID == "session-abc")
     #expect(ticket.playbackSource.httpHeaders["X-Emby-Token"] == "emby-token-999")
-    #expect(ticket.playbackSource.url.absoluteString.contains("/emby/Videos/item-77/stream"))
+    #expect(ticket.playbackSource.url.absoluteString.contains("/emby/Videos/item-77/stream.mkv"))
     #expect(ticket.playbackSource.url.absoluteString.contains("Static=true"))
     #expect(ticket.externalSubtitles.count == 1)
     #expect(ticket.externalSubtitles.first?.languageCode == "chi")
+  }
+
+  @Test func normalizesEmbyContainersAndResolvesSubpathDirectStreamURL() throws {
+    #expect(EmbySourceProvider.normalizedContainerExtension("matroska,webm") == "mkv")
+    #expect(EmbySourceProvider.normalizedContainerExtension("mov,mp4,m4a,3gp,3g2,mj2") == "mp4")
+    #expect(EmbySourceProvider.normalizedContainerExtension("mpegts") == "ts")
+    #expect(EmbySourceProvider.normalizedContainerExtension("MKV") == "mkv")
+
+    let baseWithSubpath = try #require(URL(string: "https://nas.example.com/emby"))
+    let resolved = EmbySourceProvider.resolveDirectStreamURL(
+      "/videos/42/original.mkv?MediaSourceId=ms1",
+      baseURL: baseWithSubpath,
+      token: "tok-123"
+    )
+    #expect(resolved?.absoluteString == "https://nas.example.com/emby/videos/42/original.mkv?MediaSourceId=ms1&api_key=tok-123")
+
+    let externalCDN = EmbySourceProvider.resolveDirectStreamURL(
+      "https://cdn.cloud.example/file.mkv?sig=abc",
+      baseURL: baseWithSubpath,
+      token: "tok-123"
+    )
+    #expect(externalCDN?.absoluteString == "https://cdn.cloud.example/file.mkv?sig=abc")
   }
 
   @Test func aggregatorResolvesMultipleSourcesConcurrentlyIsolatesTimeoutsAndRanksProperly() async throws {
@@ -307,5 +329,26 @@ struct EmbyAndAggregatorTests {
     } else {
       Issue.record("Expected slow source to fail with timeout")
     }
+  }
+
+  @Test func extractsIntroAndCreditsFromEmbyChaptersAndMarkerTypes() {
+    let markerChapters = [
+      EmbyChapterDTO(startPositionTicks: 150_000_000, name: "Intro", markerType: "IntroStart"),
+      EmbyChapterDTO(startPositionTicks: 1_050_000_000, name: "Main", markerType: "IntroEnd"),
+      EmbyChapterDTO(startPositionTicks: 24_000_000_000, name: "Credits", markerType: "CreditsStart"),
+    ]
+    let markers = EmbySourceProvider.extractIntroAndCredits(from: markerChapters, totalDurationTicks: 26_000_000_000)
+    #expect(markers.introRange == 15.0...105.0)
+    #expect(markers.creditsStart == 2400.0)
+
+    let namedChapters = [
+      EmbyChapterDTO(startPositionTicks: 0, name: "Prologue", markerType: nil),
+      EmbyChapterDTO(startPositionTicks: 600_000_000, name: "Opening", markerType: nil),
+      EmbyChapterDTO(startPositionTicks: 1_500_000_000, name: "Part 1", markerType: nil),
+      EmbyChapterDTO(startPositionTicks: 22_000_000_000, name: "End Credits", markerType: nil),
+    ]
+    let heuristic = EmbySourceProvider.extractIntroAndCredits(from: namedChapters, totalDurationTicks: 24_000_000_000)
+    #expect(heuristic.introRange == 60.0...150.0)
+    #expect(heuristic.creditsStart == 2200.0)
   }
 }

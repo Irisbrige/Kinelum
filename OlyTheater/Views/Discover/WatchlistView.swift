@@ -8,100 +8,130 @@ struct WatchlistView: View {
   @State private var continueWatching: [WatchProgress] = []
   @State private var watchlist: [WatchlistEntry] = []
 
-  private let columns = [GridItem(.adaptive(minimum: 156, maximum: 180), spacing: 18)]
+  private var cardWidth: CGFloat {
+    #if os(iOS)
+    112
+    #else
+    160
+    #endif
+  }
+
+  private var columns: [GridItem] {
+    #if os(iOS)
+    [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
+    #else
+    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    #endif
+  }
+
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    28
+    #endif
+  }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 26) {
-        if continueWatching.isEmpty && watchlist.isEmpty {
-          ContentUnavailableView(
-            "Watchlist & History",
-            systemImage: "bookmark",
-            description: Text("Add movies or TV shows to your Watchlist, or start watching from any Emby source to see unified cross-source progress here.")
-          )
-          .frame(maxWidth: .infinity, minHeight: 320)
-        } else {
-          if !continueWatching.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-              Text("Continue Watching")
-                .font(.title3.weight(.semibold))
-              VStack(spacing: 10) {
-                ForEach(continueWatching) { item in
-                  Button {
-                    onSelectMedia(item.canonicalID)
-                  } label: {
-                    HStack(spacing: 12) {
-                      Image(systemName: item.canonicalID.kind == .movie ? "film" : "tv")
-                        .foregroundStyle(Color.accentColor)
-                      VStack(alignment: .leading, spacing: 4) {
-                        Text(progressTitle(for: item))
-                          .font(.headline)
-                        ProgressView(value: item.progressFraction)
-                          .tint(Color.accentColor)
-                        Text("\(MediaMetadata.formatTime(item.positionSeconds)) / \(MediaMetadata.formatTime(item.durationSeconds))")
-                          .font(.caption.monospacedDigit())
-                          .foregroundStyle(.secondary)
+    ZStack {
+      TheaterCanvasBackground()
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 28) {
+          if continueWatching.isEmpty && watchlist.isEmpty {
+            VStack(spacing: 14) {
+              Image(systemName: "bookmark.circle.fill")
+                .font(.system(size: 52))
+                .foregroundStyle(TheaterTheme.cinemaGold.opacity(0.85))
+              Text("Your Cinema Watchlist")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.white)
+              Text("Bookmark movies or TV shows, or start watching from any Emby server to track unified cross-source progress here.")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+            }
+            .frame(maxWidth: .infinity, minHeight: 360)
+          } else {
+            if !continueWatching.isEmpty {
+              VStack(alignment: .leading, spacing: 14) {
+                CinemaSectionHeader(title: "Continue Watching", subtitle: "\(continueWatching.count) in progress")
+                  .padding(.horizontal, horizontalPadding)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                  LazyHStack(spacing: 16) {
+                    ForEach(continueWatching) { item in
+                      Button {
+                        onSelectMedia(item.canonicalID)
+                      } label: {
+                        ContinueWatchingCardView(item: item, width: continueCardWidth)
                       }
-                      Spacer()
-                      Image(systemName: "chevron.right")
-                        .foregroundStyle(.secondary)
+                      .buttonStyle(.plain)
                     }
-                    .padding(12)
-                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                   }
-                  .buttonStyle(.plain)
+                  .padding(.horizontal, horizontalPadding)
+                  .padding(.vertical, 4)
                 }
               }
             }
-          }
 
-          if !watchlist.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-              Text("Saved Watchlist")
-                .font(.title3.weight(.semibold))
-              LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(watchlist) { entry in
-                  Button {
-                    onSelectMedia(entry.canonicalID)
-                  } label: {
-                    PosterCardView(
-                      item: MediaSummary(
-                        canonicalID: entry.canonicalID,
-                        title: entry.titleSnapshot,
-                        originalTitle: nil,
-                        overview: nil,
-                        posterPath: entry.posterPathSnapshot,
-                        backdropPath: nil,
-                        releaseDate: nil,
-                        voteAverage: nil,
-                        genreIDs: []
+            if !watchlist.isEmpty {
+              VStack(alignment: .leading, spacing: 14) {
+                CinemaSectionHeader(title: "Saved Watchlist", subtitle: "\(watchlist.count) titles")
+                LazyVGrid(columns: columns, spacing: 22) {
+                  ForEach(watchlist) { entry in
+                    Button {
+                      onSelectMedia(entry.canonicalID)
+                    } label: {
+                      PosterCardView(
+                        item: MediaSummary(
+                          canonicalID: entry.canonicalID,
+                          title: entry.titleSnapshot,
+                          originalTitle: nil,
+                          overview: nil,
+                          posterPath: entry.posterPathSnapshot,
+                          backdropPath: nil,
+                          releaseDate: nil,
+                          voteAverage: nil,
+                          genreIDs: []
+                        ),
+                        width: cardWidth
                       )
-                    )
+                    }
+                    .buttonStyle(.plain)
                   }
-                  .buttonStyle(.plain)
                 }
               }
+              .padding(.horizontal, horizontalPadding)
             }
           }
         }
+        .padding(.vertical, 20)
       }
-      .padding(24)
+      .refreshable {
+        await reload()
+      }
     }
     .navigationTitle("Watchlist")
+    #if os(iOS)
+    .navigationBarTitleDisplayMode(.inline)
+    #endif
     .task {
-      reload()
+      await reload()
     }
   }
 
-  private func reload() {
-    continueWatching = (try? container.store.continueWatchingItems()) ?? []
+  private var continueCardWidth: CGFloat {
+    #if os(iOS)
+    248
+    #else
+    286
+    #endif
+  }
+
+  private func reload() async {
+    continueWatching = await container.loadMergedContinueWatching(limit: 20)
     watchlist = (try? container.store.fetchWatchlistItems()) ?? []
-  }
-
-  private func progressTitle(for item: WatchProgress) -> String {
-    if let s = item.seasonNumber, let e = item.episodeNumber {
-      return "TV #\(item.canonicalID.tmdbID) · S\(s)·E\(e)"
-    }
-    return "Movie #\(item.canonicalID.tmdbID)"
   }
 }

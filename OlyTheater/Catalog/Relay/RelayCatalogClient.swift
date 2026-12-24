@@ -72,7 +72,7 @@ actor RelayCatalogClient {
   init(
     configuration: RelayConfiguration = .fromBundle(),
     session: URLSession = .shared,
-    clientIDProvider: any ClientIDProvider = KeychainClientIDStore()
+    clientIDProvider: any ClientIDProvider = LocalClientIDStore()
   ) {
     self.configuration = configuration
     self.session = session

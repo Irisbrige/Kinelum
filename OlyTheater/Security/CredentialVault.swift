@@ -18,7 +18,7 @@ actor CredentialVault {
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
-  init(keyProvider: any MasterKeyProvider = KeychainMasterKeyStore()) {
+  init(keyProvider: any MasterKeyProvider = LocalSandboxMasterKeyStore()) {
     self.keyProvider = keyProvider
   }
 
