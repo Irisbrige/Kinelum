@@ -17,8 +17,8 @@ final class AppContainer {
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
 
-  /// macOS 独立播放窗口启动请求注册表
-  private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
+  /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
+  @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
 
   init(
     modelContainer: ModelContainer,

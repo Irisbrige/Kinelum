@@ -1,5 +1,16 @@
+#if os(macOS)
+import AppKit
+#endif
+import Darwin
 import SwiftData
 import SwiftUI
+
+#if os(macOS)
+enum TheaterWindowID {
+  static let main = "main"
+  static let player = "theater-player"
+}
+#endif
 
 @main
 struct OlyTheaterApp: App {
@@ -25,6 +36,13 @@ struct OlyTheaterApp: App {
   }
 
   init() {
+    // 在进程启动早期禁用 MoltenVK Placement Heap（仅在外部未显式设置时生效），
+    // 规避 MoltenVK 1.4.2 奇数高度 BGRA8 纹理（如 PGS/VobSub 图形字幕）行步长非 4 字节对齐
+    // 触发 Metal replaceRegion 断言崩溃（KhronosGroup/MoltenVK#2923），并避免运行期修改环境变量。
+    if getenv("MVK_CONFIG_USE_MTLHEAP") == nil {
+      setenv("MVK_CONFIG_USE_MTLHEAP", "0", 0)
+    }
+
     let modelContainer: ModelContainer
     do {
       modelContainer = try PersistenceStore.makeContainer()
@@ -35,32 +53,35 @@ struct OlyTheaterApp: App {
     TheaterAppearanceController.applyStored()
   }
 
+  private var mainRootView: some View {
+    ContentView()
+      .environment(container)
+      .environment(\.locale, selectedLanguage.locale)
+      .environment(\.theaterAccent, accentColor)
+      .tint(accentColor)
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
+      .onAppear {
+        TheaterAppearanceController.apply(appearanceMode)
+      }
+      .onChange(of: appearanceModeRaw) { _, newValue in
+        TheaterAppearanceController.apply(AppearanceMode(rawValue: newValue) ?? .auto)
+      }
+      .onChange(of: appLanguageRaw) { _, newValue in
+        L10n.syncSystemLanguagePreference(for: AppLanguage(rawValue: newValue) ?? .system)
+      }
+  }
+
   var body: some Scene {
-    WindowGroup {
-      ContentView()
-        .environment(container)
-        .environment(\.locale, selectedLanguage.locale)
-        .environment(\.theaterAccent, accentColor)
-        .tint(accentColor)
-        .preferredColorScheme(appearanceMode.preferredColorScheme)
-        .onAppear {
-          TheaterAppearanceController.apply(appearanceMode)
-        }
-        .onChange(of: appearanceModeRaw) { _, newValue in
-          TheaterAppearanceController.apply(AppearanceMode(rawValue: newValue) ?? .auto)
-        }
-        .onChange(of: appLanguageRaw) { _, newValue in
-          L10n.syncSystemLanguagePreference(for: AppLanguage(rawValue: newValue) ?? .system)
-        }
+    #if os(macOS)
+    Window("OlyTheater", id: TheaterWindowID.main) {
+      mainRootView
     }
     .modelContainer(container.modelContainer)
-    #if os(macOS)
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1260, height: 820)
-    #endif
+    .defaultLaunchBehavior(.presented)
 
-    #if os(macOS)
-    WindowGroup("Player", id: "theater-player", for: UUID.self) { $requestID in
+    WindowGroup("Player", id: TheaterWindowID.player, for: UUID.self) { $requestID in
       if let requestID, let launchRequest = container.playbackRequest(for: requestID) {
         TheaterPlayerView(launchRequest: launchRequest, container: container)
           .environment(container)
@@ -72,16 +93,13 @@ struct OlyTheaterApp: App {
             container.releasePlaybackRequest(id: requestID)
           }
       } else {
-        ZStack {
-          Color.black.ignoresSafeArea()
-          Text(L10n.t("No Active Playback"))
-            .foregroundStyle(.white.opacity(0.6))
-        }
-        .frame(minWidth: 640, minHeight: 360)
+        OrphanedPlayerWindowCloser()
       }
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1180, height: 664)
+    .restorationBehavior(.disabled)
+    .defaultLaunchBehavior(.suppressed)
 
     Settings {
       SettingsWindowView()
@@ -91,6 +109,89 @@ struct OlyTheaterApp: App {
         .tint(accentColor)
         .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
+    #else
+    WindowGroup {
+      mainRootView
+    }
+    .modelContainer(container.modelContainer)
     #endif
   }
 }
+
+#if os(macOS)
+/// 防御性兜底：若 macOS 从旧版 Saved Application State 意外恢复了已失效的播放窗口，
+/// 立即隐身并关闭该空白窗口，同时确保仅呈现主窗口。
+struct OrphanedPlayerWindowCloser: View {
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.dismiss) private var dismiss
+  let onEnsureMainWindow: (() -> Void)?
+
+  @State private var didScheduleCleanup = false
+
+  init(onEnsureMainWindow: (() -> Void)? = nil) {
+    self.onEnsureMainWindow = onEnsureMainWindow
+  }
+
+  var body: some View {
+    OrphanedWindowBridge { window in
+      window.isRestorable = false
+      window.invalidateRestorableState()
+      window.alphaValue = 0
+      window.hasShadow = false
+      window.orderOut(nil)
+      scheduleCleanup(window: window)
+    }
+    .frame(width: 1, height: 1)
+    .onAppear {
+      scheduleCleanup(window: nil)
+    }
+  }
+
+  private func scheduleCleanup(window: NSWindow?) {
+    if didScheduleCleanup {
+      if let window {
+        DispatchQueue.main.async {
+          window.orderOut(nil)
+          window.close()
+        }
+      }
+      return
+    }
+    didScheduleCleanup = true
+    DispatchQueue.main.async {
+      if let onEnsureMainWindow {
+        onEnsureMainWindow()
+      } else {
+        openWindow(id: TheaterWindowID.main)
+      }
+      dismiss()
+      window?.orderOut(nil)
+      window?.close()
+    }
+  }
+}
+
+private struct OrphanedWindowBridge: NSViewRepresentable {
+  let onAttach: (NSWindow) -> Void
+
+  func makeNSView(context: Context) -> BridgeView {
+    let view = BridgeView()
+    view.onAttach = onAttach
+    return view
+  }
+
+  func updateNSView(_ nsView: BridgeView, context: Context) {
+    nsView.onAttach = onAttach
+  }
+
+  final class BridgeView: NSView {
+    var onAttach: ((NSWindow) -> Void)?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard let window else { return }
+      onAttach?(window)
+    }
+  }
+}
+#endif

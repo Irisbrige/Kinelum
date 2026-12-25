@@ -44,25 +44,43 @@ import UIKit
 
 struct TheaterVideoSurface: UIViewRepresentable {
   let session: TheaterPlaybackSession
+  var isVerticalGestureEnabled: Bool = true
+  var onVerticalGestureHUDChange: ((IOSVerticalGestureHUDState?) -> Void)?
+
+  func makeCoordinator() -> IOSPlayerVerticalGestureCoordinator {
+    IOSPlayerVerticalGestureCoordinator()
+  }
 
   func makeUIView(context: Context) -> UIView {
     let view = session.engine.makeVideoHostView()
-    bindCallbacks(on: view)
+    bindCallbacks(on: view, coordinator: context.coordinator)
     return view
   }
 
   func updateUIView(_ uiView: UIView, context: Context) {
-    bindCallbacks(on: uiView)
+    bindCallbacks(on: uiView, coordinator: context.coordinator)
   }
 
-  private func bindCallbacks(on view: UIView) {
-    guard let interactive = view as? any PlaybackInteractiveView else { return }
-    interactive.onSingleClick = { [weak session] in
-      session?.toggleChromeVisibility()
+  static func dismantleUIView(_ uiView: UIView, coordinator: IOSPlayerVerticalGestureCoordinator) {
+    coordinator.detach()
+  }
+
+  private func bindCallbacks(on view: UIView, coordinator: IOSPlayerVerticalGestureCoordinator) {
+    if let interactive = view as? any PlaybackInteractiveView {
+      interactive.onSingleClick = { [weak session] in
+        session?.toggleChromeVisibility()
+      }
+      interactive.onDoubleClick = { [weak session] in
+        session?.togglePlayPause()
+      }
     }
-    interactive.onDoubleClick = { [weak session] in
-      session?.togglePlayPause()
+    coordinator.isEnabled = isVerticalGestureEnabled
+    coordinator.onHUDUpdate = onVerticalGestureHUDChange
+    coordinator.onVolumeRaised = { [weak session] in
+      guard let session, session.isMuted else { return }
+      session.toggleMute()
     }
+    coordinator.attach(to: view)
   }
 }
 #endif

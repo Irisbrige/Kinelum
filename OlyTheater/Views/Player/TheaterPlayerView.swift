@@ -11,6 +11,7 @@ struct TheaterPlayerView: View {
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @State private var verticalGestureHUD: IOSVerticalGestureHUDState?
   #endif
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
@@ -110,12 +111,31 @@ struct TheaterPlayerView: View {
     ZStack {
       Color.black.ignoresSafeArea()
 
+      #if os(iOS)
+      TheaterVideoSurface(
+        session: session,
+        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo,
+        onVerticalGestureHUDChange: { hud in
+          withAnimation(.easeOut(duration: 0.14)) {
+            verticalGestureHUD = hud
+          }
+        }
+      )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+      #else
       TheaterVideoSurface(session: session)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
+      #endif
 
       #if os(macOS)
-      MacPlayerWindowObserver(isFullScreen: $isMacFullScreen)
+      MacPlayerWindowObserver(
+        isFullScreen: $isMacFullScreen,
+        onApplicationWillTerminate: {
+          session.close()
+        }
+      )
         .frame(width: 0, height: 0)
         .allowsHitTesting(false)
       #endif
@@ -171,6 +191,14 @@ struct TheaterPlayerView: View {
         videoInfoOverlay
           .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
       }
+
+      #if os(iOS)
+      // 左侧亮度 / 右侧系统音量手势浮层指示器（适配横竖屏）
+      if let hud = verticalGestureHUD {
+        iosVerticalGestureHUDOverlay(hud)
+          .transition(.scale(scale: 0.94).combined(with: .opacity))
+      }
+      #endif
 
       #if os(macOS)
       // macOS 右上角自定义悬停展开菜单（置于最顶层，悬停自动展开、移出平滑收起）
@@ -1043,7 +1071,7 @@ struct TheaterPlayerView: View {
       session.setControlsHovering(hovering)
     }
     #else
-    // iOS 音量交由系统硬件键控制，页面内仅提供静音开关
+    // iOS 音量交由系统硬件键与右侧上下滑手势控制，页面内仅提供静音开关
     Button {
       session.toggleMute()
     } label: {
@@ -1105,6 +1133,64 @@ struct TheaterPlayerView: View {
   #endif
 
   // MARK: - Overlays
+
+  #if os(iOS)
+  private func iosVerticalGestureHUDOverlay(_ hud: IOSVerticalGestureHUDState) -> some View {
+    let percentage = Int((hud.value * 100).rounded())
+    let iconName: String = switch hud.target {
+    case .brightness:
+      hud.value < 0.35 ? "sun.min.fill" : "sun.max.fill"
+    case .volume:
+      if hud.value <= 0.001 {
+        "speaker.slash.fill"
+      } else if hud.value < 0.34 {
+        "speaker.wave.1.fill"
+      } else if hud.value < 0.67 {
+        "speaker.wave.2.fill"
+      } else {
+        "speaker.wave.3.fill"
+      }
+    }
+    let topOffset: CGFloat = isLandscapePhone ? 54 : (isNarrowPortrait ? 96 : 72)
+
+    return VStack {
+      HStack(spacing: 11) {
+        Image(systemName: iconName)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: 22, height: 22)
+
+        GeometryReader { geo in
+          let trackWidth = max(geo.size.width, 1)
+          ZStack(alignment: .leading) {
+            Capsule()
+              .fill(Color.white.opacity(0.22))
+              .frame(height: 5)
+            Capsule()
+              .fill(Color.white)
+              .frame(width: trackWidth * min(max(hud.value, 0), 1), height: 5)
+          }
+          .frame(maxHeight: .infinity)
+        }
+        .frame(width: isNarrowPortrait ? 118 : 132, height: 14)
+
+        Text("\(percentage)%")
+          .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(.white.opacity(0.9))
+          .frame(width: 38, alignment: .trailing)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 11)
+      .background(.ultraThinMaterial, in: Capsule())
+      .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+      .shadow(color: .black.opacity(0.45), radius: 14, y: 5)
+      .padding(.top, topOffset)
+
+      Spacer()
+    }
+    .allowsHitTesting(false)
+  }
+  #endif
 
   private var skipIntroOverlay: some View {
     VStack {
@@ -1752,9 +1838,10 @@ private struct MacHoverSourceOptionRow: View {
   }
 }
 
-/// 监听 macOS 影院播放窗口全屏状态，以便窗口态给左上角三色按钮留位、全屏态贴齐左缘
-private struct MacPlayerWindowObserver: NSViewRepresentable {
+/// 监听 macOS 影院播放窗口全屏与退出状态，并禁用 AppKit 窗口恢复以避免退出或崩溃重开后出现空白播放窗
+struct MacPlayerWindowObserver: NSViewRepresentable {
   @Binding var isFullScreen: Bool
+  var onApplicationWillTerminate: (() -> Void)?
 
   func makeNSView(context: Context) -> ObserverView {
     let view = ObserverView()
@@ -1763,6 +1850,7 @@ private struct MacPlayerWindowObserver: NSViewRepresentable {
         isFullScreen = fullScreen
       }
     }
+    view.onApplicationWillTerminate = onApplicationWillTerminate
     return view
   }
 
@@ -1772,16 +1860,21 @@ private struct MacPlayerWindowObserver: NSViewRepresentable {
         isFullScreen = fullScreen
       }
     }
+    nsView.onApplicationWillTerminate = onApplicationWillTerminate
   }
 
   final class ObserverView: NSView {
     var onFullScreenChange: ((Bool) -> Void)?
+    var onApplicationWillTerminate: (() -> Void)?
     private var tokens: [NSObjectProtocol] = []
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       clearObservers()
       guard let window else { return }
+      // 播放窗为临时会话，禁止系统写入或恢复窗口快照（正常退出与崩溃重启均适用）
+      window.isRestorable = false
+      window.invalidateRestorableState()
       onFullScreenChange?(window.styleMask.contains(.fullScreen))
 
       let center = NotificationCenter.default
@@ -1803,6 +1896,11 @@ private struct MacPlayerWindowObserver: NSViewRepresentable {
       tokens.append(
         center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
           MainActor.assumeIsolated { self?.onFullScreenChange?(false) }
+        }
+      )
+      tokens.append(
+        center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onApplicationWillTerminate?() }
         }
       )
     }

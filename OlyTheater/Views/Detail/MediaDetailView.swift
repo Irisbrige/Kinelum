@@ -728,7 +728,7 @@ struct MediaDetailView: View {
   private func presentPlayer(_ request: PlaybackLaunchRequest) {
     #if os(macOS)
     let id = container.registerPlaybackRequest(request)
-    openWindow(id: "theater-player", value: id)
+    openWindow(id: TheaterWindowID.player, value: id)
     #else
     activePlayback = request
     #endif

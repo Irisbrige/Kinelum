@@ -141,5 +141,137 @@ struct IOSPlaybackRenderingTests {
     hybrid.stopAndUnload()
     container.removeFromSuperview()
   }
+
+  @Test func verticalGestureGeometryMatchesPortraitAndLandscapeOrientations() {
+    let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let portraitSafe = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+    let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let landscapeSafe = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+
+    // 竖屏：中线 195，左半屏亮度、右半屏音量
+    #expect(IOSPlayerGestureGeometry.target(for: CGPoint(x: 120, y: 400), in: portrait) == .brightness)
+    #expect(IOSPlayerGestureGeometry.target(for: CGPoint(x: 270, y: 400), in: portrait) == .volume)
+
+    // 横屏：中线 422，同一 x=270 在竖屏属于右侧音量区，横屏翻转后应自动归属左侧亮度区
+    #expect(IOSPlayerGestureGeometry.target(for: CGPoint(x: 270, y: 200), in: landscape) == .brightness)
+    #expect(IOSPlayerGestureGeometry.target(for: CGPoint(x: 620, y: 200), in: landscape) == .volume)
+
+    // 顶部控制中心/底部 Home Bar 保护区与横向滑动都应被拦截
+    #expect(!IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 200, y: 20),
+      velocity: CGPoint(x: 0, y: 400),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 400, y: 12),
+      velocity: CGPoint(x: 0, y: 400),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 400, y: 375),
+      velocity: CGPoint(x: 0, y: -400),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 200, y: 400),
+      velocity: CGPoint(x: 420, y: 120),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 100, y: 400),
+      velocity: CGPoint(x: 20, y: -320),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(IOSPlayerGestureGeometry.shouldBeginVerticalPan(
+      startPoint: CGPoint(x: 700, y: 200),
+      velocity: CGPoint(x: -10, y: 280),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+
+    // 横屏满量程行程应按较矮高度自适应缩放，竖屏封顶 320pt
+    #expect(IOSPlayerGestureGeometry.travelDistance(forHeight: portrait.height) == 320)
+    #expect(abs(IOSPlayerGestureGeometry.travelDistance(forHeight: landscape.height) - 390 * 0.58) < 0.01)
+  }
+
+  @Test func verticalGestureCoordinatorAdjustsBrightnessVolumeAndHandlesMidDragRotation() {
+    final class MockDriver: IOSSystemControlDriver {
+      var onExternalVolumeChange: ((Double) -> Void)?
+      var brightness: Double = 0.4
+      var volume: Double = 0.5
+      var beginVolumeCount = 0
+      var endVolumeCount = 0
+      var prepareCount = 0
+      var teardownCount = 0
+
+      func prepare(in hostView: UIView) { prepareCount += 1 }
+      func currentBrightness(in view: UIView) -> Double { brightness }
+      func setBrightness(_ value: Double, in view: UIView) { brightness = value }
+      func currentVolume() -> Double { volume }
+      func beginVolumeGesture(in hostView: UIView) { beginVolumeCount += 1 }
+      func setVolume(_ value: Double) { volume = value }
+      func endVolumeGesture() { endVolumeCount += 1 }
+      func teardown() { teardownCount += 1 }
+    }
+
+    let driver = MockDriver()
+    let coordinator = IOSPlayerVerticalGestureCoordinator(driver: driver)
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    coordinator.attach(to: view)
+    #expect(driver.prepareCount == 1)
+
+    var latestHUD: IOSVerticalGestureHUDState?
+    var volumeRaisedCount = 0
+    coordinator.onHUDUpdate = { latestHUD = $0 }
+    coordinator.onVolumeRaised = { volumeRaisedCount += 1 }
+
+    // 1. 竖屏左侧上滑调亮（行程 320pt，上滑 160pt -> +0.5 => 0.9）
+    coordinator.processPan(state: .began, location: CGPoint(x: 90, y: 420), translation: .zero, in: view)
+    #expect(latestHUD == IOSVerticalGestureHUDState(target: .brightness, value: 0.4))
+    coordinator.processPan(state: .changed, location: CGPoint(x: 90, y: 260), translation: CGPoint(x: 0, y: -160), in: view)
+    #expect(abs(driver.brightness - 0.9) < 0.001)
+    #expect(latestHUD?.target == .brightness)
+
+    // 2. 滑动中途设备翻转至横屏（844x390）：应平滑重设基准且不跳变
+    var didResetTranslation = false
+    view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    coordinator.processPan(
+      state: .changed,
+      location: CGPoint(x: 90, y: 200),
+      translation: CGPoint(x: 0, y: -160),
+      in: view,
+      resetTranslation: { didResetTranslation = true }
+    )
+    #expect(didResetTranslation)
+    #expect(abs(driver.brightness - 0.9) < 0.001)
+
+    // 翻转后继续下滑 113.1pt（横屏半程 = 390 * 0.58 * 0.5 = 113.1）-> -0.5 => 0.4
+    coordinator.processPan(state: .changed, location: CGPoint(x: 90, y: 313.1), translation: CGPoint(x: 0, y: 113.1), in: view)
+    #expect(abs(driver.brightness - 0.4) < 0.005)
+    coordinator.processPan(state: .ended, location: CGPoint(x: 90, y: 313.1), translation: CGPoint(x: 0, y: 113.1), in: view)
+
+    // 3. 横屏右侧（x=650 > 422）上滑调大系统音量，应触发 begin/end 与解除静音回调
+    coordinator.processPan(state: .began, location: CGPoint(x: 650, y: 240), translation: .zero, in: view)
+    #expect(driver.beginVolumeCount == 1)
+    #expect(latestHUD == IOSVerticalGestureHUDState(target: .volume, value: 0.5))
+
+    coordinator.processPan(state: .changed, location: CGPoint(x: 650, y: 126.9), translation: CGPoint(x: 0, y: -113.1), in: view)
+    #expect(abs(driver.volume - 1.0) < 0.005)
+    #expect(volumeRaisedCount >= 1)
+    coordinator.processPan(state: .ended, location: CGPoint(x: 650, y: 126.9), translation: CGPoint(x: 0, y: -113.1), in: view)
+    #expect(driver.endVolumeCount == 1)
+
+    // 4. 空闲时收到物理音量键外部回调，应更新音量 HUD
+    driver.onExternalVolumeChange?(0.35)
+    #expect(latestHUD == IOSVerticalGestureHUDState(target: .volume, value: 0.35))
+
+    coordinator.detach()
+    #expect(driver.teardownCount == 1)
+  }
 }
 #endif
