@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// 多播放源聚合选线组件（影院玻璃卡片风格，同时服务于电影详情页与剧集单集选源弹窗）
+/// 多播放源聚合选线组件（自适应亮/暗色玻璃卡片风格，服务于电影详情页与剧集选源弹窗）
 struct SourcePickerSection: View {
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let snapshot: SourceResolutionSnapshot?
   let sourceNames: [UUID: String]
   let preferredSourceID: UUID?
@@ -10,18 +12,20 @@ struct SourcePickerSection: View {
   let onRefresh: () -> Void
 
   var body: some View {
+    let _ = appLanguageRaw
+
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 10) {
-        Text("Available Sources")
+        Text(L10n.t("Available Sources"))
           .font(.system(size: 19, weight: .bold, design: .rounded))
-          .foregroundStyle(.white)
+          .foregroundStyle(TheaterTheme.textPrimary)
 
         if let snapshot, !snapshot.isFinished {
           ProgressView()
             .controlSize(.small)
-            .tint(.white)
         } else if let snapshot, !snapshot.streams.isEmpty {
-          CinemaSpecBadge(text: "\(snapshot.streams.count) STREAM\(snapshot.streams.count == 1 ? "" : "S")", tint: TheaterTheme.successGreen)
+          let badgeKey = snapshot.streams.count == 1 ? "%lld STREAM" : "%lld STREAMS"
+          CinemaSpecBadge(text: L10n.format(badgeKey, snapshot.streams.count), tint: TheaterTheme.successGreen)
         }
 
         Spacer()
@@ -29,7 +33,7 @@ struct SourcePickerSection: View {
         Button {
           onRefresh()
         } label: {
-          Label("Refresh", systemImage: "arrow.clockwise")
+          Label(L10n.t("Refresh"), systemImage: "arrow.clockwise")
             .labelStyle(.iconOnly)
         }
         .buttonStyle(CinemaGlassButtonStyle(compact: true))
@@ -45,14 +49,14 @@ struct SourcePickerSection: View {
             HStack(spacing: 12) {
               Image(systemName: snapshot.sourceStates.isEmpty ? "server.rack" : "magnifyingglass")
                 .font(.title3)
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(TheaterTheme.textTertiary)
               Text(
                 snapshot.sourceStates.isEmpty
-                  ? "No enabled Emby sources. Add a server in Sources to start streaming."
-                  : "No matching stream found across \(snapshot.sourceStates.count) enabled source(s)."
+                  ? L10n.t("No enabled Emby sources. Add a server in Sources to start streaming.")
+                  : L10n.format("No matching stream found across %lld enabled source(s).", snapshot.sourceStates.count)
               )
               .font(.callout)
-              .foregroundStyle(.white.opacity(0.65))
+              .foregroundStyle(TheaterTheme.textSecondary)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -74,13 +78,13 @@ struct SourcePickerSection: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
         ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
-          let name = sourceNames[id] ?? "Source"
+          let name = sourceNames[id] ?? L10n.t("Sources")
           let state = states[id] ?? .loading
           HStack(spacing: 6) {
             statusDot(for: state)
             Text(statusText(name: name, state: state))
               .font(.system(size: 11, weight: .medium, design: .rounded))
-              .foregroundStyle(.white.opacity(0.82))
+              .foregroundStyle(TheaterTheme.textPrimary.opacity(0.84))
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 5)
@@ -100,56 +104,56 @@ struct SourcePickerSection: View {
         HStack(spacing: 14) {
           ZStack {
             Circle()
-              .fill(isTopPick ? Color.white : TheaterTheme.accentBlue.opacity(0.22))
+              .fill(isTopPick ? theaterAccent : theaterAccent.opacity(0.16))
               .frame(width: 40, height: 40)
             Image(systemName: "play.fill")
               .font(.system(size: 15, weight: .bold))
-              .foregroundStyle(isTopPick ? Color.black : TheaterTheme.accentBlue)
+              .foregroundStyle(isTopPick ? Color.white : theaterAccent)
               .offset(x: 1)
           }
 
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-              CinemaSpecBadge(text: stream.sourceName, tint: TheaterTheme.accentBlue)
+              CinemaSpecBadge(text: stream.sourceName, tint: theaterAccent)
 
               if let res = stream.resolutionBadge {
-                CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : .white)
+                CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : TheaterTheme.textSecondary)
               }
               if let hdr = stream.hdrFormat {
                 let tint: Color = hdr.contains("Dolby") ? TheaterTheme.dolbyPurple : TheaterTheme.hdrAmber
                 CinemaSpecBadge(text: hdr, tint: tint)
               }
               if let codec = stream.videoCodec {
-                CinemaSpecBadge(text: codec, tint: .white)
+                CinemaSpecBadge(text: codec, tint: TheaterTheme.textSecondary)
               }
               if let container = stream.container {
-                CinemaSpecBadge(text: container, tint: .white)
+                CinemaSpecBadge(text: container, tint: TheaterTheme.textSecondary)
               }
             }
 
             HStack(spacing: 10) {
               Text(stream.displayLabel)
                 .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(TheaterTheme.textPrimary)
                 .lineLimit(1)
 
               if let audio = stream.audioSummary {
                 Text(audio)
                   .font(.caption)
-                  .foregroundStyle(.white.opacity(0.62))
+                  .foregroundStyle(TheaterTheme.textSecondary)
                   .lineLimit(1)
               }
 
               if let size = stream.fileSizeBytes, size > 0 {
                 Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                   .font(.caption.monospacedDigit())
-                  .foregroundStyle(.white.opacity(0.58))
+                  .foregroundStyle(TheaterTheme.textTertiary)
               }
 
               if let ms = stream.latencyMs {
                 Text("\(ms) ms")
                   .font(.caption2.monospacedDigit())
-                  .foregroundStyle(TheaterTheme.successGreen.opacity(0.9))
+                  .foregroundStyle(TheaterTheme.successGreen)
               }
             }
           }
@@ -165,15 +169,15 @@ struct SourcePickerSection: View {
       } label: {
         Image(systemName: isPreferred ? "pin.fill" : "pin")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(isPreferred ? TheaterTheme.cinemaGold : .white.opacity(0.55))
+          .foregroundStyle(isPreferred ? TheaterTheme.cinemaGold : TheaterTheme.textTertiary)
           .padding(8)
           .background(
             Circle()
-              .fill(isPreferred ? TheaterTheme.cinemaGold.opacity(0.18) : Color.white.opacity(0.06))
+              .fill(isPreferred ? TheaterTheme.cinemaGold.opacity(0.18) : TheaterTheme.surfacePlaceholder)
           )
       }
       .buttonStyle(.plain)
-      .help(isPreferred ? "Unpin preferred source" : "Pin as preferred source for this title")
+      .help(isPreferred ? L10n.t("Unpin preferred source") : L10n.t("Pin as preferred source for this title"))
     }
     .padding(14)
     .background(
@@ -182,7 +186,7 @@ struct SourcePickerSection: View {
         .overlay(
           RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(
-              isTopPick ? TheaterTheme.accentBlue.opacity(0.45) : TheaterTheme.borderSubtle,
+              isTopPick ? theaterAccent.opacity(0.45) : TheaterTheme.borderSubtle,
               lineWidth: isTopPick ? 1.1 : 0.8
             )
         )
@@ -197,7 +201,7 @@ struct SourcePickerSection: View {
     case .found:
       Circle().fill(TheaterTheme.successGreen).frame(width: 7, height: 7)
     case .notFound:
-      Circle().fill(Color.white.opacity(0.35)).frame(width: 7, height: 7)
+      Circle().fill(TheaterTheme.textTertiary).frame(width: 7, height: 7)
     case .failed:
       Circle().fill(Color.red).frame(width: 7, height: 7)
     }
@@ -205,10 +209,10 @@ struct SourcePickerSection: View {
 
   private func statusText(name: String, state: SourceQueryState) -> String {
     switch state {
-    case .loading: "\(name) · searching"
-    case let .found(count): "\(name) · \(count) found"
-    case .notFound: "\(name) · not found"
-    case .failed: "\(name) · offline"
+    case .loading: L10n.format("%@ · searching", name)
+    case let .found(count): L10n.format("%@ · %lld found", name, count)
+    case .notFound: L10n.format("%@ · not found", name)
+    case .failed: L10n.format("%@ · offline", name)
     }
   }
 }

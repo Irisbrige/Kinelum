@@ -177,7 +177,7 @@ final class TheaterPlaybackSession {
     }
 
     guard let targetStream = latestStreams.first else {
-      errorMessage = "No available source found for S\(episode.seasonNumber)·E\(episode.episodeNumber)."
+      errorMessage = L10n.format("No matching stream found for S%lld·E%lld.", episode.seasonNumber, episode.episodeNumber)
       return
     }
 

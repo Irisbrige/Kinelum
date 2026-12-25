@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DiscoverGridView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let kind: MediaKind
   var kindBinding: Binding<MediaKind>? = nil
   let onSelectMedia: (CanonicalMediaID) -> Void
@@ -40,6 +42,8 @@ struct DiscoverGridView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -51,9 +55,9 @@ struct DiscoverGridView: View {
             VStack(spacing: 12) {
               Text(errorMessage)
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(TheaterTheme.textSecondary)
                 .textSelection(.enabled)
-              Button("Retry") {
+              Button(L10n.t("Retry")) {
                 Task { await reload() }
               }
               .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
@@ -78,7 +82,6 @@ struct DiscoverGridView: View {
 
             if isLoading {
               ProgressView()
-                .tint(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             }
@@ -88,11 +91,11 @@ struct DiscoverGridView: View {
         .padding(.vertical, 18)
       }
     }
-    .navigationTitle(kindBinding != nil ? "Catalog" : (kind == .movie ? "Movies" : "TV Shows"))
+    .navigationTitle(kindBinding != nil ? L10n.t("Catalog") : (kind == .movie ? L10n.t("Movies") : L10n.t("TV Shows")))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    .task(id: kind) {
+    .task(id: "\(kind.rawValue)-\(appLanguageRaw)") {
       await loadGenresAndInitial()
     }
     .onChange(of: selectedGenreID) {
@@ -108,8 +111,8 @@ struct DiscoverGridView: View {
       HStack(spacing: 12) {
         if let kindBinding {
           HStack(spacing: 4) {
-            mediaKindPill(title: "Movies", target: .movie, binding: kindBinding)
-            mediaKindPill(title: "TV Shows", target: .tv, binding: kindBinding)
+            mediaKindPill(title: L10n.t("Movies"), target: .movie, binding: kindBinding)
+            mediaKindPill(title: L10n.t("TV Shows"), target: .tv, binding: kindBinding)
           }
           .padding(3)
           .background(TheaterTheme.surfaceCard, in: Capsule())
@@ -118,10 +121,10 @@ struct DiscoverGridView: View {
 
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
-            sortPill(title: "Popular", value: "popularity.desc")
-            sortPill(title: "Top Rated", value: "vote_average.desc")
+            sortPill(title: L10n.t("Popular"), value: "popularity.desc")
+            sortPill(title: L10n.t("Top Rated"), value: "vote_average.desc")
             sortPill(
-              title: "Newest",
+              title: L10n.t("Newest"),
               value: kind == .movie ? "primary_release_date.desc" : "first_air_date.desc"
             )
           }
@@ -131,7 +134,7 @@ struct DiscoverGridView: View {
       if !genres.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
-            genreChip(title: "All Genres", genreID: nil)
+            genreChip(title: L10n.t("All Genres"), genreID: nil)
             ForEach(genres) { genre in
               genreChip(title: genre.name, genreID: genre.id)
             }
@@ -150,10 +153,10 @@ struct DiscoverGridView: View {
     } label: {
       Text(title)
         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-        .foregroundStyle(active ? Color.black : .white.opacity(0.78))
+        .foregroundStyle(active ? Color.white : TheaterTheme.textSecondary)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(active ? Color.white : .clear, in: Capsule())
+        .background(active ? theaterAccent : .clear, in: Capsule())
     }
     .buttonStyle(.plain)
   }
@@ -165,15 +168,15 @@ struct DiscoverGridView: View {
     } label: {
       Text(title)
         .font(.system(size: 12, weight: .semibold, design: .rounded))
-        .foregroundStyle(active ? .white : .white.opacity(0.65))
+        .foregroundStyle(active ? .white : TheaterTheme.textSecondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(
           Capsule()
-            .fill(active ? TheaterTheme.accentBlue.opacity(0.85) : TheaterTheme.surfaceCard)
+            .fill(active ? theaterAccent : TheaterTheme.surfaceCard)
             .overlay(
               Capsule()
-                .strokeBorder(active ? Color.white.opacity(0.3) : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                .strokeBorder(active ? Color.white.opacity(0.25) : TheaterTheme.borderSubtle, lineWidth: 0.8)
             )
         )
     }
@@ -191,13 +194,13 @@ struct DiscoverGridView: View {
         .padding(.vertical, 5.5)
         .background(
           Capsule()
-            .fill(isSelected ? Color.white : TheaterTheme.surfaceCard)
+            .fill(isSelected ? TheaterTheme.textPrimary : TheaterTheme.surfaceCard)
             .overlay(
               Capsule()
                 .strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
             )
         )
-        .foregroundStyle(isSelected ? Color.black : .white.opacity(0.82))
+        .foregroundStyle(isSelected ? TheaterTheme.canvasTop : TheaterTheme.textPrimary.opacity(0.84))
     }
     .buttonStyle(.plain)
   }

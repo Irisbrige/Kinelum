@@ -3,6 +3,9 @@ import SwiftUI
 
 struct MediaDetailView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
+  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   #if os(macOS)
   @Environment(\.openWindow) private var openWindow
   #endif
@@ -30,6 +33,10 @@ struct MediaDetailView: View {
   @State private var isLoadingSeason = false
   @State private var errorMessage: String?
 
+  private var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
+
   private var horizontalPadding: CGFloat {
     #if os(iOS)
     16
@@ -39,6 +46,8 @@ struct MediaDetailView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -54,7 +63,7 @@ struct MediaDetailView: View {
                     .foregroundStyle(TheaterTheme.hdrAmber)
                   Text(quickPlayAlertMessage)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(TheaterTheme.textPrimary)
                   Spacer()
                 }
                 .padding(12)
@@ -74,11 +83,11 @@ struct MediaDetailView: View {
 
               if let overview = detail.overview {
                 VStack(alignment: .leading, spacing: 10) {
-                  CinemaSectionHeader(title: "Synopsis")
+                  CinemaSectionHeader(title: L10n.t("Synopsis"))
                   Text(overview)
                     .font(.system(size: 14.5))
                     .lineSpacing(4)
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(TheaterTheme.textSecondary)
                 }
               }
 
@@ -99,15 +108,15 @@ struct MediaDetailView: View {
           }
         } else if isLoading {
           VStack(spacing: 12) {
-            ProgressView().tint(.white)
-            Text("Loading title details...")
+            ProgressView()
+            Text(L10n.t("Loading title details..."))
               .font(.callout)
-              .foregroundStyle(.white.opacity(0.6))
+              .foregroundStyle(TheaterTheme.textSecondary)
           }
           .frame(maxWidth: .infinity, minHeight: 360)
         } else if let errorMessage {
           ContentUnavailableView(
-            "Unable to Load Details",
+            L10n.t("Unable to Load Details"),
             systemImage: "exclamationmark.triangle",
             description: Text(errorMessage)
           )
@@ -119,7 +128,7 @@ struct MediaDetailView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    .task(id: mediaID) {
+    .task(id: "\(mediaID.storageKey)-\(appLanguageRaw)") {
       await loadDetail()
     }
     .onChange(of: selectedSeasonNumber) { _, newValue in
@@ -161,11 +170,11 @@ struct MediaDetailView: View {
         #endif
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("Close") { activeEpisodeForPicker = nil }
+            Button(L10n.t("Close")) { activeEpisodeForPicker = nil }
           }
         }
       }
-      .preferredColorScheme(.dark)
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
       #if os(macOS)
       .frame(minWidth: 540, minHeight: 400)
       #endif
@@ -174,6 +183,7 @@ struct MediaDetailView: View {
     .fullScreenCover(item: $activePlayback) { request in
       TheaterPlayerView(launchRequest: request, container: container)
         .environment(container)
+        .preferredColorScheme(.dark)
         .onDisappear {
           refreshLocalProgress()
         }
@@ -227,15 +237,15 @@ struct MediaDetailView: View {
           if let tagline = detail.tagline {
             Text(tagline)
               .font(.system(size: 13.5, weight: .medium).italic())
-              .foregroundStyle(.white.opacity(0.76))
+              .foregroundStyle(.white.opacity(0.78))
               .lineLimit(2)
           }
 
-          // 元数据与类型胶囊行
+          // 元数据与类型胶囊行（在深色 Hero 遮罩上始终保持亮色高对比）
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
               if let rating = detail.voteAverage, rating > 0 {
-                CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: TheaterTheme.cinemaGold)
+                CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: Color(red: 0.98, green: 0.78, blue: 0.32))
               }
               if let year = detail.releaseYear {
                 CinemaSpecBadge(text: String(year), tint: .white)
@@ -244,7 +254,7 @@ struct MediaDetailView: View {
                 CinemaSpecBadge(text: "\(runtime) MIN", tint: .white)
               }
               ForEach(detail.genres.prefix(4)) { genre in
-                CinemaSpecBadge(text: genre.name, tint: TheaterTheme.accentBlue)
+                CinemaSpecBadge(text: genre.name, tint: Color(red: 0.45, green: 0.72, blue: 1.0))
               }
             }
           }
@@ -257,11 +267,11 @@ struct MediaDetailView: View {
               toggleWatchlist(detail: detail)
             } label: {
               Label(
-                isInWatchlist ? "Saved" : "Watchlist",
+                isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"),
                 systemImage: isInWatchlist ? "bookmark.fill" : "bookmark"
               )
             }
-            .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist))
+            .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
           }
           .padding(.top, 4)
         }
@@ -282,29 +292,32 @@ struct MediaDetailView: View {
           launchMoviePlayback(best, detail: detail)
         } label: {
           if let savedProgress, !savedProgress.isWatched, savedProgress.positionSeconds > 5 {
-            Label("Resume · \(MediaMetadata.formatTime(savedProgress.positionSeconds))", systemImage: "play.fill")
+            Label(
+              L10n.format("Resume · %@", MediaMetadata.formatTime(savedProgress.positionSeconds)),
+              systemImage: "play.fill"
+            )
           } else {
-            Label("Play · \(best.sourceName)", systemImage: "play.fill")
+            Label(L10n.format("Play · %@", best.sourceName), systemImage: "play.fill")
           }
         }
-        .buttonStyle(CinemaPrimaryButtonStyle())
+        .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
       } else if movieSourceSnapshot?.isFinished == false {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small).tint(.black)
-          Text("Finding Sources...")
+          Text(L10n.t("Finding Sources..."))
         }
         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
         .foregroundStyle(.black)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.82), in: Capsule())
+        .background(Color.white.opacity(0.84), in: Capsule())
       } else {
         Button {
           Task { await resolveMovieSources(for: detail) }
         } label: {
-          Label("Retry Sources", systemImage: "arrow.clockwise")
+          Label(L10n.t("Retry Sources"), systemImage: "arrow.clockwise")
         }
-        .buttonStyle(CinemaGlassButtonStyle())
+        .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
       }
     } else if let targetEpisode = recommendedTVEpisode(for: detail) {
       let epProgress = progressByKey[detail.canonicalID.progressKey(season: targetEpisode.seasonNumber, episode: targetEpisode.episodeNumber)]
@@ -314,15 +327,21 @@ struct MediaDetailView: View {
         if isResolvingQuickEpisode {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small).tint(.black)
-            Text("Loading S\(targetEpisode.seasonNumber)·E\(targetEpisode.episodeNumber)...")
+            Text(L10n.format("Loading S%lld·E%lld...", targetEpisode.seasonNumber, targetEpisode.episodeNumber))
           }
         } else if let epProgress, !epProgress.isWatched, epProgress.positionSeconds > 5 {
-          Label("Resume S\(targetEpisode.seasonNumber)·E\(targetEpisode.episodeNumber)", systemImage: "play.fill")
+          Label(
+            L10n.format("Resume S%lld·E%lld", targetEpisode.seasonNumber, targetEpisode.episodeNumber),
+            systemImage: "play.fill"
+          )
         } else {
-          Label("Play S\(targetEpisode.seasonNumber)·E\(targetEpisode.episodeNumber)", systemImage: "play.fill")
+          Label(
+            L10n.format("Play S%lld·E%lld", targetEpisode.seasonNumber, targetEpisode.episodeNumber),
+            systemImage: "play.fill"
+          )
         }
       }
-      .buttonStyle(CinemaPrimaryButtonStyle())
+      .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
       .disabled(isResolvingQuickEpisode)
     }
   }
@@ -340,8 +359,8 @@ struct MediaDetailView: View {
   private func seasonsSection(_ detail: MediaDetail) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       CinemaSectionHeader(
-        title: "Episodes",
-        subtitle: seasonDetail.map { "\($0.episodes.count) episodes" }
+        title: L10n.t("Episodes"),
+        subtitle: seasonDetail.map { L10n.format("%lld episodes", $0.episodes.count) }
       )
 
       // 季胶囊切换条
@@ -354,12 +373,12 @@ struct MediaDetailView: View {
             } label: {
               Text(season.name)
                 .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(isSelected ? Color.black : .white.opacity(0.78))
+                .foregroundStyle(isSelected ? TheaterTheme.canvasTop : TheaterTheme.textPrimary.opacity(0.84))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(
                   Capsule()
-                    .fill(isSelected ? Color.white : TheaterTheme.surfaceCard)
+                    .fill(isSelected ? TheaterTheme.textPrimary : TheaterTheme.surfaceCard)
                     .overlay(
                       Capsule().strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
                     )
@@ -372,7 +391,6 @@ struct MediaDetailView: View {
 
       if isLoadingSeason {
         ProgressView()
-          .tint(.white)
           .frame(maxWidth: .infinity, minHeight: 100)
       } else if let episodes = seasonDetail?.episodes {
         VStack(spacing: 12) {
@@ -413,7 +431,7 @@ struct MediaDetailView: View {
             ZStack(alignment: .leading) {
               Capsule().fill(Color.white.opacity(0.28))
               Capsule()
-                .fill(TheaterTheme.accentBlue)
+                .fill(theaterAccent)
                 .frame(width: max(geo.size.width * progress.progressFraction, 4))
             }
           }
@@ -429,20 +447,20 @@ struct MediaDetailView: View {
         HStack(alignment: .firstTextBaseline) {
           Text("E\(episode.episodeNumber) · \(episode.name)")
             .font(.system(size: 14.5, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(TheaterTheme.textPrimary)
             .lineLimit(2)
           Spacer(minLength: 8)
           if let runtime = episode.runtimeMinutes, runtime > 0 {
             Text("\(runtime)m")
               .font(.caption.monospacedDigit())
-              .foregroundStyle(.white.opacity(0.55))
+              .foregroundStyle(TheaterTheme.textTertiary)
           }
         }
 
         if let overview = episode.overview {
           Text(overview)
             .font(.system(size: 12.5))
-            .foregroundStyle(.white.opacity(0.62))
+            .foregroundStyle(TheaterTheme.textSecondary)
             .lineLimit(2)
         }
 
@@ -450,7 +468,7 @@ struct MediaDetailView: View {
           Button {
             Task { await quickPlayEpisode(episode, detail: detail) }
           } label: {
-            Label("Play", systemImage: "play.fill")
+            Label(L10n.t("Play"), systemImage: "play.fill")
           }
           .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
           .disabled(isResolvingQuickEpisode)
@@ -459,7 +477,7 @@ struct MediaDetailView: View {
             activeEpisodeForPicker = episode
             Task { await resolveEpisodeSources(for: detail, episode: episode) }
           } label: {
-            Label("Sources", systemImage: "server.rack")
+            Label(L10n.t("Sources"), systemImage: "server.rack")
           }
           .buttonStyle(CinemaGlassButtonStyle(compact: true))
 
@@ -477,7 +495,7 @@ struct MediaDetailView: View {
 
   private func castSection(_ cast: [CastMember]) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      CinemaSectionHeader(title: "Cast & Crew")
+      CinemaSectionHeader(title: L10n.t("Cast & Crew"))
 
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 16) {
@@ -492,12 +510,12 @@ struct MediaDetailView: View {
                   .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
                 Text(person.name)
                   .font(.system(size: 12, weight: .semibold, design: .rounded))
-                  .foregroundStyle(.white)
+                  .foregroundStyle(TheaterTheme.textPrimary)
                   .lineLimit(1)
                 if let character = person.character {
                   Text(character)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(TheaterTheme.textTertiary)
                     .lineLimit(1)
                 }
               }
@@ -513,7 +531,7 @@ struct MediaDetailView: View {
 
   private func recommendationsSection(_ items: [MediaSummary]) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      CinemaSectionHeader(title: "More Like This")
+      CinemaSectionHeader(title: L10n.t("More Like This"))
 
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 16) {
@@ -574,7 +592,6 @@ struct MediaDetailView: View {
 
   private func recommendedTVEpisode(for detail: MediaDetail) -> EpisodeDetail? {
     guard let episodes = seasonDetail?.episodes, !episodes.isEmpty else { return nil }
-    // 优先找本季正在观看但未看完的集
     if let inProgress = episodes.first(where: { ep in
       let key = detail.canonicalID.progressKey(season: ep.seasonNumber, episode: ep.episodeNumber)
       if let p = progressByKey[key] { return !p.isWatched && p.positionSeconds > 5 }
@@ -582,7 +599,6 @@ struct MediaDetailView: View {
     }) {
       return inProgress
     }
-    // 其次找本季第一集未看的集
     if let firstUnwatched = episodes.first(where: { ep in
       let key = detail.canonicalID.progressKey(season: ep.seasonNumber, episode: ep.episodeNumber)
       return progressByKey[key]?.isWatched != true
@@ -639,7 +655,7 @@ struct MediaDetailView: View {
 
     let pairs = await container.loadEnabledSourceCredentials()
     guard !pairs.isEmpty else {
-      quickPlayAlertMessage = "No enabled Emby sources. Add a server in Sources first."
+      quickPlayAlertMessage = L10n.t("No enabled Emby sources. Add a server in Sources first.")
       return
     }
     sourceNames = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config.displayName) })
@@ -656,7 +672,7 @@ struct MediaDetailView: View {
       if snap.isFinished { break }
     }
     guard let best = finalStreams.first else {
-      quickPlayAlertMessage = "No matching stream found for S\(episode.seasonNumber)·E\(episode.episodeNumber)."
+      quickPlayAlertMessage = L10n.format("No matching stream found for S%lld·E%lld.", episode.seasonNumber, episode.episodeNumber)
       return
     }
     let request = PlaybackLaunchRequest(

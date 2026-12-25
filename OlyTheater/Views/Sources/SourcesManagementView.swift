@@ -2,11 +2,18 @@ import SwiftUI
 
 struct SourcesManagementView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
+  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
 
   @State private var sources: [MediaSourceConfig] = []
   @State private var connectionStatuses: [UUID: String] = [:]
   @State private var showingAddSheet = false
   @State private var errorMessage: String?
+
+  private var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
 
   private var horizontalPadding: CGFloat {
     #if os(iOS)
@@ -17,6 +24,8 @@ struct SourcesManagementView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -26,8 +35,8 @@ struct SourcesManagementView: View {
             emptyStateCard
           } else {
             CinemaSectionHeader(
-              title: "Playback Sources",
-              subtitle: "\(sources.filter(\.isEnabled).count) of \(sources.count) enabled"
+              title: L10n.t("Playback Sources"),
+              subtitle: L10n.format("%lld of %lld enabled", sources.filter(\.isEnabled).count, sources.count)
             )
 
             VStack(spacing: 12) {
@@ -39,9 +48,9 @@ struct SourcesManagementView: View {
             HStack(spacing: 10) {
               Image(systemName: "lock.shield.fill")
                 .foregroundStyle(TheaterTheme.successGreen)
-              Text("All server tokens and credentials are encrypted inside the app with AES-256-GCM. Enabled sources are queried concurrently and ranked by priority and video quality.")
+              Text(L10n.t("All server tokens and credentials are encrypted locally inside the app with AES-256-GCM. Enabled sources are queried concurrently and ranked by priority and video quality."))
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.60))
+                .foregroundStyle(TheaterTheme.textSecondary)
             }
             .padding(14)
             .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -61,7 +70,7 @@ struct SourcesManagementView: View {
         .padding(.vertical, 20)
       }
     }
-    .navigationTitle("Sources")
+    .navigationTitle(L10n.t("Sources"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
@@ -70,7 +79,7 @@ struct SourcesManagementView: View {
         Button {
           showingAddSheet = true
         } label: {
-          Label("Add Source", systemImage: "plus")
+          Label(L10n.t("Add Source"), systemImage: "plus")
         }
       }
     }
@@ -78,7 +87,7 @@ struct SourcesManagementView: View {
       AddEmbySourceSheet(nextPriority: sources.count) {
         reloadSources()
       }
-      .preferredColorScheme(.dark)
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
     .task {
       reloadSources()
@@ -89,24 +98,24 @@ struct SourcesManagementView: View {
     VStack(spacing: 16) {
       ZStack {
         Circle()
-          .fill(TheaterTheme.accentBlue.opacity(0.16))
+          .fill(theaterAccent.opacity(0.16))
           .frame(width: 72, height: 72)
         Image(systemName: "server.rack")
           .font(.system(size: 30))
-          .foregroundStyle(TheaterTheme.accentBlue)
+          .foregroundStyle(theaterAccent)
       }
-      Text("Connect Your Emby Servers")
+      Text(L10n.t("Connect Your Emby Servers"))
         .font(.title3.weight(.bold))
-        .foregroundStyle(.white)
-      Text("Add one or more Emby servers to unlock Direct Play streaming and live multi-source selection across the entire catalog.")
+        .foregroundStyle(TheaterTheme.textPrimary)
+      Text(L10n.t("Add one or more Emby servers to unlock Direct Play streaming and live multi-source selection across the entire catalog."))
         .font(.callout)
-        .foregroundStyle(.white.opacity(0.65))
+        .foregroundStyle(TheaterTheme.textSecondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: 420)
       Button {
         showingAddSheet = true
       } label: {
-        Label("Add Emby Source", systemImage: "plus")
+        Label(L10n.t("Add Emby Source"), systemImage: "plus")
       }
       .buttonStyle(CinemaPrimaryButtonStyle())
       .padding(.top, 4)
@@ -122,24 +131,24 @@ struct SourcesManagementView: View {
       HStack(spacing: 12) {
         ZStack {
           RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(source.isEnabled ? TheaterTheme.accentBlue.opacity(0.20) : Color.white.opacity(0.06))
+            .fill(source.isEnabled ? theaterAccent.opacity(0.18) : TheaterTheme.surfacePlaceholder)
             .frame(width: 42, height: 42)
           Image(systemName: "server.rack")
             .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(source.isEnabled ? TheaterTheme.accentBlue : .white.opacity(0.4))
+            .foregroundStyle(source.isEnabled ? theaterAccent : TheaterTheme.textTertiary)
         }
 
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
             Text(source.displayName)
               .font(.system(size: 15, weight: .bold, design: .rounded))
-              .foregroundStyle(.white)
-            CinemaSpecBadge(text: source.kind.rawValue.uppercased(), tint: TheaterTheme.accentBlue)
-            CinemaSpecBadge(text: "#\(index + 1)", tint: .white)
+              .foregroundStyle(TheaterTheme.textPrimary)
+            CinemaSpecBadge(text: source.kind.rawValue.uppercased(), tint: theaterAccent)
+            CinemaSpecBadge(text: "#\(index + 1)", tint: TheaterTheme.textSecondary)
           }
           Text(source.baseURL.absoluteString)
             .font(.caption)
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(TheaterTheme.textTertiary)
             .lineLimit(1)
         }
 
@@ -152,7 +161,7 @@ struct SourcesManagementView: View {
           }
         ))
         .labelsHidden()
-        .tint(TheaterTheme.accentBlue)
+        .tint(theaterAccent)
       }
 
       HStack(spacing: 10) {
@@ -166,9 +175,9 @@ struct SourcesManagementView: View {
               .foregroundStyle(status.hasPrefix("OK") ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
           }
         } else {
-          Text(source.syncWatchProgress ? "Progress sync on" : "Progress sync off")
+          Text(source.syncWatchProgress ? L10n.t("Progress sync on") : L10n.t("Progress sync off"))
             .font(.caption2)
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(TheaterTheme.textTertiary)
         }
 
         Spacer()
@@ -189,7 +198,7 @@ struct SourcesManagementView: View {
         .buttonStyle(CinemaGlassButtonStyle(compact: true))
         .disabled(index >= sources.count - 1)
 
-        Button("Test") {
+        Button(L10n.t("Test")) {
           Task { await testSource(source) }
         }
         .buttonStyle(CinemaGlassButtonStyle(compact: true))
@@ -264,18 +273,18 @@ struct SourcesManagementView: View {
   }
 
   private func testSource(_ source: MediaSourceConfig) async {
-    connectionStatuses[source.id] = "Testing..."
+    connectionStatuses[source.id] = L10n.t("Testing...")
     guard let provider = container.sourceRegistry.provider(for: source.kind),
           let secret = try? await container.store.loadSecret(for: source.id)
     else {
-      connectionStatuses[source.id] = "Failed: Missing credentials"
+      connectionStatuses[source.id] = L10n.t("Failed: Missing credentials")
       return
     }
     do {
       let info = try await provider.testConnection(config: source, secret: secret)
       connectionStatuses[source.id] = "OK · \(info.serverName) · \(info.latencyMs) ms"
     } catch {
-      connectionStatuses[source.id] = "Failed: \(error.localizedDescription)"
+      connectionStatuses[source.id] = L10n.format("Failed: %@", error.localizedDescription)
     }
   }
 

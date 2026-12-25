@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WatchlistView: View {
   @Environment(AppContainer.self) private var container
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var continueWatching: [WatchProgress] = []
@@ -33,6 +34,8 @@ struct WatchlistView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -42,13 +45,13 @@ struct WatchlistView: View {
             VStack(spacing: 14) {
               Image(systemName: "bookmark.circle.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(TheaterTheme.cinemaGold.opacity(0.85))
-              Text("Your Cinema Watchlist")
+                .foregroundStyle(TheaterTheme.cinemaGold.opacity(0.88))
+              Text(L10n.t("Your Cinema Watchlist"))
                 .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
-              Text("Bookmark movies or TV shows, or start watching from any Emby server to track unified cross-source progress here.")
+                .foregroundStyle(TheaterTheme.textPrimary)
+              Text(L10n.t("Bookmark movies or TV shows, or start watching from any Emby server to track unified cross-source progress here."))
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(TheaterTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
             }
@@ -56,8 +59,11 @@ struct WatchlistView: View {
           } else {
             if !continueWatching.isEmpty {
               VStack(alignment: .leading, spacing: 14) {
-                CinemaSectionHeader(title: "Continue Watching", subtitle: "\(continueWatching.count) in progress")
-                  .padding(.horizontal, horizontalPadding)
+                CinemaSectionHeader(
+                  title: L10n.t("Continue Watching"),
+                  subtitle: L10n.format("%lld in progress", continueWatching.count)
+                )
+                .padding(.horizontal, horizontalPadding)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                   LazyHStack(spacing: 16) {
@@ -78,7 +84,10 @@ struct WatchlistView: View {
 
             if !watchlist.isEmpty {
               VStack(alignment: .leading, spacing: 14) {
-                CinemaSectionHeader(title: "Saved Watchlist", subtitle: "\(watchlist.count) titles")
+                CinemaSectionHeader(
+                  title: L10n.t("Saved Watchlist"),
+                  subtitle: L10n.format("%lld titles", watchlist.count)
+                )
                 LazyVGrid(columns: columns, spacing: 22) {
                   ForEach(watchlist) { entry in
                     Button {
@@ -113,7 +122,7 @@ struct WatchlistView: View {
         await reload()
       }
     }
-    .navigationTitle("Watchlist")
+    .navigationTitle(L10n.t("Watchlist"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif

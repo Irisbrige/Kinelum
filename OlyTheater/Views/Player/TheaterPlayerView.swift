@@ -4,6 +4,7 @@ import SwiftUI
 /// 沉浸式影院播放界面（macOS 独立无边框影院窗 / iOS 全屏播放）
 struct TheaterPlayerView: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.theaterAccent) private var theaterAccent
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
@@ -14,6 +15,7 @@ struct TheaterPlayerView: View {
   @State private var isHoveringVolumeControl = false
   @State private var isDraggingVolume = false
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
   init(launchRequest: PlaybackLaunchRequest, container: AppContainer) {
     _session = State(initialValue: TheaterPlaybackSession(launchRequest: launchRequest, container: container))
@@ -45,6 +47,8 @@ struct TheaterPlayerView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       Color.black.ignoresSafeArea()
 
@@ -60,7 +64,7 @@ struct TheaterPlayerView: View {
           ProgressView()
             .tint(.white)
             .controlSize(.regular)
-          Text(session.isSwitchingSource ? "Switching source..." : "Preparing Direct Play...")
+          Text(session.isSwitchingSource ? L10n.t("Switching source...") : L10n.t("Preparing Direct Play..."))
             .font(.system(size: 13, weight: .semibold, design: .rounded))
             .foregroundStyle(.white.opacity(0.9))
         }
@@ -200,9 +204,9 @@ struct TheaterPlayerView: View {
             showEpisodeSidebar.toggle()
           }
         } label: {
-          Label("Episodes", systemImage: showEpisodeSidebar ? "sidebar.right" : "list.bullet.rectangle")
+          Label(L10n.t("Episodes"), systemImage: showEpisodeSidebar ? "sidebar.right" : "list.bullet.rectangle")
         }
-        .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: showEpisodeSidebar))
+        .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: showEpisodeSidebar, onBackdrop: true))
       }
 
       // 播放内无缝切源菜单
@@ -224,7 +228,7 @@ struct TheaterPlayerView: View {
             }
           }
         } label: {
-          Label("Switch Source", systemImage: "server.rack")
+          Label(L10n.t("Switch Source"), systemImage: "server.rack")
             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -329,12 +333,12 @@ struct TheaterPlayerView: View {
         // 字幕菜单（内嵌 + Emby 外挂）
         if !session.embeddedSubtitleTracks.isEmpty || !session.externalSubtitles.isEmpty {
           Menu {
-            Button("Off") {
+            Button(L10n.t("Off")) {
               session.selectEmbeddedSubtitle(id: nil)
               Task { await session.selectExternalSubtitle(nil) }
             }
             if !session.embeddedSubtitleTracks.isEmpty {
-              Section("Embedded") {
+              Section(L10n.t("Embedded")) {
                 ForEach(session.embeddedSubtitleTracks) { track in
                   Button {
                     session.selectEmbeddedSubtitle(id: track.id)
@@ -349,7 +353,7 @@ struct TheaterPlayerView: View {
               }
             }
             if !session.externalSubtitles.isEmpty {
-              Section("Server Subtitles") {
+              Section(L10n.t("Server Subtitles")) {
                 ForEach(session.externalSubtitles) { sub in
                   Button {
                     Task { await session.selectExternalSubtitle(sub) }
@@ -507,7 +511,7 @@ struct TheaterPlayerView: View {
           .font(.system(size: 15, weight: .semibold))
           .frame(width: 22, height: 22)
       }
-      .help(session.isMuted ? "Unmute (M)" : "Mute (M)")
+      .help(session.isMuted ? L10n.t("Unmute (M)") : L10n.t("Mute (M)"))
 
       customVolumeSlider(width: 82)
 
@@ -617,10 +621,10 @@ struct TheaterPlayerView: View {
         } label: {
           HStack(spacing: 8) {
             Image(systemName: "forward.end.fill")
-            Text("Skip Intro")
+            Text(L10n.t("Skip Intro"))
           }
         }
-        .buttonStyle(CinemaPrimaryButtonStyle())
+        .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
       }
       .padding(.trailing, 24)
       .padding(.bottom, shouldShowChrome ? 136 : 36)
@@ -651,7 +655,7 @@ struct TheaterPlayerView: View {
       Image(systemName: "exclamationmark.triangle.fill")
         .font(.system(size: 32))
         .foregroundStyle(TheaterTheme.hdrAmber)
-      Text("Playback Error")
+      Text(L10n.t("Playback Error"))
         .font(.headline)
         .foregroundStyle(.white)
       Text(message)
@@ -662,16 +666,16 @@ struct TheaterPlayerView: View {
         .frame(maxWidth: 400)
 
       HStack(spacing: 10) {
-        Button("Retry") {
+        Button(L10n.t("Retry")) {
           Task { await session.start() }
         }
-        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+        .buttonStyle(CinemaPrimaryButtonStyle(compact: true, onBackdrop: true))
 
         if let backup = session.backupStreams.first {
-          Button("Switch to \(backup.sourceName)") {
+          Button(L10n.format("Switch to %@", backup.sourceName)) {
             Task { await session.switchStream(to: backup) }
           }
-          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          .buttonStyle(CinemaGlassButtonStyle(compact: true, onBackdrop: true))
         }
       }
     }
@@ -687,7 +691,7 @@ struct TheaterPlayerView: View {
         Spacer()
         VStack(alignment: .leading, spacing: 10) {
           HStack {
-            CinemaSpecBadge(text: "UP NEXT", tint: TheaterTheme.accentBlue)
+            CinemaSpecBadge(text: L10n.t("UP NEXT"), tint: Color(red: 0.45, green: 0.72, blue: 1.0))
             Spacer()
             if let seconds = session.upNextCountdownSeconds {
               Text("\(seconds)s")
@@ -713,15 +717,15 @@ struct TheaterPlayerView: View {
           }
 
           HStack(spacing: 8) {
-            Button("Play Now") {
+            Button(L10n.t("Play Now")) {
               Task { await session.switchEpisode(to: episode) }
             }
-            .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+            .buttonStyle(CinemaPrimaryButtonStyle(compact: true, onBackdrop: true))
 
-            Button("Cancel") {
+            Button(L10n.t("Cancel")) {
               session.cancelUpNext()
             }
-            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+            .buttonStyle(CinemaGlassButtonStyle(compact: true, onBackdrop: true))
           }
         }
         .padding(16)
@@ -762,11 +766,11 @@ struct TheaterPlayerView: View {
       VStack(spacing: 0) {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
-            Text("Episodes")
+            Text(L10n.t("Episodes"))
               .font(.system(size: 16, weight: .bold, design: .rounded))
               .foregroundStyle(.white)
             if let s = session.currentSeasonNumber {
-              Text("Season \(s) · \(session.seasonEpisodes.count) episodes")
+              Text(L10n.format("Season %lld · %lld episodes", s, session.seasonEpisodes.count))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.6))
             }
@@ -811,7 +815,7 @@ struct TheaterPlayerView: View {
                           .font(.system(size: 10, weight: .bold))
                           .foregroundStyle(.white)
                           .padding(4)
-                          .background(TheaterTheme.accentBlue, in: Circle())
+                          .background(theaterAccent, in: Circle())
                           .padding(4)
                       }
                     }
@@ -820,7 +824,7 @@ struct TheaterPlayerView: View {
                       HStack(spacing: 6) {
                         Text("E\(ep.episodeNumber)")
                           .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                          .foregroundStyle(isCurrent ? TheaterTheme.accentBlue : .white.opacity(0.65))
+                          .foregroundStyle(isCurrent ? theaterAccent : .white.opacity(0.65))
                         if let runtime = ep.runtimeMinutes, runtime > 0 {
                           Text("· \(runtime)m")
                             .font(.caption2.monospacedDigit())
@@ -845,10 +849,10 @@ struct TheaterPlayerView: View {
                   .padding(9)
                   .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                      .fill(isCurrent ? TheaterTheme.accentBlue.opacity(0.18) : Color.white.opacity(0.06))
+                      .fill(isCurrent ? theaterAccent.opacity(0.18) : Color.white.opacity(0.06))
                       .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                          .strokeBorder(isCurrent ? TheaterTheme.accentBlue.opacity(0.6) : Color.white.opacity(0.1), lineWidth: 0.9)
+                          .strokeBorder(isCurrent ? theaterAccent.opacity(0.6) : Color.white.opacity(0.1), lineWidth: 0.9)
                       )
                   )
                 }

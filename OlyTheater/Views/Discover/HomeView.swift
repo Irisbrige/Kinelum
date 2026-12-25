@@ -8,6 +8,7 @@ import SwiftUI
 
 struct HomeView: View {
   @Environment(AppContainer.self) private var container
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var continueWatching: [WatchProgress] = []
@@ -40,6 +41,8 @@ struct HomeView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -66,25 +69,40 @@ struct HomeView: View {
             }
 
             if !trending.isEmpty {
-              carouselSection(title: "Trending This Week", subtitle: "Global Top Picks", items: trending)
+              carouselSection(
+                title: L10n.t("Trending This Week"),
+                subtitle: L10n.t("Global Top Picks"),
+                items: trending
+              )
             }
             if !popularMovies.isEmpty {
-              carouselSection(title: "Popular Movies", subtitle: "Now Streaming", items: popularMovies)
+              carouselSection(
+                title: L10n.t("Popular Movies"),
+                subtitle: L10n.t("Now Streaming"),
+                items: popularMovies
+              )
             }
             if !popularTV.isEmpty {
-              carouselSection(title: "Popular TV Shows", subtitle: "Binge-Worthy", items: popularTV)
+              carouselSection(
+                title: L10n.t("Popular TV Shows"),
+                subtitle: L10n.t("Binge-Worthy"),
+                items: popularTV
+              )
             }
             if !topRatedMovies.isEmpty {
-              carouselSection(title: "Top Rated Classics", subtitle: "Critically Acclaimed", items: topRatedMovies)
+              carouselSection(
+                title: L10n.t("Top Rated Classics"),
+                subtitle: L10n.t("Critically Acclaimed"),
+                items: topRatedMovies
+              )
             }
 
             if isLoading && trending.isEmpty {
               VStack(spacing: 12) {
                 ProgressView()
-                  .tint(.white)
-                Text("Curating your cinema...")
+                Text(L10n.t("Curating your cinema..."))
                   .font(.callout)
-                  .foregroundStyle(.white.opacity(0.6))
+                  .foregroundStyle(TheaterTheme.textSecondary)
               }
               .frame(maxWidth: .infinity, minHeight: 300)
             }
@@ -96,7 +114,7 @@ struct HomeView: View {
         await loadHome(force: true)
       }
     }
-    .navigationTitle("Home")
+    .navigationTitle(L10n.t("Home"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
@@ -106,17 +124,13 @@ struct HomeView: View {
           Task { await loadHome(force: true) }
         } label: {
           Image(systemName: "arrow.clockwise")
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(TheaterTheme.textPrimary.opacity(0.85))
         }
         .disabled(isLoading)
       }
     }
-    .task {
-      if trending.isEmpty {
-        await loadHome(force: false)
-      } else {
-        continueWatching = await container.loadMergedContinueWatching(limit: 15)
-      }
+    .task(id: appLanguageRaw) {
+      await loadHome(force: true)
     }
   }
 
@@ -142,14 +156,14 @@ struct HomeView: View {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
           CinemaSpecBadge(
-            text: active.canonicalID.kind == .movie ? "FEATURED MOVIE" : "FEATURED SERIES",
-            tint: TheaterTheme.accentBlue
+            text: active.canonicalID.kind == .movie ? L10n.t("FEATURED MOVIE") : L10n.t("FEATURED SERIES"),
+            tint: Color(red: 0.45, green: 0.72, blue: 1.0)
           )
           if let year = active.releaseYear {
             CinemaSpecBadge(text: String(year), tint: .white)
           }
           if let rating = active.voteAverage, rating > 0 {
-            CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: TheaterTheme.cinemaGold)
+            CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: Color(red: 0.98, green: 0.78, blue: 0.32))
           }
         }
 
@@ -162,7 +176,7 @@ struct HomeView: View {
         if let overview = active.overview {
           Text(overview)
             .font(.system(size: 13.5))
-            .foregroundStyle(.white.opacity(0.80))
+            .foregroundStyle(.white.opacity(0.82))
             .lineLimit(2)
             .frame(maxWidth: 560, alignment: .leading)
         }
@@ -171,16 +185,16 @@ struct HomeView: View {
           Button {
             onSelectMedia(active.canonicalID)
           } label: {
-            Label("Watch Now", systemImage: "play.fill")
+            Label(L10n.t("Watch Now"), systemImage: "play.fill")
           }
-          .buttonStyle(CinemaPrimaryButtonStyle())
+          .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
 
           Button {
             onSelectMedia(active.canonicalID)
           } label: {
-            Label("Details", systemImage: "info.circle")
+            Label(L10n.t("Details"), systemImage: "info.circle")
           }
-          .buttonStyle(CinemaGlassButtonStyle())
+          .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
 
           Spacer()
 
@@ -194,7 +208,7 @@ struct HomeView: View {
                   }
                 } label: {
                   Capsule()
-                    .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.32))
+                    .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.35))
                     .frame(width: idx == heroIndex ? 20 : 6, height: 6)
                 }
                 .buttonStyle(.plain)
@@ -212,7 +226,7 @@ struct HomeView: View {
       RoundedRectangle(cornerRadius: 20, style: .continuous)
         .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1)
     )
-    .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
+    .shadow(color: TheaterTheme.shadowColor, radius: 22, y: 12)
     .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .onTapGesture {
       onSelectMedia(active.canonicalID)
@@ -237,8 +251,11 @@ struct HomeView: View {
 
   private var continueWatchingSection: some View {
     VStack(alignment: .leading, spacing: 14) {
-      CinemaSectionHeader(title: "Continue Watching", subtitle: "Synced Across Sources")
-        .padding(.horizontal, horizontalPadding)
+      CinemaSectionHeader(
+        title: L10n.t("Continue Watching"),
+        subtitle: L10n.t("Synced Across Sources")
+      )
+      .padding(.horizontal, horizontalPadding)
 
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 16) {
@@ -295,12 +312,12 @@ struct HomeView: View {
       Image(systemName: "key.fill")
         .foregroundStyle(TheaterTheme.hdrAmber)
       VStack(alignment: .leading, spacing: 2) {
-        Text("Relay Signing Secret Not Configured")
+        Text(L10n.t("Relay Signing Secret Not Configured"))
           .font(.callout.weight(.semibold))
-          .foregroundStyle(.white)
-        Text("Edit Config/Relay.local.xcconfig and set OLY_RELAY_SIGNING_SECRET, then rebuild.")
+          .foregroundStyle(TheaterTheme.textPrimary)
+        Text(L10n.t("Edit Config/Relay.local.xcconfig and set OLY_RELAY_SIGNING_SECRET, then rebuild."))
           .font(.caption)
-          .foregroundStyle(.white.opacity(0.68))
+          .foregroundStyle(TheaterTheme.textSecondary)
       }
       Spacer()
     }
@@ -319,22 +336,22 @@ struct HomeView: View {
     VStack(spacing: 14) {
       Image(systemName: "wifi.exclamationmark")
         .font(.system(size: 38))
-        .foregroundStyle(.white.opacity(0.55))
-      Text("Unable to Load Catalog")
+        .foregroundStyle(TheaterTheme.textTertiary)
+      Text(L10n.t("Unable to Load Catalog"))
         .font(.headline)
-        .foregroundStyle(.white)
+        .foregroundStyle(TheaterTheme.textPrimary)
       Text(message)
         .font(.callout)
-        .foregroundStyle(.white.opacity(0.65))
+        .foregroundStyle(TheaterTheme.textSecondary)
         .multilineTextAlignment(.center)
         .textSelection(.enabled)
         .frame(maxWidth: 420)
       HStack(spacing: 10) {
-        Button("Retry") {
+        Button(L10n.t("Retry")) {
           Task { await loadHome(force: true) }
         }
         .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
-        Button("Copy Error") {
+        Button(L10n.t("Copy Error")) {
           copyToPasteboard(message)
         }
         .buttonStyle(CinemaGlassButtonStyle(compact: true))
@@ -343,6 +360,7 @@ struct HomeView: View {
     .padding(28)
     .frame(maxWidth: .infinity, minHeight: 280)
     .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9))
   }
 
   private func loadHome(force: Bool) async {

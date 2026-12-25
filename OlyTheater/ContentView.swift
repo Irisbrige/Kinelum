@@ -7,17 +7,19 @@ enum SidebarSection: String, CaseIterable, Identifiable {
   case lists
   case search
   case sources
+  case settings
 
   var id: String { rawValue }
 
   var title: String {
     switch self {
-    case .home: "Home"
-    case .movies: "Movies"
-    case .tvShows: "TV Shows"
-    case .lists: "Watchlist"
-    case .search: "Search"
-    case .sources: "Sources"
+    case .home: L10n.t("Home")
+    case .movies: L10n.t("Movies")
+    case .tvShows: L10n.t("TV Shows")
+    case .lists: L10n.t("Watchlist")
+    case .search: L10n.t("Search")
+    case .sources: L10n.t("Sources")
+    case .settings: L10n.t("Settings")
     }
   }
 
@@ -29,6 +31,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case .lists: "bookmark.fill"
     case .search: "magnifyingglass"
     case .sources: "server.rack"
+    case .settings: "gearshape.fill"
     }
   }
 }
@@ -50,13 +53,17 @@ struct ContentView: View {
 
 #if os(macOS)
 private struct MacRootSplitView: View {
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @State private var selection: SidebarSection = .home
   @State private var path = NavigationPath()
 
   var body: some View {
+    let _ = appLanguageRaw
+
     NavigationSplitView {
       ZStack {
-        Color(red: 0.045, green: 0.050, blue: 0.078)
+        TheaterTheme.sidebarBackground
           .ignoresSafeArea()
 
         VStack(alignment: .leading, spacing: 18) {
@@ -66,7 +73,7 @@ private struct MacRootSplitView: View {
               RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(
                   LinearGradient(
-                    colors: [TheaterTheme.accentBlue, TheaterTheme.dolbyPurple],
+                    colors: [theaterAccent, TheaterTheme.dolbyPurple],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                   )
@@ -79,10 +86,10 @@ private struct MacRootSplitView: View {
             VStack(alignment: .leading, spacing: 1) {
               Text("OlyTheater")
                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-              Text("Cinema Hub")
+                .foregroundStyle(TheaterTheme.textPrimary)
+              Text(L10n.t("Cinema Hub"))
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(TheaterTheme.textTertiary)
             }
             Spacer()
           }
@@ -91,9 +98,10 @@ private struct MacRootSplitView: View {
 
           ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-              sidebarGroup(title: "DISCOVER", items: [.home, .search])
-              sidebarGroup(title: "CATALOG", items: [.movies, .tvShows, .lists])
-              sidebarGroup(title: "MEDIA SOURCES", items: [.sources])
+              sidebarGroup(title: L10n.t("DISCOVER"), items: [.home, .search])
+              sidebarGroup(title: L10n.t("Catalog").uppercased(), items: [.movies, .tvShows, .lists])
+              sidebarGroup(title: L10n.t("MEDIA SOURCES"), items: [.sources])
+              sidebarGroup(title: L10n.t("PREFERENCES"), items: [.settings])
             }
             .padding(.horizontal, 10)
           }
@@ -111,7 +119,7 @@ private struct MacRootSplitView: View {
       }
       .background(TheaterCanvasBackground())
     }
-    .tint(TheaterTheme.accentBlue)
+    .tint(theaterAccent)
     .onChange(of: selection) {
       path = NavigationPath()
     }
@@ -122,7 +130,7 @@ private struct MacRootSplitView: View {
       Text(title)
         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
         .tracking(0.8)
-        .foregroundStyle(.white.opacity(0.38))
+        .foregroundStyle(TheaterTheme.textTertiary)
         .padding(.horizontal, 10)
         .padding(.bottom, 2)
 
@@ -135,10 +143,10 @@ private struct MacRootSplitView: View {
             Image(systemName: item.systemImage)
               .font(.system(size: 14, weight: .semibold))
               .frame(width: 20)
-              .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+              .foregroundStyle(isSelected ? .white : TheaterTheme.textSecondary)
             Text(item.title)
               .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium, design: .rounded))
-              .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+              .foregroundStyle(isSelected ? .white : TheaterTheme.textPrimary.opacity(0.86))
             Spacer()
           }
           .padding(.horizontal, 10)
@@ -148,7 +156,7 @@ private struct MacRootSplitView: View {
               .fill(
                 isSelected
                   ? LinearGradient(
-                      colors: [TheaterTheme.accentBlue.opacity(0.85), TheaterTheme.accentBlue.opacity(0.55)],
+                      colors: [theaterAccent, theaterAccent.opacity(0.75)],
                       startPoint: .leading,
                       endPoint: .trailing
                     )
@@ -181,6 +189,8 @@ private struct MacRootSplitView: View {
       WatchlistView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
     case .sources:
       SourcesManagementView()
+    case .settings:
+      SettingsWindowView()
     }
   }
 
@@ -213,6 +223,9 @@ private enum IOSTab: Hashable {
 }
 
 private struct IOSRootTabView: View {
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
+  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   @State private var activeTab: IOSTab = .home
   @State private var homePath = NavigationPath()
   @State private var catalogPath = NavigationPath()
@@ -221,9 +234,15 @@ private struct IOSRootTabView: View {
   @State private var catalogKind: MediaKind = .movie
   @State private var showingSettings = false
 
+  private var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
+
   var body: some View {
+    let _ = appLanguageRaw
+
     TabView(selection: $activeTab) {
-      Tab("Home", systemImage: "sparkles.tv", value: IOSTab.home) {
+      Tab(L10n.t("Home"), systemImage: "sparkles.tv", value: IOSTab.home) {
         NavigationStack(path: $homePath) {
           HomeView(onSelectMedia: { homePath.append(CatalogRoute.media($0)) })
             .toolbar { settingsToolbarButton }
@@ -233,29 +252,31 @@ private struct IOSRootTabView: View {
         }
       }
 
-      Tab("Catalog", systemImage: "film.stack", value: IOSTab.catalog) {
+      Tab(L10n.t("Catalog"), systemImage: "film.stack", value: IOSTab.catalog) {
         NavigationStack(path: $catalogPath) {
           DiscoverGridView(
             kind: catalogKind,
             kindBinding: $catalogKind,
             onSelectMedia: { catalogPath.append(CatalogRoute.media($0)) }
           )
+          .toolbar { settingsToolbarButton }
           .navigationDestination(for: CatalogRoute.self) { route in
             routeDestination(route, path: $catalogPath)
           }
         }
       }
 
-      Tab("Watchlist", systemImage: "bookmark.fill", value: IOSTab.watchlist) {
+      Tab(L10n.t("Watchlist"), systemImage: "bookmark.fill", value: IOSTab.watchlist) {
         NavigationStack(path: $watchlistPath) {
           WatchlistView(onSelectMedia: { watchlistPath.append(CatalogRoute.media($0)) })
+            .toolbar { settingsToolbarButton }
             .navigationDestination(for: CatalogRoute.self) { route in
               routeDestination(route, path: $watchlistPath)
             }
         }
       }
 
-      Tab("Search", systemImage: "magnifyingglass", value: IOSTab.search) {
+      Tab(L10n.t("Search"), systemImage: "magnifyingglass", value: IOSTab.search) {
         NavigationStack(path: $searchPath) {
           GlobalSearchView(onSelectMedia: { searchPath.append(CatalogRoute.media($0)) })
             .navigationDestination(for: CatalogRoute.self) { route in
@@ -264,25 +285,27 @@ private struct IOSRootTabView: View {
         }
       }
 
-      Tab("Sources", systemImage: "server.rack", value: IOSTab.sources) {
+      Tab(L10n.t("Sources"), systemImage: "server.rack", value: IOSTab.sources) {
         NavigationStack {
           SourcesManagementView()
             .toolbar { settingsToolbarButton }
         }
       }
     }
-    .tint(TheaterTheme.accentBlue)
+    .tint(theaterAccent)
     .toolbarBackground(.ultraThinMaterial, for: .tabBar)
     .sheet(isPresented: $showingSettings) {
       NavigationStack {
         SettingsWindowView()
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-              Button("Done") { showingSettings = false }
+              Button(L10n.t("Done")) { showingSettings = false }
             }
           }
       }
-      .preferredColorScheme(.dark)
+      .environment(\.theaterAccent, theaterAccent)
+      .tint(theaterAccent)
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
   }
 
@@ -292,7 +315,7 @@ private struct IOSRootTabView: View {
         showingSettings = true
       } label: {
         Image(systemName: "gearshape.fill")
-          .foregroundStyle(.white.opacity(0.85))
+          .foregroundStyle(TheaterTheme.textPrimary.opacity(0.85))
       }
     }
   }

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct GlobalSearchView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var query = ""
@@ -26,6 +28,8 @@ struct GlobalSearchView: View {
   }
 
   var body: some View {
+    let _ = appLanguageRaw
+
     ZStack {
       TheaterCanvasBackground()
 
@@ -35,21 +39,20 @@ struct GlobalSearchView: View {
             VStack(spacing: 14) {
               Image(systemName: "magnifyingglass.circle.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(TheaterTheme.accentBlue.opacity(0.8))
-              Text("Explore the Global Catalog")
+                .foregroundStyle(theaterAccent.opacity(0.85))
+              Text(L10n.t("Explore the Global Catalog"))
                 .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
-              Text("Search movies and TV shows across TMDB, then stream from any of your Emby servers.")
+                .foregroundStyle(TheaterTheme.textPrimary)
+              Text(L10n.t("Search movies and TV shows across TMDB, then stream from any of your Emby servers."))
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(TheaterTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
             }
             .frame(maxWidth: .infinity, minHeight: 360)
           } else if isSearching && results.isEmpty {
-            ProgressView("Searching...")
-              .tint(.white)
-              .foregroundStyle(.white.opacity(0.7))
+            ProgressView(L10n.t("Searching..."))
+              .foregroundStyle(TheaterTheme.textSecondary)
               .frame(maxWidth: .infinity, minHeight: 260)
           } else if let errorMessage {
             VStack(spacing: 10) {
@@ -58,14 +61,17 @@ struct GlobalSearchView: View {
                 .foregroundStyle(TheaterTheme.hdrAmber)
               Text(errorMessage)
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(TheaterTheme.textSecondary)
                 .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, minHeight: 260)
           } else if results.isEmpty {
             ContentUnavailableView.search(text: query)
           } else {
-            CinemaSectionHeader(title: "Results", subtitle: "\(results.count) matches")
+            CinemaSectionHeader(
+              title: L10n.t("Results"),
+              subtitle: L10n.format("%lld matches", results.count)
+            )
             LazyVGrid(columns: columns, spacing: 22) {
               ForEach(results) { item in
                 Button {
@@ -81,12 +87,12 @@ struct GlobalSearchView: View {
         .padding(20)
       }
     }
-    .navigationTitle("Search")
+    .navigationTitle(L10n.t("Search"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    .searchable(text: $query, prompt: "Search movies, TV shows...")
-    .task(id: query) {
+    .searchable(text: $query, prompt: L10n.t("Search movies, TV shows..."))
+    .task(id: "\(query)-\(appLanguageRaw)") {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else {
         results = []

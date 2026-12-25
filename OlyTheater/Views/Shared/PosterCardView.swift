@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct PosterCardView: View {
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let item: MediaSummary
   var width: CGFloat = 158
 
   @State private var isHovering = false
 
   var body: some View {
+    let _ = appLanguageRaw
+
     VStack(alignment: .leading, spacing: 8) {
       ZStack(alignment: .bottomLeading) {
         RelayImageView(
@@ -31,14 +34,14 @@ struct PosterCardView: View {
               HStack(spacing: 3) {
                 Image(systemName: "star.fill")
                   .font(.system(size: 8.5, weight: .bold))
-                  .foregroundStyle(TheaterTheme.cinemaGold)
+                  .foregroundStyle(Color(red: 0.98, green: 0.78, blue: 0.32))
                 Text(String(format: "%.1f", rating))
                   .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
                   .foregroundStyle(.white)
               }
               .padding(.horizontal, 6.5)
               .padding(.vertical, 3)
-              .background(.ultraThinMaterial, in: Capsule())
+              .background(.black.opacity(0.55), in: Capsule())
               .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
               .padding(7)
             }
@@ -55,7 +58,7 @@ struct PosterCardView: View {
               .font(.system(size: 20, weight: .bold))
               .foregroundStyle(.white)
               .padding(14)
-              .background(.ultraThinMaterial, in: Circle())
+              .background(.black.opacity(0.55), in: Circle())
               .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
           }
           .transition(.opacity)
@@ -64,7 +67,7 @@ struct PosterCardView: View {
 
         // 左下角类型小徽标
         HStack(spacing: 4) {
-          Text(item.canonicalID.kind == .movie ? "MOVIE" : "SERIES")
+          Text(item.canonicalID.kind == .movie ? L10n.t("MOVIE") : L10n.t("SERIES"))
             .font(.system(size: 9, weight: .bold, design: .rounded))
             .tracking(0.5)
             .foregroundStyle(.white.opacity(0.92))
@@ -80,24 +83,24 @@ struct PosterCardView: View {
       .overlay(
         RoundedRectangle(cornerRadius: 13, style: .continuous)
           .strokeBorder(
-            isHovering ? Color.white.opacity(0.42) : TheaterTheme.borderSubtle,
+            isHovering ? TheaterTheme.borderStrong : TheaterTheme.borderSubtle,
             lineWidth: isHovering ? 1.2 : 0.8
           )
       )
-      .shadow(color: .black.opacity(isHovering ? 0.55 : 0.30), radius: isHovering ? 16 : 8, y: isHovering ? 8 : 4)
+      .shadow(color: TheaterTheme.shadowColor, radius: isHovering ? 16 : 8, y: isHovering ? 8 : 4)
       .scaleEffect(isHovering ? 1.03 : 1.0)
       .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovering)
 
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title)
           .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-          .foregroundStyle(.white)
+          .foregroundStyle(TheaterTheme.textPrimary)
           .lineLimit(1)
 
         if let year = item.releaseYear {
           Text(String(year))
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.52))
+            .foregroundStyle(TheaterTheme.textTertiary)
         }
       }
     }

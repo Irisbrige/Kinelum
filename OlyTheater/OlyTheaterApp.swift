@@ -4,6 +4,22 @@ import SwiftUI
 @main
 struct OlyTheaterApp: App {
   private let container: AppContainer
+  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
+  @AppStorage(TheaterSettingsKey.accentPreset) private var accentPresetRaw = TheaterSettingsDefaults.accentPreset
+  @AppStorage(TheaterSettingsKey.customAccentHex) private var customAccentHex = TheaterSettingsDefaults.customAccentHex
+
+  private var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
+
+  private var selectedLanguage: AppLanguage {
+    AppLanguage(rawValue: appLanguageRaw) ?? .system
+  }
+
+  private var accentColor: Color {
+    ThemeAccentPreset.resolvedColor(presetRaw: accentPresetRaw, customHex: customAccentHex)
+  }
 
   init() {
     let modelContainer: ModelContainer
@@ -13,13 +29,26 @@ struct OlyTheaterApp: App {
       fatalError("Could not initialize OlyTheater ModelContainer: \(error)")
     }
     self.container = AppContainer(modelContainer: modelContainer)
+    TheaterAppearanceController.applyStored()
   }
 
   var body: some Scene {
     WindowGroup {
       ContentView()
         .environment(container)
-        .preferredColorScheme(.dark)
+        .environment(\.locale, selectedLanguage.locale)
+        .environment(\.theaterAccent, accentColor)
+        .tint(accentColor)
+        .preferredColorScheme(appearanceMode.preferredColorScheme)
+        .onAppear {
+          TheaterAppearanceController.apply(appearanceMode)
+        }
+        .onChange(of: appearanceModeRaw) { _, newValue in
+          TheaterAppearanceController.apply(AppearanceMode(rawValue: newValue) ?? .auto)
+        }
+        .onChange(of: appLanguageRaw) { _, newValue in
+          L10n.syncSystemLanguagePreference(for: AppLanguage(rawValue: newValue) ?? .system)
+        }
     }
     .modelContainer(container.modelContainer)
     #if os(macOS)
@@ -32,6 +61,9 @@ struct OlyTheaterApp: App {
       if let requestID, let launchRequest = container.playbackRequest(for: requestID) {
         TheaterPlayerView(launchRequest: launchRequest, container: container)
           .environment(container)
+          .environment(\.locale, selectedLanguage.locale)
+          .environment(\.theaterAccent, accentColor)
+          .tint(accentColor)
           .preferredColorScheme(.dark)
           .onDisappear {
             container.releasePlaybackRequest(id: requestID)
@@ -39,7 +71,7 @@ struct OlyTheaterApp: App {
       } else {
         ZStack {
           Color.black.ignoresSafeArea()
-          Text("No Active Playback")
+          Text(L10n.t("No Active Playback"))
             .foregroundStyle(.white.opacity(0.6))
         }
         .frame(minWidth: 640, minHeight: 360)
@@ -51,7 +83,10 @@ struct OlyTheaterApp: App {
     Settings {
       SettingsWindowView()
         .environment(container)
-        .preferredColorScheme(.dark)
+        .environment(\.locale, selectedLanguage.locale)
+        .environment(\.theaterAccent, accentColor)
+        .tint(accentColor)
+        .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
     #endif
   }

@@ -15,7 +15,7 @@ struct RelayImageView: View {
     GeometryReader { proxy in
       ZStack {
         Rectangle()
-          .fill(Color.white.opacity(0.06))
+          .fill(TheaterTheme.surfacePlaceholder)
 
         if let cgImage {
           Image(decorative: cgImage, scale: 1.0)

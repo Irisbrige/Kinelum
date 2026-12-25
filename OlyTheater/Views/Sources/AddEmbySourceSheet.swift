@@ -5,10 +5,12 @@ struct AddEmbySourceSheet: View {
     case credentials = "Account"
     case apiKey = "API Key / Token"
     var id: String { rawValue }
+    var displayName: String { L10n.t(rawValue) }
   }
 
   @Environment(\.dismiss) private var dismiss
   @Environment(AppContainer.self) private var container
+  @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
   let nextPriority: Int
   let onSaved: () -> Void
@@ -27,33 +29,35 @@ struct AddEmbySourceSheet: View {
   @State private var errorMessage: String?
 
   var body: some View {
+    let _ = appLanguageRaw
+
     NavigationStack {
       Form {
-        Section("Server") {
-          TextField("Display Name (optional)", text: $displayName)
-          TextField("Server URL (e.g. https://emby.example.com:8920)", text: $serverURLString)
+        Section(L10n.t("Server")) {
+          TextField(L10n.t("Display Name (optional)"), text: $displayName)
+          TextField(L10n.t("Server URL (e.g. https://emby.example.com:8920)"), text: $serverURLString)
             .autocorrectionDisabled()
         }
 
-        Section("Authentication") {
-          Picker("Method", selection: $authMode) {
+        Section(L10n.t("Authentication")) {
+          Picker(L10n.t("Method"), selection: $authMode) {
             ForEach(AuthMode.allCases) { mode in
-              Text(mode.rawValue).tag(mode)
+              Text(mode.displayName).tag(mode)
             }
           }
           .pickerStyle(.segmented)
 
           if authMode == .credentials {
-            TextField("Username", text: $username)
+            TextField(L10n.t("Username"), text: $username)
               .autocorrectionDisabled()
-            SecureField("Password", text: $password)
+            SecureField(L10n.t("Password"), text: $password)
           } else {
-            SecureField("Access Token / API Key", text: $apiToken)
+            SecureField(L10n.t("Access Token / API Key"), text: $apiToken)
           }
         }
 
-        Section("Options") {
-          Toggle("Sync Watch Progress with Server", isOn: $syncWatchProgress)
+        Section(L10n.t("Options")) {
+          Toggle(L10n.t("Sync Watch Progress with Server"), isOn: $syncWatchProgress)
         }
 
         if let statusMessage {
@@ -73,19 +77,19 @@ struct AddEmbySourceSheet: View {
         }
       }
       .formStyle(.grouped)
-      .navigationTitle("Add Emby Source")
+      .navigationTitle(L10n.t("Add Emby Source"))
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }
+          Button(L10n.t("Cancel")) { dismiss() }
         }
         ToolbarItem(placement: .confirmationAction) {
           HStack(spacing: 8) {
-            Button("Test") {
+            Button(L10n.t("Test")) {
               Task { await testConnection() }
             }
             .disabled(isTesting || isSaving || !canSubmit)
 
-            Button("Save") {
+            Button(L10n.t("Save")) {
               Task { await saveSource() }
             }
             .buttonStyle(.borderedProminent)
@@ -171,7 +175,7 @@ struct AddEmbySourceSheet: View {
         displayName = info.serverName
       }
       let userText = (userName ?? info.userDisplayName).map { " (\($0))" } ?? ""
-      statusMessage = "Connected to \(info.serverName)\(userText) · \(info.latencyMs) ms"
+      statusMessage = L10n.format("Connected to %@ · %lld ms", "\(info.serverName)\(userText)", info.latencyMs)
     } catch {
       errorMessage = error.localizedDescription
     }

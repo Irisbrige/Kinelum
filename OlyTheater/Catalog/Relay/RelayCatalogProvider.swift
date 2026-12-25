@@ -3,14 +3,23 @@ import Foundation
 /// 通过 OlyTheaterRelay 提供的完整全球电影/剧集目录实现
 nonisolated final class RelayCatalogProvider: CatalogProvider {
   private let client: RelayCatalogClient
-  private let languageCode: String
+  private let languageCodeProvider: @Sendable () -> String
+
+  private var currentLanguageCode: String {
+    RelayRequestSigner.normalizedLanguageCode(languageCodeProvider())
+  }
 
   init(
     client: RelayCatalogClient,
-    languageCode: String = RelayRequestSigner.normalizedLanguageCode()
+    languageCode: String? = nil
   ) {
     self.client = client
-    self.languageCode = RelayRequestSigner.normalizedLanguageCode(languageCode)
+    if let languageCode {
+      let fixed = RelayRequestSigner.normalizedLanguageCode(languageCode)
+      self.languageCodeProvider = { fixed }
+    } else {
+      self.languageCodeProvider = { L10n.currentLanguage.relayLanguageCode }
+    }
   }
 
   func fetchTrending(
@@ -23,7 +32,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
       tmdbPath: "/trending/\(typeSegment)/\(window)",
       queryItems: [
-        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "language", value: currentLanguageCode),
         URLQueryItem(name: "page", value: String(max(page, 1))),
       ],
       cacheTTL: 600
@@ -40,7 +49,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
       tmdbPath: "/movie/\(category)",
       queryItems: [
-        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "language", value: currentLanguageCode),
         URLQueryItem(name: "page", value: String(max(page, 1))),
       ],
       cacheTTL: 900
@@ -57,7 +66,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
       tmdbPath: "/tv/\(category)",
       queryItems: [
-        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "language", value: currentLanguageCode),
         URLQueryItem(name: "page", value: String(max(page, 1))),
       ],
       cacheTTL: 900
@@ -72,7 +81,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
 
   func discover(_ filter: DiscoverFilter) async throws -> PagedMediaResult {
     var items: [URLQueryItem] = [
-      URLQueryItem(name: "language", value: languageCode),
+      URLQueryItem(name: "language", value: currentLanguageCode),
       URLQueryItem(name: "page", value: String(min(max(filter.page, 1), 500))),
       URLQueryItem(name: "sort_by", value: filter.sortBy),
     ]
@@ -103,10 +112,11 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
   }
 
   func fetchDetail(for id: CanonicalMediaID) async throws -> MediaDetail {
+    let lang = currentLanguageCode
     let queryItems = [
-      URLQueryItem(name: "language", value: languageCode),
+      URLQueryItem(name: "language", value: lang),
       URLQueryItem(name: "append_to_response", value: "credits,external_ids,images,recommendations"),
-      URLQueryItem(name: "include_image_language", value: "\(String(languageCode.prefix(2))),en,null"),
+      URLQueryItem(name: "include_image_language", value: "\(String(lang.prefix(2))),en,null"),
     ]
     switch id.kind {
     case .movie:
@@ -115,21 +125,21 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
         queryItems: queryItems,
         cacheTTL: 1800
       )
-      return dto.toDomain(preferredLanguage: languageCode)
+      return dto.toDomain(preferredLanguage: lang)
     case .tv:
       let dto: TMDBTVDetailDTO = try await client.getJSON(
         tmdbPath: "/tv/\(id.tmdbID)",
         queryItems: queryItems,
         cacheTTL: 1800
       )
-      return dto.toDomain(preferredLanguage: languageCode)
+      return dto.toDomain(preferredLanguage: lang)
     }
   }
 
   func fetchSeasonDetail(tvID: Int, seasonNumber: Int) async throws -> SeasonDetail {
     let dto: TMDBSeasonDetailDTO = try await client.getJSON(
       tmdbPath: "/tv/\(tvID)/season/\(seasonNumber)",
-      queryItems: [URLQueryItem(name: "language", value: languageCode)],
+      queryItems: [URLQueryItem(name: "language", value: currentLanguageCode)],
       cacheTTL: 1800
     )
     return dto.toDomain()
@@ -139,7 +149,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let dto: TMDBPersonDetailDTO = try await client.getJSON(
       tmdbPath: "/person/\(personID)",
       queryItems: [
-        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "language", value: currentLanguageCode),
         URLQueryItem(name: "append_to_response", value: "combined_credits"),
       ],
       cacheTTL: 1800
@@ -150,7 +160,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
   func fetchGenres(kind: MediaKind) async throws -> [MediaGenre] {
     let dto: TMDBGenreListDTO = try await client.getJSON(
       tmdbPath: "/genre/\(kind.rawValue)/list",
-      queryItems: [URLQueryItem(name: "language", value: languageCode)],
+      queryItems: [URLQueryItem(name: "language", value: currentLanguageCode)],
       cacheTTL: 86_400
     )
     return dto.genres.map { $0.toDomain() }
@@ -164,7 +174,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
       tmdbPath: "/search/multi",
       queryItems: [
-        URLQueryItem(name: "language", value: languageCode),
+        URLQueryItem(name: "language", value: currentLanguageCode),
         URLQueryItem(name: "page", value: String(max(page, 1))),
         URLQueryItem(name: "query", value: trimmed),
       ],

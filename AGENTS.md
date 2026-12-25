@@ -47,7 +47,7 @@ xcodebuild -project OlyTheater.xcodeproj -scheme OlyTheater -destination 'platfo
 2. **多源并发不阻塞**：
    - `SourceAggregator` 通过 `AsyncStream` 增量推送多 Emby 源解析结果，单源超时独立控制（默认 5s），任一源离线或慢响应绝不能阻塞其他在线源展示与起播。
 3. **凭据 App 内加密储存**：
-   - 所有 Emby 凭据（Token / 密码 / 自定义头）必须通过 `CredentialVault`（`CryptoKit` AES-256-GCM）加密后落盘；256-bit 主密钥存于系统 Data Protection Keychain。
+   - 所有 Emby 凭据（Token / 密码 / 自定义头）必须通过 `CredentialVault`（`CryptoKit` AES-256-GCM）加密后落盘；256-bit 主密钥由 `LocalSandboxMasterKeyStore` 存于应用沙盒（`Application Support/OlyTheater/.vault-master-v1.key`，权限 `0600` + `HKDF<SHA256>` 派生），不依赖系统 Keychain。
    - **严禁在客户端存储或请求任何 TMDB API Key**（目录访问统一走已部署的 `OlyTheaterRelay`），且严禁将明文 Emby Token/密码写入 SwiftData、UserDefaults 或 `OSLog` 日志。
 4. **复用 `OlyPlaybackCore` 规范**：
    - 链接 `../OlyPlaybackCore` 时同时链接 `OlyPlaybackCore` 与 `OlyPlaybackModel`；访问 `OlyPlaybackModel` 类型成员的源文件必须显式 `import OlyPlaybackModel`（受 `MemberImportVisibility` 约束）。
