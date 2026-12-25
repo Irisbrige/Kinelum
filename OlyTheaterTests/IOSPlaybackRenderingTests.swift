@@ -32,6 +32,13 @@ struct IOSPlaybackRenderingTests {
     let displayLayer = try #require(directHost.layer.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.first)
     #expect(displayLayer.bounds.size == window.bounds.size)
     #expect(displayLayer.contentsScale >= 2.0)
+    #expect(displayLayer.transform.m11 > 0)
+    direct.setHorizontalMirror(true)
+    directHost.layoutIfNeeded()
+    #expect(displayLayer.transform.m11 < 0)
+    direct.setHorizontalMirror(false)
+    directHost.layoutIfNeeded()
+    #expect(displayLayer.transform.m11 > 0)
     directHost.removeFromSuperview()
     direct.stopAndUnload()
 
@@ -57,14 +64,14 @@ struct IOSPlaybackRenderingTests {
     #expect(metalLayer.drawableSize.width >= landscape.width * 2.0 - 1)
     #expect(metalLayer.drawableSize.height >= landscape.height * 2.0 - 1)
 
-    // 水平镜像在 iOS Metal 图层上沿 X 轴翻转
+    // MPV 水平镜像改由 GPU MAIN 着色器仅翻转视频纹理，metalLayer 本身保持正向以免翻转内嵌字幕
     #expect(metalLayer.transform.m11 > 0)
     mpv.setHorizontalMirror(true)
     mpvHost.layoutIfNeeded()
-    #expect(metalLayer.transform.m11 < 0)
-    mpv.setHorizontalMirror(false)
-    mpvHost.layoutIfNeeded()
+    #expect(mpv.isHorizontallyMirrored)
     #expect(metalLayer.transform.m11 > 0)
+    mpv.setHorizontalMirror(false)
+    #expect(!mpv.isHorizontallyMirrored)
 
     mpvHost.removeFromSuperview()
     mpv.stopAndUnload()

@@ -681,7 +681,7 @@ final class TheaterPlaybackSession {
       activeSubtitleCues = timeline.activeCues(at: time)
       return
     }
-    if selectedEmbeddedSubtitleTrackID != nil {
+    if selectedEmbeddedSubtitleTrackID != nil || !directEmbeddedSubtitleCues.isEmpty {
       if activeSubtitleCues != directEmbeddedSubtitleCues {
         activeSubtitleCues = directEmbeddedSubtitleCues
       }
