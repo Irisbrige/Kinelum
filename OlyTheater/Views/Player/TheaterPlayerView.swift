@@ -53,6 +53,7 @@ struct TheaterPlayerView: View {
       Color.black.ignoresSafeArea()
 
       TheaterVideoSurface(session: session)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
 
       if !session.activeSubtitleCues.isEmpty {
