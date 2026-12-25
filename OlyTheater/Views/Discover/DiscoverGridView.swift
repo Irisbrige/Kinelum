@@ -11,6 +11,7 @@ struct DiscoverGridView: View {
   @State private var genres: [MediaGenre] = []
   @State private var selectedGenreID: Int?
   @State private var sortBy: String = "popularity.desc"
+  @State private var playableOnly = false
   @State private var items: [MediaSummary] = []
   @State private var currentPage = 1
   @State private var totalPages = 1
@@ -65,19 +66,32 @@ struct DiscoverGridView: View {
             .frame(maxWidth: .infinity, minHeight: 260)
           } else {
             LazyVGrid(columns: columns, spacing: 22) {
-              ForEach(items) { item in
+              ForEach(displayedItems) { item in
                 Button {
                   onSelectMedia(item.canonicalID)
                 } label: {
-                  PosterCardView(item: item, width: cardWidth)
+                  PosterCardView(
+                    item: item,
+                    width: cardWidth,
+                    isPlayable: container.isMediaPlayable(item.canonicalID)
+                  )
                 }
                 .buttonStyle(.plain)
                 .onAppear {
-                  if item.id == items.last?.id, currentPage < totalPages, !isLoading {
+                  if item.id == displayedItems.last?.id, currentPage < totalPages, !isLoading {
                     Task { await loadNextPage() }
                   }
                 }
               }
+            }
+
+            if playableOnly && displayedItems.isEmpty && !isLoading {
+              ContentUnavailableView(
+                L10n.t("No Playable Titles in Current Filter"),
+                systemImage: "play.slash",
+                description: Text(L10n.t("Try clearing genre filters, loading more pages, or syncing your playable index in Sources."))
+              )
+              .frame(maxWidth: .infinity, minHeight: 220)
             }
 
             if isLoading {
@@ -104,9 +118,24 @@ struct DiscoverGridView: View {
     .onChange(of: sortBy) {
       Task { await reload() }
     }
+    .onChange(of: playableOnly) { _, active in
+      if active {
+        Task { await ensurePlayableItemsLoaded() }
+      }
+    }
+    .onChange(of: container.playableCanonicalKeys) { _, keys in
+      if keys.isEmpty && playableOnly {
+        playableOnly = false
+      }
+    }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
       Task { await reload() }
     }
+  }
+
+  private var displayedItems: [MediaSummary] {
+    guard playableOnly else { return items }
+    return items.filter { container.isMediaPlayable($0.canonicalID) }
   }
 
   private var filterBar: some View {
@@ -130,6 +159,35 @@ struct DiscoverGridView: View {
               title: L10n.t("Newest"),
               value: kind == .movie ? "primary_release_date.desc" : "first_air_date.desc"
             )
+            if !container.playableCanonicalKeys.isEmpty {
+              Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                  playableOnly.toggle()
+                }
+              } label: {
+                HStack(spacing: 5) {
+                  Image(systemName: playableOnly ? "checkmark.circle.fill" : "play.circle")
+                    .font(.system(size: 11.5, weight: .semibold))
+                  Text(L10n.t("Playable Only"))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(playableOnly ? .white : TheaterTheme.successGreen)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                  Capsule()
+                    .fill(playableOnly ? TheaterTheme.successGreen : TheaterTheme.surfaceCard)
+                    .overlay(
+                      Capsule()
+                        .strokeBorder(
+                          playableOnly ? Color.white.opacity(0.25) : TheaterTheme.successGreen.opacity(0.45),
+                          lineWidth: 0.85
+                        )
+                    )
+                )
+              }
+              .buttonStyle(.plain)
+            }
           }
         }
       }
@@ -222,10 +280,26 @@ struct DiscoverGridView: View {
     totalPages = 1
     items = []
     await fetchPage(1, append: false)
+    if playableOnly {
+      await ensurePlayableItemsLoaded()
+    }
   }
 
   private func loadNextPage() async {
+    let beforeCount = displayedItems.count
     await fetchPage(currentPage + 1, append: true)
+    if playableOnly {
+      await ensurePlayableItemsLoaded(targetMinimum: beforeCount + 12)
+    }
+  }
+
+  /// 开启「仅看可播」时最多连续向后拉取 5 页以填满海报墙，避免筛选后页面稀疏
+  private func ensurePlayableItemsLoaded(targetMinimum: Int = 12) async {
+    var extraPagesFetched = 0
+    while playableOnly && displayedItems.count < targetMinimum && currentPage < totalPages && extraPagesFetched < 5 {
+      await fetchPage(currentPage + 1, append: true)
+      extraPagesFetched += 1
+    }
   }
 
   private func fetchPage(_ page: Int, append: Bool) async {

@@ -4,6 +4,7 @@ struct PosterCardView: View {
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let item: MediaSummary
   var width: CGFloat = 158
+  var isPlayable: Bool = false
 
   @State private var isHovering = false
 
@@ -26,9 +27,24 @@ struct PosterCardView: View {
           endPoint: .bottom
         )
 
-        // 右上角评分徽标
+        // 顶部角标行：左上轻量可播角标 + 右上评分徽标
         VStack {
           HStack {
+            if isPlayable {
+              HStack(spacing: 3) {
+                Circle()
+                  .fill(TheaterTheme.successGreen)
+                  .frame(width: 6, height: 6)
+                Text(L10n.t("Playable"))
+                  .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+              }
+              .padding(.horizontal, 6.5)
+              .padding(.vertical, 3)
+              .background(.black.opacity(0.62), in: Capsule())
+              .overlay(Capsule().strokeBorder(TheaterTheme.successGreen.opacity(0.55), lineWidth: 0.7))
+              .padding(7)
+            }
             Spacer()
             if let rating = item.voteAverage, rating > 0 {
               HStack(spacing: 3) {

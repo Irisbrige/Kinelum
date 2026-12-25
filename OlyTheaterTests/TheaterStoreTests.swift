@@ -124,5 +124,56 @@ struct TheaterStoreTests {
 
     try store.replacePlayableIndex(for: sourceID, canonicalKeys: [showID.storageKey])
     #expect(try store.playableSourceIDs(for: showID) == [sourceID])
+
+    let summary = try store.fetchPlayableIndexSummary(for: [sourceID])
+    #expect(summary.keys == [showID.storageKey])
+    #expect(summary.countsBySource[sourceID] == 1)
+
+    try store.clearPlayableIndex(for: sourceID)
+    #expect(try store.playableSourceIDs(for: showID).isEmpty)
+  }
+
+  @Test func updatesLastConnectedTimestampAndPreservesConfigIDOnEdit() async throws {
+    let harness = try makeStore()
+    let store = harness.store
+    let id = UUID()
+    let initial = MediaSourceConfig(
+      id: id,
+      kind: .emby,
+      displayName: "Initial",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await store.saveSource(config: initial, secret: MediaSourceSecret(accessToken: "t1"))
+
+    let connectedAt = Date(timeIntervalSince1970: 1_750_000_000)
+    try store.updateSourceLastConnected(id: id, date: connectedAt)
+    let fetched = try store.fetchSources().first
+    #expect(fetched?.id == id)
+    #expect(fetched?.lastConnectedAt == connectedAt)
+
+    // 编辑配置保留同一 UUID，并更新媒体库白名单与可播索引开关
+    let edited = MediaSourceConfig(
+      id: id,
+      kind: .emby,
+      displayName: "Renamed NAS",
+      baseURL: initial.baseURL,
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: true,
+      includedLibraryIDs: ["lib-1", "lib-2"],
+      lastConnectedAt: connectedAt
+    )
+    try await store.saveSource(config: edited, secret: MediaSourceSecret(accessToken: "t2"))
+    let afterEdit = try store.fetchSources()
+    #expect(afterEdit.count == 1)
+    #expect(afterEdit[0].displayName == "Renamed NAS")
+    #expect(afterEdit[0].includedLibraryIDs == ["lib-1", "lib-2"])
+    #expect(afterEdit[0].enablePlayableIndex == true)
   }
 }

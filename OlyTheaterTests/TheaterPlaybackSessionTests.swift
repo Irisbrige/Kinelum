@@ -674,4 +674,81 @@ struct TheaterPlaybackSessionTests {
 
     session.close()
   }
+
+  @Test func directUnscrapedPlaybackSkipsLocalProgressWithoutCorruptingCatalogStore() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterUnscrapedTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Home NAS",
+      baseURL: try #require(URL(string: "https://nas.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let rawStream = ResolvedStream(
+      id: "raw-1",
+      sourceID: source.id,
+      sourceName: source.displayName,
+      sourceKind: .emby,
+      remoteItemID: "concert-99",
+      mediaSourceID: "ms-concert",
+      displayLabel: "Concert.4K.mkv",
+      container: "MKV",
+      width: 3840,
+      height: 2160,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let unscrapedItem = SourceBrowseItem(
+      id: "browse-raw-1",
+      sourceID: source.id,
+      sourceName: source.displayName,
+      sourceKind: .emby,
+      remoteItemID: "concert-99",
+      kind: .video,
+      title: "Private Concert 2024",
+      subtitle: nil,
+      overview: nil,
+      year: 2024,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      canonicalID: nil,
+      imageURL: nil,
+      imageHeaders: [:],
+      streams: [rawStream]
+    )
+
+    let request = try #require(PlaybackLaunchRequest.direct(from: unscrapedItem))
+    #expect(request.isCatalogBacked == false)
+
+    let mockEngine = MockTheaterEngine()
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+    await session.start()
+    await session.seek(to: 600, precise: true)
+    session.close()
+
+    // 未刮削视频不得在本地写入假 tmdb:movie:0 记录污染 Continue Watching
+    let allLocal = try container.store.recentProgressRecords()
+    #expect(allLocal.isEmpty)
+  }
 }

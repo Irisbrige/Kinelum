@@ -17,6 +17,8 @@ struct PlaybackLaunchRequest: Identifiable {
   let seasonEpisodes: [EpisodeDetail]
   let initialStream: ResolvedStream
   let availableStreams: [ResolvedStream]
+  /// true 表示关联 TMDB 标准目录；false 表示未刮削直览视频（不写本地假 TMDB 进度，仅向源端上报）
+  let isCatalogBacked: Bool
 
   init(
     media: MediaDetail,
@@ -25,7 +27,8 @@ struct PlaybackLaunchRequest: Identifiable {
     episodeTitle: String?,
     seasonEpisodes: [EpisodeDetail] = [],
     initialStream: ResolvedStream,
-    availableStreams: [ResolvedStream]
+    availableStreams: [ResolvedStream],
+    isCatalogBacked: Bool = true
   ) {
     self.media = media
     self.seasonNumber = seasonNumber
@@ -34,6 +37,7 @@ struct PlaybackLaunchRequest: Identifiable {
     self.seasonEpisodes = seasonEpisodes
     self.initialStream = initialStream
     self.availableStreams = availableStreams
+    self.isCatalogBacked = isCatalogBacked
   }
 }
 
@@ -201,15 +205,20 @@ final class TheaterPlaybackSession {
   }
 
   func start() async {
-    let saved = try? container.store.progress(
-      for: launchRequest.media.canonicalID,
-      season: currentSeasonNumber,
-      episode: currentEpisodeNumber
-    )
-    let resumeAt: TimeInterval? = {
-      guard let saved, !saved.isWatched, saved.positionSeconds > 5 else { return nil }
-      return saved.positionSeconds
-    }()
+    let resumeAt: TimeInterval?
+    if launchRequest.isCatalogBacked,
+       let saved = try? container.store.progress(
+         for: launchRequest.media.canonicalID,
+         season: currentSeasonNumber,
+         episode: currentEpisodeNumber
+       ),
+       !saved.isWatched,
+       saved.positionSeconds > 5
+    {
+      resumeAt = saved.positionSeconds
+    } else {
+      resumeAt = nil
+    }
     await loadStream(activeStream, startTime: resumeAt)
   }
 
@@ -1001,7 +1010,9 @@ final class TheaterPlaybackSession {
   }
 
   private func applySavedTrackPreferences() async {
-    guard let entry = try? container.store.watchlistEntry(for: launchRequest.media.canonicalID) else {
+    guard launchRequest.isCatalogBacked,
+          let entry = try? container.store.watchlistEntry(for: launchRequest.media.canonicalID)
+    else {
       return
     }
 
@@ -1067,6 +1078,7 @@ final class TheaterPlaybackSession {
     subtitleLanguage: String?? = nil,
     subtitlesDisabled: Bool? = nil
   ) {
+    guard launchRequest.isCatalogBacked else { return }
     _ = try? container.store.setTrackPreferences(
       audioLanguage: audioLanguage,
       subtitleLanguage: subtitleLanguage,
@@ -1192,7 +1204,7 @@ final class TheaterPlaybackSession {
   }
 
   private func persistProgress(force: Bool) {
-    guard duration > 0 else { return }
+    guard launchRequest.isCatalogBacked, duration > 0 else { return }
     if !force && abs(currentTime - lastPersistedTime) < 10 {
       return
     }

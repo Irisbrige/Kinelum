@@ -201,7 +201,11 @@ struct PersonDetailView: View {
             Button {
               onSelectMedia(credit.media.canonicalID)
             } label: {
-              PosterCardView(item: credit.media, width: cardWidth)
+              PosterCardView(
+                item: credit.media,
+                width: cardWidth,
+                isPlayable: container.isMediaPlayable(credit.media.canonicalID)
+              )
             }
             .buttonStyle(.plain)
           }

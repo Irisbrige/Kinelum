@@ -6,6 +6,11 @@ nonisolated enum MediaSourceKind: String, Codable, CaseIterable, Sendable {
   case emby
 }
 
+/// 供不同播放源协议实现认证过期（如 HTTP 401）分类，避免聚合层依赖具体协议错误类型
+nonisolated protocol MediaSourceAuthClassifiable: Error {
+  var isAuthenticationExpired: Bool { get }
+}
+
 /// 播放源非敏感配置（明文存入 SwiftData，不含任何凭据）
 nonisolated struct MediaSourceConfig: Identifiable, Hashable, Sendable {
   let id: UUID
@@ -19,6 +24,31 @@ nonisolated struct MediaSourceConfig: Identifiable, Hashable, Sendable {
   let enablePlayableIndex: Bool
   /// 为空表示检索全部媒体库
   let includedLibraryIDs: [String]
+  let lastConnectedAt: Date?
+
+  init(
+    id: UUID,
+    kind: MediaSourceKind,
+    displayName: String,
+    baseURL: URL,
+    isEnabled: Bool,
+    priority: Int,
+    syncWatchProgress: Bool,
+    enablePlayableIndex: Bool,
+    includedLibraryIDs: [String],
+    lastConnectedAt: Date? = nil
+  ) {
+    self.id = id
+    self.kind = kind
+    self.displayName = displayName
+    self.baseURL = baseURL
+    self.isEnabled = isEnabled
+    self.priority = priority
+    self.syncWatchProgress = syncWatchProgress
+    self.enablePlayableIndex = enablePlayableIndex
+    self.includedLibraryIDs = includedLibraryIDs
+    self.lastConnectedAt = lastConnectedAt
+  }
 }
 
 nonisolated struct SourceConnectionInfo: Hashable, Sendable {
@@ -26,6 +56,63 @@ nonisolated struct SourceConnectionInfo: Hashable, Sendable {
   let serverVersion: String?
   let userDisplayName: String?
   let latencyMs: Int
+}
+
+/// 协议无关的媒体库描述（供白名单勾选与源目录直览使用）
+nonisolated struct SourceLibrary: Identifiable, Hashable, Sendable {
+  let id: String
+  let name: String
+  let collectionType: String?
+  let itemCount: Int?
+
+  /// 是否属于影视/视频类媒体库（默认排除纯音乐、有声书与相册，但仍允许用户手动勾选）
+  var isVideoRecommended: Bool {
+    guard let type = collectionType?.lowercased(), !type.isEmpty else { return true }
+    return !["music", "books", "audiobooks", "photos", "playlists"].contains(type)
+  }
+}
+
+nonisolated enum SourceBrowseItemKind: String, Hashable, Codable, Sendable {
+  case library
+  case folder
+  case movie
+  case series
+  case season
+  case episode
+  case video
+}
+
+/// 协议无关的源直览 / 源直搜结果条目（同时支持已刮削 TMDB 影片与未刮削私人视频）
+nonisolated struct SourceBrowseItem: Identifiable, Hashable, Sendable {
+  let id: String
+  let sourceID: UUID
+  let sourceName: String
+  let sourceKind: MediaSourceKind
+  let remoteItemID: String
+  let kind: SourceBrowseItemKind
+  let title: String
+  let subtitle: String?
+  let overview: String?
+  let year: Int?
+  let seasonNumber: Int?
+  let episodeNumber: Int?
+  let canonicalID: CanonicalMediaID?
+  let imageURL: URL?
+  let imageHeaders: [String: String]
+  let streams: [ResolvedStream]
+
+  var isContainer: Bool {
+    switch kind {
+    case .library, .folder, .series, .season:
+      true
+    case .movie, .episode, .video:
+      false
+    }
+  }
+
+  var isPlayable: Bool {
+    !streams.isEmpty
+  }
 }
 
 /// 单个 Emby（或未来协议）解析出的可播线路
@@ -163,11 +250,24 @@ nonisolated enum SourceQueryState: Equatable, Sendable {
   case loading
   case found(Int)
   case notFound
+  case unauthorized
   case failed(String)
 }
 
 nonisolated struct SourceResolutionSnapshot: Equatable, Sendable {
   let streams: [ResolvedStream]
+  let sourceStates: [UUID: SourceQueryState]
+  let isFinished: Bool
+}
+
+nonisolated struct SeasonSourceResolutionSnapshot: Equatable, Sendable {
+  let streamsByEpisode: [Int: [ResolvedStream]]
+  let sourceStates: [UUID: SourceQueryState]
+  let isFinished: Bool
+}
+
+nonisolated struct DirectSourceSearchSnapshot: Equatable, Sendable {
+  let items: [SourceBrowseItem]
   let sourceStates: [UUID: SourceQueryState]
   let isFinished: Bool
 }

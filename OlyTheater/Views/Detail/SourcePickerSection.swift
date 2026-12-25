@@ -10,6 +10,7 @@ struct SourcePickerSection: View {
   let onPlayStream: (ResolvedStream) -> Void
   let onTogglePreferredSource: (UUID) -> Void
   let onRefresh: () -> Void
+  var onReauthenticateSource: ((UUID) -> Void)? = nil
 
   var body: some View {
     let _ = appLanguageRaw
@@ -80,16 +81,40 @@ struct SourcePickerSection: View {
         ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
           let name = sourceNames[id] ?? L10n.t("Sources")
           let state = states[id] ?? .loading
-          HStack(spacing: 6) {
-            statusDot(for: state)
-            Text(statusText(name: name, state: state))
-              .font(.system(size: 11, weight: .medium, design: .rounded))
-              .foregroundStyle(TheaterTheme.textPrimary.opacity(0.84))
+          if state == .unauthorized, let onReauthenticateSource {
+            Button {
+              onReauthenticateSource(id)
+            } label: {
+              HStack(spacing: 6) {
+                statusDot(for: state)
+                Text(statusText(name: name, state: state))
+                  .font(.system(size: 11, weight: .semibold, design: .rounded))
+                  .foregroundStyle(.red)
+                Text(L10n.t("Re-Login"))
+                  .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(Color.red.opacity(0.85), in: Capsule())
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(Color.red.opacity(0.12), in: Capsule())
+              .overlay(Capsule().strokeBorder(Color.red.opacity(0.4), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+          } else {
+            HStack(spacing: 6) {
+              statusDot(for: state)
+              Text(statusText(name: name, state: state))
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(TheaterTheme.textPrimary.opacity(0.84))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(TheaterTheme.surfaceCard, in: Capsule())
+            .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
           }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(TheaterTheme.surfaceCard, in: Capsule())
-          .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
         }
       }
     }
@@ -202,6 +227,10 @@ struct SourcePickerSection: View {
       Circle().fill(TheaterTheme.successGreen).frame(width: 7, height: 7)
     case .notFound:
       Circle().fill(TheaterTheme.textTertiary).frame(width: 7, height: 7)
+    case .unauthorized:
+      Image(systemName: "lock.fill")
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(.red)
     case .failed:
       Circle().fill(Color.red).frame(width: 7, height: 7)
     }
@@ -212,6 +241,7 @@ struct SourcePickerSection: View {
     case .loading: L10n.format("%@ · searching", name)
     case let .found(count): L10n.format("%@ · %lld found", name, count)
     case .notFound: L10n.format("%@ · not found", name)
+    case .unauthorized: L10n.format("%@ · auth expired", name)
     case .failed: L10n.format("%@ · offline", name)
     }
   }

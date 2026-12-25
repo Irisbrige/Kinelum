@@ -39,6 +39,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 enum CatalogRoute: Hashable {
   case media(CanonicalMediaID)
   case person(Int)
+  case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String)
 }
 
 struct ContentView: View {
@@ -207,12 +208,17 @@ private struct MacRootSplitView: View {
     case .search:
       GlobalSearchView(
         onSelectMedia: { path.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.append(CatalogRoute.person($0)) }
+        onSelectPerson: { path.append(CatalogRoute.person($0)) },
+        onBrowseSourceItem: { source, parentID, title in
+          path.append(CatalogRoute.sourceBrowse(source: source, parentID: parentID, title: title))
+        }
       )
     case .lists:
       WatchlistView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
     case .sources:
-      SourcesManagementView()
+      SourcesManagementView(onBrowseSource: { source in
+        path.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
+      })
     case .settings:
       SettingsWindowView()
     }
@@ -231,6 +237,16 @@ private struct MacRootSplitView: View {
       PersonDetailView(
         personID: personID,
         onSelectMedia: { path.append(CatalogRoute.media($0)) }
+      )
+    case let .sourceBrowse(source, parentID, title):
+      SourceBrowseView(
+        source: source,
+        parentID: parentID,
+        navigationTitleText: title,
+        onSelectMedia: { path.append(CatalogRoute.media($0)) },
+        onOpenContainer: { item in
+          path.append(CatalogRoute.sourceBrowse(source: source, parentID: item.remoteItemID, title: item.title))
+        }
       )
     }
   }
@@ -255,6 +271,7 @@ private struct IOSRootTabView: View {
   @State private var catalogPath = NavigationPath()
   @State private var watchlistPath = NavigationPath()
   @State private var searchPath = NavigationPath()
+  @State private var sourcesPath = NavigationPath()
   @State private var catalogKind: MediaKind = .movie
   @State private var showingSettings = false
 
@@ -304,7 +321,10 @@ private struct IOSRootTabView: View {
         NavigationStack(path: $searchPath) {
           GlobalSearchView(
             onSelectMedia: { searchPath.append(CatalogRoute.media($0)) },
-            onSelectPerson: { searchPath.append(CatalogRoute.person($0)) }
+            onSelectPerson: { searchPath.append(CatalogRoute.person($0)) },
+            onBrowseSourceItem: { source, parentID, title in
+              searchPath.append(CatalogRoute.sourceBrowse(source: source, parentID: parentID, title: title))
+            }
           )
           .navigationDestination(for: CatalogRoute.self) { route in
             routeDestination(route, path: $searchPath)
@@ -313,9 +333,14 @@ private struct IOSRootTabView: View {
       }
 
       Tab(L10n.t("Sources"), systemImage: "server.rack", value: IOSTab.sources) {
-        NavigationStack {
-          SourcesManagementView()
-            .toolbar { settingsToolbarButton }
+        NavigationStack(path: $sourcesPath) {
+          SourcesManagementView(onBrowseSource: { source in
+            sourcesPath.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
+          })
+          .toolbar { settingsToolbarButton }
+          .navigationDestination(for: CatalogRoute.self) { route in
+            routeDestination(route, path: $sourcesPath)
+          }
         }
       }
     }
@@ -360,6 +385,18 @@ private struct IOSRootTabView: View {
       PersonDetailView(
         personID: personID,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+      )
+    case let .sourceBrowse(source, parentID, title):
+      SourceBrowseView(
+        source: source,
+        parentID: parentID,
+        navigationTitleText: title,
+        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
+        onOpenContainer: { item in
+          path.wrappedValue.append(
+            CatalogRoute.sourceBrowse(source: source, parentID: item.remoteItemID, title: item.title)
+          )
+        }
       )
     }
   }

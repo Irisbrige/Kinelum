@@ -47,11 +47,16 @@ nonisolated struct EmbyItemDTO: Decodable, Sendable {
   let name: String
   let seriesName: String?
   let type: String?
+  let collectionType: String?
+  let overview: String?
+  let isFolder: Bool?
+  let childCount: Int?
   let productionYear: Int?
   let indexNumber: Int?
   let parentIndexNumber: Int?
   let seriesId: String?
   let runTimeTicks: Int64?
+  let imageTags: [String: String]?
   let providerIds: [String: String]?
   let mediaSources: [EmbyMediaSourceDTO]?
   let userData: EmbyUserDataDTO?
@@ -62,11 +67,16 @@ nonisolated struct EmbyItemDTO: Decodable, Sendable {
     case name = "Name"
     case seriesName = "SeriesName"
     case type = "Type"
+    case collectionType = "CollectionType"
+    case overview = "Overview"
+    case isFolder = "IsFolder"
+    case childCount = "ChildCount"
     case productionYear = "ProductionYear"
     case indexNumber = "IndexNumber"
     case parentIndexNumber = "ParentIndexNumber"
     case seriesId = "SeriesId"
     case runTimeTicks = "RunTimeTicks"
+    case imageTags = "ImageTags"
     case providerIds = "ProviderIds"
     case mediaSources = "MediaSources"
     case userData = "UserData"

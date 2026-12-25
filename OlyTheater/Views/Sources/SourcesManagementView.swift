@@ -1,14 +1,23 @@
 import SwiftUI
 
 struct SourcesManagementView: View {
+  private enum ConnectionBanner {
+    case testing
+    case ok(String)
+    case unauthorized
+    case failed(String)
+  }
+
   @Environment(AppContainer.self) private var container
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
 
+  var onBrowseSource: ((MediaSourceConfig) -> Void)? = nil
+
   @State private var sources: [MediaSourceConfig] = []
-  @State private var connectionStatuses: [UUID: String] = [:]
-  @State private var showingAddSheet = false
+  @State private var connectionStatuses: [UUID: ConnectionBanner] = [:]
+  @State private var editorMode: EmbySourceEditorSheet.Mode?
   @State private var errorMessage: String?
 
   private var appearanceMode: AppearanceMode {
@@ -77,14 +86,17 @@ struct SourcesManagementView: View {
     .toolbar {
       ToolbarItem {
         Button {
-          showingAddSheet = true
+          editorMode = .add(nextPriority: sources.count)
         } label: {
           Label(L10n.t("Add Source"), systemImage: "plus")
         }
       }
     }
-    .sheet(isPresented: $showingAddSheet) {
-      AddEmbySourceSheet(nextPriority: sources.count) {
+    .sheet(item: $editorMode) { mode in
+      EmbySourceEditorSheet(mode: mode) {
+        if let id = mode.editingConfig?.id {
+          connectionStatuses.removeValue(forKey: id)
+        }
         reloadSources()
       }
       .preferredColorScheme(appearanceMode.preferredColorScheme)
@@ -93,7 +105,7 @@ struct SourcesManagementView: View {
       reloadSources()
     }
     .onChange(of: container.addSourceTrigger) { _, _ in
-      showingAddSheet = true
+      editorMode = .add(nextPriority: sources.count)
     }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
       reloadSources()
@@ -119,7 +131,7 @@ struct SourcesManagementView: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: 420)
       Button {
-        showingAddSheet = true
+        editorMode = .add(nextPriority: sources.count)
       } label: {
         Label(L10n.t("Add Emby Source"), systemImage: "plus")
       }
@@ -133,7 +145,10 @@ struct SourcesManagementView: View {
   }
 
   private func sourceCard(_ source: MediaSourceConfig, index: Int) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
+    let isIndexing = container.indexingSourceIDs.contains(source.id)
+    let indexedCount = container.playableIndexCounts[source.id] ?? 0
+
+    return VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 12) {
         ZStack {
           RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -145,12 +160,18 @@ struct SourcesManagementView: View {
         }
 
         VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 8) {
+          HStack(spacing: 6) {
             Text(source.displayName)
               .font(.system(size: 15, weight: .bold, design: .rounded))
               .foregroundStyle(TheaterTheme.textPrimary)
             CinemaSpecBadge(text: source.kind.rawValue.uppercased(), tint: theaterAccent)
             CinemaSpecBadge(text: "#\(index + 1)", tint: TheaterTheme.textSecondary)
+            if !source.includedLibraryIDs.isEmpty {
+              CinemaSpecBadge(
+                text: L10n.format("%lld libs", source.includedLibraryIDs.count),
+                tint: TheaterTheme.dolbyPurple
+              )
+            }
           }
           Text(source.baseURL.absoluteString)
             .font(.caption)
@@ -170,20 +191,43 @@ struct SourcesManagementView: View {
         .tint(theaterAccent)
       }
 
+      // 状态与元信息行
       HStack(spacing: 10) {
-        if let status = connectionStatuses[source.id] {
-          HStack(spacing: 5) {
-            Circle()
-              .fill(status.hasPrefix("OK") ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
-              .frame(width: 7, height: 7)
-            Text(status)
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(status.hasPrefix("OK") ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
+        statusIndicator(for: source, isIndexing: isIndexing, indexedCount: indexedCount)
+        Spacer()
+      }
+
+      // 操作按钮栏
+      HStack(spacing: 8) {
+        if let onBrowseSource {
+          Button {
+            onBrowseSource(source)
+          } label: {
+            Label(L10n.t("Browse"), systemImage: "folder")
           }
-        } else {
-          Text(source.syncWatchProgress ? L10n.t("Progress sync on") : L10n.t("Progress sync off"))
-            .font(.caption2)
-            .foregroundStyle(TheaterTheme.textTertiary)
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          .disabled(!source.isEnabled)
+        }
+
+        Button {
+          editorMode = .edit(source, focusReauth: false)
+        } label: {
+          Label(L10n.t("Edit"), systemImage: "slider.horizontal.3")
+        }
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
+
+        if source.enablePlayableIndex {
+          Button {
+            Task { await syncIndex(for: source) }
+          } label: {
+            if isIndexing {
+              ProgressView().controlSize(.mini)
+            } else {
+              Label(L10n.t("Sync Index"), systemImage: "arrow.triangle.2.circlepath")
+            }
+          }
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          .disabled(isIndexing || !source.isEnabled)
         }
 
         Spacer()
@@ -223,9 +267,80 @@ struct SourcesManagementView: View {
     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9))
   }
 
+  @ViewBuilder
+  private func statusIndicator(for source: MediaSourceConfig, isIndexing: Bool, indexedCount: Int) -> some View {
+    if isIndexing {
+      HStack(spacing: 6) {
+        ProgressView().controlSize(.mini)
+        Text(L10n.t("Indexing playable titles..."))
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(theaterAccent)
+      }
+    } else if let status = connectionStatuses[source.id] {
+      switch status {
+      case .testing:
+        HStack(spacing: 5) {
+          ProgressView().controlSize(.mini)
+          Text(L10n.t("Testing..."))
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(TheaterTheme.textSecondary)
+        }
+      case let .ok(text):
+        HStack(spacing: 5) {
+          Circle().fill(TheaterTheme.successGreen).frame(width: 7, height: 7)
+          Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(TheaterTheme.successGreen)
+        }
+      case .unauthorized:
+        HStack(spacing: 8) {
+          HStack(spacing: 5) {
+            Circle().fill(Color.red).frame(width: 7, height: 7)
+            Text(L10n.t("Authentication expired (401)"))
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.red)
+          }
+          Button(L10n.t("Re-Login")) {
+            editorMode = .edit(source, focusReauth: true)
+          }
+          .font(.caption2.weight(.bold))
+          .buttonStyle(.borderedProminent)
+          .controlSize(.mini)
+        }
+      case let .failed(message):
+        HStack(spacing: 5) {
+          Circle().fill(TheaterTheme.hdrAmber).frame(width: 7, height: 7)
+          Text(message)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(TheaterTheme.hdrAmber)
+            .lineLimit(2)
+        }
+      }
+    } else {
+      HStack(spacing: 10) {
+        Text(source.syncWatchProgress ? L10n.t("Progress sync on") : L10n.t("Progress sync off"))
+          .font(.caption2)
+          .foregroundStyle(TheaterTheme.textTertiary)
+
+        if source.enablePlayableIndex {
+          Text("· \(L10n.format("%lld indexed", indexedCount))")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(TheaterTheme.successGreen)
+        }
+
+        if let lastConnected = source.lastConnectedAt {
+          Text("· \(lastConnected.formatted(.relative(presentation: .named)))")
+            .font(.caption2)
+            .foregroundStyle(TheaterTheme.textTertiary)
+        }
+      }
+    }
+  }
+
   private func reloadSources() {
     do {
       sources = try container.store.fetchSources()
+      container.reloadPlayableIndexCache()
       errorMessage = nil
     } catch {
       errorMessage = error.localizedDescription
@@ -243,10 +358,12 @@ struct SourcesManagementView: View {
       priority: source.priority,
       syncWatchProgress: source.syncWatchProgress,
       enablePlayableIndex: source.enablePlayableIndex,
-      includedLibraryIDs: source.includedLibraryIDs
+      includedLibraryIDs: source.includedLibraryIDs,
+      lastConnectedAt: source.lastConnectedAt
     )
     do {
       try await container.store.saveSource(config: updated, secret: secret)
+      await container.invalidateSourceCaches(for: source.id)
       reloadSources()
     } catch {
       errorMessage = error.localizedDescription
@@ -270,27 +387,46 @@ struct SourcesManagementView: View {
           priority: newPriority,
           syncWatchProgress: item.syncWatchProgress,
           enablePlayableIndex: item.enablePlayableIndex,
-          includedLibraryIDs: item.includedLibraryIDs
+          includedLibraryIDs: item.includedLibraryIDs,
+          lastConnectedAt: item.lastConnectedAt
         )
         _ = try? await container.store.saveSource(config: updated, secret: secret)
       }
+      await container.invalidateSourceCaches(for: nil)
       reloadSources()
     }
   }
 
   private func testSource(_ source: MediaSourceConfig) async {
-    connectionStatuses[source.id] = L10n.t("Testing...")
+    connectionStatuses[source.id] = .testing
     guard let provider = container.sourceRegistry.provider(for: source.kind),
           let secret = try? await container.store.loadSecret(for: source.id)
     else {
-      connectionStatuses[source.id] = L10n.t("Failed: Missing credentials")
+      connectionStatuses[source.id] = .failed(L10n.t("Failed: Missing credentials"))
       return
     }
     do {
       let info = try await provider.testConnection(config: source, secret: secret)
-      connectionStatuses[source.id] = "OK · \(info.serverName) · \(info.latencyMs) ms"
+      try? container.store.updateSourceLastConnected(id: source.id, date: .now)
+      connectionStatuses[source.id] = .ok("OK · \(info.serverName) · \(info.latencyMs) ms")
+      reloadSources()
+    } catch let authError as any MediaSourceAuthClassifiable where authError.isAuthenticationExpired {
+      connectionStatuses[source.id] = .unauthorized
     } catch {
-      connectionStatuses[source.id] = L10n.format("Failed: %@", error.localizedDescription)
+      connectionStatuses[source.id] = .failed(L10n.format("Failed: %@", error.localizedDescription))
+    }
+  }
+
+  private func syncIndex(for source: MediaSourceConfig) async {
+    errorMessage = nil
+    do {
+      let count = try await container.syncPlayableIndex(for: source.id)
+      connectionStatuses[source.id] = .ok(L10n.format("Indexed %lld titles", count))
+      reloadSources()
+    } catch let authError as any MediaSourceAuthClassifiable where authError.isAuthenticationExpired {
+      connectionStatuses[source.id] = .unauthorized
+    } catch {
+      connectionStatuses[source.id] = .failed(L10n.format("Failed: %@", error.localizedDescription))
     }
   }
 
@@ -298,7 +434,10 @@ struct SourcesManagementView: View {
     do {
       try container.store.deleteSource(id: source.id)
       connectionStatuses.removeValue(forKey: source.id)
-      reloadSources()
+      Task {
+        await container.invalidateSourceCaches(for: source.id)
+        reloadSources()
+      }
     } catch {
       errorMessage = error.localizedDescription
     }

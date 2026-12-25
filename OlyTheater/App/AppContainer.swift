@@ -17,12 +17,17 @@ final class AppContainer {
   let relayClient: RelayCatalogClient
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
+  let sourceImageLoader: SourceImageLoader
 
   /// 观看进度、继续观看与片单数据版本号（供 macOS 多窗口与跨页实时刷新监听）
   var watchDataRevision: Int = 0
   /// 菜单命令触发计数器（添加播放源 / 手动刷新目录与多源）
   var addSourceTrigger: Int = 0
   var catalogRefreshRevision: Int = 0
+  /// O(1) 内存可播索引集合（来自已启用且开启 enablePlayableIndex 的播放源）
+  var playableCanonicalKeys: Set<String> = []
+  var playableIndexCounts: [UUID: Int] = [:]
+  var indexingSourceIDs: Set<UUID> = []
 
   /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
   @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
@@ -61,6 +66,55 @@ final class AppContainer {
     self.relayClient = client
     self.catalogProvider = catalogProvider ?? RelayCatalogProvider(client: client)
     self.imageLoader = PosterImageLoader(client: client)
+    self.sourceImageLoader = SourceImageLoader()
+    reloadPlayableIndexCache()
+  }
+
+  func isMediaPlayable(_ id: CanonicalMediaID) -> Bool {
+    playableCanonicalKeys.contains(id.storageKey)
+  }
+
+  func reloadPlayableIndexCache() {
+    guard let enabled = try? store.fetchEnabledSources() else {
+      playableCanonicalKeys = []
+      playableIndexCounts = [:]
+      return
+    }
+    let indexedSourceIDs = Set(enabled.filter(\.enablePlayableIndex).map(\.id))
+    if let summary = try? store.fetchPlayableIndexSummary(for: indexedSourceIDs) {
+      playableCanonicalKeys = summary.keys
+      playableIndexCounts = summary.countsBySource
+    } else {
+      playableCanonicalKeys = []
+      playableIndexCounts = [:]
+    }
+  }
+
+  func invalidateSourceCaches(for sourceID: UUID? = nil) async {
+    await sourceAggregator.invalidateCache(for: sourceID)
+    reloadPlayableIndexCache()
+  }
+
+  @discardableResult
+  func syncPlayableIndex(for sourceID: UUID) async throws -> Int {
+    guard !indexingSourceIDs.contains(sourceID) else {
+      return playableIndexCounts[sourceID] ?? 0
+    }
+    indexingSourceIDs.insert(sourceID)
+    defer { indexingSourceIDs.remove(sourceID) }
+
+    guard let config = try store.fetchSources().first(where: { $0.id == sourceID }),
+          let secret = try await store.loadSecret(for: sourceID),
+          let provider = sourceRegistry.provider(for: config.kind)
+    else {
+      throw EmbyAPIError.unauthorized
+    }
+
+    let keys = try await provider.fetchPlayableCanonicalKeys(config: config, secret: secret)
+    try store.replacePlayableIndex(for: sourceID, canonicalKeys: keys)
+    try? store.updateSourceLastConnected(id: sourceID, date: .now)
+    reloadPlayableIndexCache()
+    return keys.count
   }
 
   func registerPlaybackRequest(_ request: PlaybackLaunchRequest) -> UUID {

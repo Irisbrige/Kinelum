@@ -1,6 +1,20 @@
 import SwiftUI
 
 struct GlobalSearchView: View {
+  private enum SearchMode: String, CaseIterable, Identifiable {
+    case catalog
+    case sources
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .catalog: L10n.t("Global Catalog")
+      case .sources: L10n.t("In Sources")
+      }
+    }
+  }
+
   private enum SearchScope: String, CaseIterable, Identifiable {
     case all
     case media
@@ -19,16 +33,32 @@ struct GlobalSearchView: View {
 
   @Environment(AppContainer.self) private var container
   @Environment(\.theaterAccent) private var theaterAccent
+  #if os(macOS)
+  @Environment(\.openWindow) private var openWindow
+  #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
+  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   let onSelectMedia: (CanonicalMediaID) -> Void
   let onSelectPerson: (Int) -> Void
+  var onBrowseSourceItem: ((MediaSourceConfig, String?, String) -> Void)? = nil
 
   @State private var query = ""
+  @State private var searchMode: SearchMode = .catalog
   @State private var scope: SearchScope = .all
   @State private var mediaResults: [MediaSummary] = []
   @State private var peopleResults: [PersonSummary] = []
+  @State private var directSnapshot: DirectSourceSearchSnapshot?
+  @State private var sourceConfigsByID: [UUID: MediaSourceConfig] = [:]
+  @State private var reauthMode: EmbySourceEditorSheet.Mode?
   @State private var isSearching = false
   @State private var errorMessage: String?
+  #if os(iOS)
+  @State private var activePlayback: PlaybackLaunchRequest?
+  #endif
+
+  private var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
 
   private var cardWidth: CGFloat {
     #if os(iOS)
@@ -54,7 +84,7 @@ struct GlobalSearchView: View {
     #endif
   }
 
-  private var hasAnyResult: Bool {
+  private var hasAnyCatalogResult: Bool {
     !mediaResults.isEmpty || !peopleResults.isEmpty
   }
 
@@ -73,89 +103,15 @@ struct GlobalSearchView: View {
       TheaterCanvasBackground()
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
+          modePickerBar
+
           if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            VStack(spacing: 14) {
-              Image(systemName: "magnifyingglass.circle.fill")
-                .font(.system(size: 52))
-                .foregroundStyle(theaterAccent.opacity(0.85))
-              Text(L10n.t("Explore the Global Catalog"))
-                .font(.title3.weight(.bold))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Text(L10n.t("Search movies, TV shows, and people across TMDB, then stream from any of your Emby servers."))
-                .font(.callout)
-                .foregroundStyle(TheaterTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 400)
-            }
-            .frame(maxWidth: .infinity, minHeight: 360)
-          } else if isSearching && !hasAnyResult {
-            ProgressView(L10n.t("Searching..."))
-              .foregroundStyle(TheaterTheme.textSecondary)
-              .frame(maxWidth: .infinity, minHeight: 260)
-          } else if let errorMessage {
-            VStack(spacing: 10) {
-              Image(systemName: "exclamationmark.triangle")
-                .font(.largeTitle)
-                .foregroundStyle(TheaterTheme.hdrAmber)
-              Text(errorMessage)
-                .font(.callout)
-                .foregroundStyle(TheaterTheme.textSecondary)
-                .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, minHeight: 260)
-          } else if !hasAnyResult {
-            ContentUnavailableView.search(text: query)
+            emptyPromptView
+          } else if searchMode == .catalog {
+            catalogResultsContent
           } else {
-            if !peopleResults.isEmpty && !mediaResults.isEmpty {
-              scopeFilterBar
-            }
-
-            if showPeopleSection {
-              VStack(alignment: .leading, spacing: 14) {
-                CinemaSectionHeader(
-                  title: L10n.t("People"),
-                  subtitle: L10n.format("%lld people", peopleResults.count)
-                )
-
-                if scope == .people {
-                  LazyVGrid(columns: personGridColumns, spacing: 14) {
-                    ForEach(peopleResults) { person in
-                      personCard(person)
-                    }
-                  }
-                } else {
-                  ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 14) {
-                      ForEach(peopleResults) { person in
-                        personCard(person)
-                          .frame(width: 240)
-                      }
-                    }
-                    .padding(.vertical, 2)
-                  }
-                }
-              }
-            }
-
-            if showMediaSection {
-              VStack(alignment: .leading, spacing: 14) {
-                CinemaSectionHeader(
-                  title: peopleResults.isEmpty ? L10n.t("Results") : L10n.t("Movies & TV Shows"),
-                  subtitle: L10n.format("%lld matches", mediaResults.count)
-                )
-                LazyVGrid(columns: columns, spacing: 22) {
-                  ForEach(mediaResults) { item in
-                    Button {
-                      onSelectMedia(item.canonicalID)
-                    } label: {
-                      PosterCardView(item: item, width: cardWidth)
-                    }
-                    .buttonStyle(.plain)
-                  }
-                }
-              }
-            }
+            directSourceResultsContent
           }
         }
         .padding(20)
@@ -166,19 +122,314 @@ struct GlobalSearchView: View {
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .searchable(text: $query, prompt: L10n.t("Search movies, TV shows, people..."))
-    .task(id: "\(query)-\(appLanguageRaw)") {
+    .task(id: "\(query)-\(searchMode.rawValue)-\(appLanguageRaw)") {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else {
         mediaResults = []
         peopleResults = []
+        directSnapshot = nil
         errorMessage = nil
         scope = .all
         return
       }
       try? await Task.sleep(for: .milliseconds(300))
       guard !Task.isCancelled else { return }
-      await performSearch(trimmed)
+      if searchMode == .catalog {
+        await performCatalogSearch(trimmed)
+      } else {
+        await performDirectSourceSearch(trimmed)
+      }
     }
+    .sheet(item: $reauthMode) { mode in
+      EmbySourceEditorSheet(mode: mode) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, searchMode == .sources {
+          Task { await performDirectSourceSearch(trimmed) }
+        }
+      }
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
+    }
+    #if os(iOS)
+    .fullScreenCover(item: $activePlayback) { request in
+      TheaterPlayerView(launchRequest: request, container: container)
+        .environment(container)
+        .preferredColorScheme(.dark)
+    }
+    #endif
+  }
+
+  private var modePickerBar: some View {
+    HStack(spacing: 4) {
+      ForEach(SearchMode.allCases) { mode in
+        let active = searchMode == mode
+        Button {
+          withAnimation(.easeInOut(duration: 0.16)) {
+            searchMode = mode
+          }
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: mode == .catalog ? "globe" : "server.rack")
+              .font(.system(size: 11.5, weight: .semibold))
+            Text(mode.title)
+              .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+          }
+          .foregroundStyle(active ? .white : TheaterTheme.textSecondary)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 7)
+          .background(active ? theaterAccent : .clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(3)
+    .background(TheaterTheme.surfaceCard, in: Capsule())
+    .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+  }
+
+  private var emptyPromptView: some View {
+    VStack(spacing: 14) {
+      Image(systemName: searchMode == .catalog ? "magnifyingglass.circle.fill" : "server.rack")
+        .font(.system(size: 52))
+        .foregroundStyle(theaterAccent.opacity(0.85))
+      Text(
+        searchMode == .catalog
+          ? L10n.t("Explore the Global Catalog")
+          : L10n.t("Search Connected Sources Directly")
+      )
+      .font(.title3.weight(.bold))
+      .foregroundStyle(TheaterTheme.textPrimary)
+      Text(
+        searchMode == .catalog
+          ? L10n.t("Search movies, TV shows, and people across TMDB, then stream from any of your Emby servers.")
+          : L10n.t("Find unscraped videos, concerts, documentaries, or niche titles directly inside your enabled Emby servers.")
+      )
+      .font(.callout)
+      .foregroundStyle(TheaterTheme.textSecondary)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: 420)
+    }
+    .frame(maxWidth: .infinity, minHeight: 340)
+  }
+
+  @ViewBuilder
+  private var catalogResultsContent: some View {
+    if isSearching && !hasAnyCatalogResult {
+      ProgressView(L10n.t("Searching..."))
+        .foregroundStyle(TheaterTheme.textSecondary)
+        .frame(maxWidth: .infinity, minHeight: 260)
+    } else if let errorMessage {
+      VStack(spacing: 10) {
+        Image(systemName: "exclamationmark.triangle")
+          .font(.largeTitle)
+          .foregroundStyle(TheaterTheme.hdrAmber)
+        Text(errorMessage)
+          .font(.callout)
+          .foregroundStyle(TheaterTheme.textSecondary)
+          .textSelection(.enabled)
+      }
+      .frame(maxWidth: .infinity, minHeight: 260)
+    } else if !hasAnyCatalogResult {
+      ContentUnavailableView.search(text: query)
+    } else {
+      if !peopleResults.isEmpty && !mediaResults.isEmpty {
+        scopeFilterBar
+      }
+
+      if showPeopleSection {
+        VStack(alignment: .leading, spacing: 14) {
+          CinemaSectionHeader(
+            title: L10n.t("People"),
+            subtitle: L10n.format("%lld people", peopleResults.count)
+          )
+
+          if scope == .people {
+            LazyVGrid(columns: personGridColumns, spacing: 14) {
+              ForEach(peopleResults) { person in
+                personCard(person)
+              }
+            }
+          } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+              LazyHStack(spacing: 14) {
+                ForEach(peopleResults) { person in
+                  personCard(person)
+                    .frame(width: 240)
+                }
+              }
+              .padding(.vertical, 2)
+            }
+          }
+        }
+      }
+
+      if showMediaSection {
+        VStack(alignment: .leading, spacing: 14) {
+          CinemaSectionHeader(
+            title: peopleResults.isEmpty ? L10n.t("Results") : L10n.t("Movies & TV Shows"),
+            subtitle: L10n.format("%lld matches", mediaResults.count)
+          )
+          LazyVGrid(columns: columns, spacing: 22) {
+            ForEach(mediaResults) { item in
+              Button {
+                onSelectMedia(item.canonicalID)
+              } label: {
+                PosterCardView(
+                  item: item,
+                  width: cardWidth,
+                  isPlayable: container.isMediaPlayable(item.canonicalID)
+                )
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var directSourceResultsContent: some View {
+    if let snap = directSnapshot {
+      if !snap.sourceStates.isEmpty {
+        directSourceStatusStrip(snap.sourceStates)
+      }
+
+      if snap.items.isEmpty && !snap.isFinished {
+        ProgressView(L10n.t("Searching..."))
+          .foregroundStyle(TheaterTheme.textSecondary)
+          .frame(maxWidth: .infinity, minHeight: 240)
+      } else if snap.items.isEmpty {
+        if snap.sourceStates.isEmpty {
+          ContentUnavailableView(
+            L10n.t("No Enabled Sources"),
+            systemImage: "server.rack",
+            description: Text(L10n.t("Add and enable at least one Emby server in Sources to search directly."))
+          )
+        } else {
+          ContentUnavailableView.search(text: query)
+        }
+      } else {
+        CinemaSectionHeader(
+          title: L10n.t("Source Results"),
+          subtitle: L10n.format("%lld matches", snap.items.count)
+        )
+
+        VStack(spacing: 10) {
+          ForEach(snap.items) { item in
+            directSearchItemRow(item)
+          }
+        }
+      }
+    } else if isSearching {
+      ProgressView(L10n.t("Searching..."))
+        .foregroundStyle(TheaterTheme.textSecondary)
+        .frame(maxWidth: .infinity, minHeight: 240)
+    }
+  }
+
+  private func directSourceStatusStrip(_ states: [UUID: SourceQueryState]) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
+          let name = sourceConfigsByID[id]?.displayName ?? L10n.t("Sources")
+          let state = states[id] ?? .loading
+          if state == .unauthorized, let config = sourceConfigsByID[id] {
+            Button {
+              reauthMode = .edit(config, focusReauth: true)
+            } label: {
+              HStack(spacing: 6) {
+                Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.red)
+                Text(L10n.format("%@ · auth expired", name))
+                  .font(.system(size: 11, weight: .semibold, design: .rounded))
+                  .foregroundStyle(.red)
+                Text(L10n.t("Re-Login"))
+                  .font(.system(size: 10, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(Color.red.opacity(0.85), in: Capsule())
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(Color.red.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+          } else {
+            HStack(spacing: 6) {
+              Circle()
+                .fill(directStateColor(state))
+                .frame(width: 7, height: 7)
+              Text(directStateText(name: name, state: state))
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(TheaterTheme.textPrimary.opacity(0.84))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(TheaterTheme.surfaceCard, in: Capsule())
+            .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
+          }
+        }
+      }
+    }
+  }
+
+  private func directSearchItemRow(_ item: SourceBrowseItem) -> some View {
+    HStack(spacing: 14) {
+      Button {
+        handleDirectItemTap(item)
+      } label: {
+        HStack(spacing: 14) {
+          SourceItemImageView(
+            url: item.imageURL,
+            headers: item.imageHeaders,
+            placeholderSymbol: item.kind == .series ? "tv" : "film"
+          )
+          .frame(width: 58, height: 82)
+          .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
+
+          VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+              CinemaSpecBadge(text: item.sourceName, tint: theaterAccent)
+              if item.canonicalID != nil {
+                CinemaSpecBadge(text: "TMDB", tint: TheaterTheme.successGreen)
+              }
+              if let stream = item.streams.first, let res = stream.resolutionBadge {
+                CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : TheaterTheme.textSecondary)
+              }
+            }
+
+            Text(item.title)
+              .font(.system(size: 14.5, weight: .bold, design: .rounded))
+              .foregroundStyle(TheaterTheme.textPrimary)
+              .lineLimit(2)
+
+            if let subtitle = item.subtitle {
+              Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+                .lineLimit(1)
+            }
+          }
+
+          Spacer(minLength: 8)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if item.isPlayable {
+        Button {
+          launchDirectPlayback(for: item)
+        } label: {
+          Label(L10n.t("Play"), systemImage: "play.fill")
+        }
+        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+      }
+    }
+    .padding(12)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
   }
 
   private var scopeFilterBar: some View {
@@ -255,7 +506,50 @@ struct GlobalSearchView: View {
     .buttonStyle(.plain)
   }
 
-  private func performSearch(_ text: String) async {
+  private func handleDirectItemTap(_ item: SourceBrowseItem) {
+    if let canonicalID = item.canonicalID {
+      onSelectMedia(canonicalID)
+      return
+    }
+    if item.isContainer, let config = sourceConfigsByID[item.sourceID], let onBrowseSourceItem {
+      onBrowseSourceItem(config, item.remoteItemID, item.title)
+      return
+    }
+    if item.isPlayable {
+      launchDirectPlayback(for: item)
+    }
+  }
+
+  private func launchDirectPlayback(for item: SourceBrowseItem) {
+    guard let request = PlaybackLaunchRequest.direct(from: item) else { return }
+    #if os(macOS)
+    let id = container.registerPlaybackRequest(request)
+    openWindow(id: TheaterWindowID.player, value: id)
+    #else
+    activePlayback = request
+    #endif
+  }
+
+  private func directStateColor(_ state: SourceQueryState) -> Color {
+    switch state {
+    case .loading: TheaterTheme.hdrAmber
+    case .found: TheaterTheme.successGreen
+    case .notFound: TheaterTheme.textTertiary
+    case .unauthorized, .failed: .red
+    }
+  }
+
+  private func directStateText(name: String, state: SourceQueryState) -> String {
+    switch state {
+    case .loading: L10n.format("%@ · searching", name)
+    case let .found(count): L10n.format("%@ · %lld found", name, count)
+    case .notFound: L10n.format("%@ · not found", name)
+    case .unauthorized: L10n.format("%@ · auth expired", name)
+    case .failed: L10n.format("%@ · offline", name)
+    }
+  }
+
+  private func performCatalogSearch(_ text: String) async {
     isSearching = true
     errorMessage = nil
     defer { isSearching = false }
@@ -272,6 +566,18 @@ struct GlobalSearchView: View {
     } catch {
       guard !Task.isCancelled else { return }
       errorMessage = error.localizedDescription
+    }
+  }
+
+  private func performDirectSourceSearch(_ text: String) async {
+    isSearching = true
+    defer { isSearching = false }
+    let pairs = await container.loadEnabledSourceCredentials()
+    sourceConfigsByID = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config) })
+    let seq = await container.sourceAggregator.searchDirectAcrossSources(query: text, sources: pairs)
+    for await snap in seq {
+      guard !Task.isCancelled else { break }
+      directSnapshot = snap
     }
   }
 }

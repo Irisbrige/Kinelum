@@ -65,7 +65,8 @@ final class MediaSourceRecord {
       priority: priority,
       syncWatchProgress: syncWatchProgress,
       enablePlayableIndex: enablePlayableIndex,
-      includedLibraryIDs: includedLibraryIDs
+      includedLibraryIDs: includedLibraryIDs,
+      lastConnectedAt: lastConnectedAt
     )
   }
 

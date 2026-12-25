@@ -1,6 +1,31 @@
 import SwiftUI
 
-struct AddEmbySourceSheet: View {
+/// 新增或编辑 Emby 播放源（支持保留 UUID 编辑配置、401 快捷重登、媒体库白名单勾选与可播索引开关）
+struct EmbySourceEditorSheet: View {
+  enum Mode: Identifiable {
+    case add(nextPriority: Int)
+    case edit(MediaSourceConfig, focusReauth: Bool = false)
+
+    var id: String {
+      switch self {
+      case let .add(priority): "add-\(priority)"
+      case let .edit(config, focusReauth): "edit-\(config.id.uuidString)-\(focusReauth)"
+      }
+    }
+
+    var editingConfig: MediaSourceConfig? {
+      if case let .edit(config, _) = self { return config }
+      return nil
+    }
+
+    var isEditing: Bool { editingConfig != nil }
+
+    var shouldFocusReauth: Bool {
+      if case let .edit(_, focusReauth) = self { return focusReauth }
+      return false
+    }
+  }
+
   enum AuthMode: String, CaseIterable, Identifiable {
     case credentials = "Account"
     case apiKey = "API Key / Token"
@@ -10,9 +35,10 @@ struct AddEmbySourceSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
-  let nextPriority: Int
+  let mode: Mode
   let onSaved: () -> Void
 
   @State private var displayName = ""
@@ -21,7 +47,14 @@ struct AddEmbySourceSheet: View {
   @State private var username = ""
   @State private var password = ""
   @State private var apiToken = ""
+  @State private var wantsCredentialUpdate = true
+  @State private var existingSecret: MediaSourceSecret?
+
   @State private var syncWatchProgress = true
+  @State private var enablePlayableIndex = false
+  @State private var selectedLibraryIDs: Set<String> = []
+  @State private var availableLibraries: [SourceLibrary] = []
+  @State private var isLoadingLibraries = false
 
   @State private var isTesting = false
   @State private var isSaving = false
@@ -33,6 +66,18 @@ struct AddEmbySourceSheet: View {
 
     NavigationStack {
       Form {
+        if mode.shouldFocusReauth {
+          Section {
+            HStack(spacing: 10) {
+              Image(systemName: "lock.trianglebadge.exclamationmark.fill")
+                .foregroundStyle(TheaterTheme.hdrAmber)
+              Text(L10n.t("This source's token expired (401). Sign in again or enter a new API key to resume streaming without losing source pins."))
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+          }
+        }
+
         Section(L10n.t("Server")) {
           TextField(L10n.t("Display Name (optional)"), text: $displayName)
           TextField(L10n.t("Server URL (e.g. https://emby.example.com:8920)"), text: $serverURLString)
@@ -40,24 +85,123 @@ struct AddEmbySourceSheet: View {
         }
 
         Section(L10n.t("Authentication")) {
-          Picker(L10n.t("Method"), selection: $authMode) {
-            ForEach(AuthMode.allCases) { mode in
-              Text(mode.displayName).tag(mode)
+          if mode.isEditing && !mode.shouldFocusReauth {
+            Toggle(L10n.t("Update Credentials / Re-Login"), isOn: $wantsCredentialUpdate)
+              .tint(theaterAccent)
+          }
+
+          if wantsCredentialUpdate {
+            Picker(L10n.t("Method"), selection: $authMode) {
+              ForEach(AuthMode.allCases) { option in
+                Text(option.displayName).tag(option)
+              }
+            }
+            .pickerStyle(.segmented)
+
+            if authMode == .credentials {
+              TextField(L10n.t("Username"), text: $username)
+                .autocorrectionDisabled()
+              SecureField(L10n.t("Password"), text: $password)
+            } else {
+              SecureField(L10n.t("Access Token / API Key"), text: $apiToken)
+            }
+          } else {
+            HStack(spacing: 8) {
+              Image(systemName: "lock.shield.fill")
+                .foregroundStyle(TheaterTheme.successGreen)
+              Text(
+                existingSecret?.username.map { L10n.format("Keeping encrypted credentials for %@", $0) }
+                  ?? L10n.t("Keeping existing encrypted credentials")
+              )
+              .font(.caption)
+              .foregroundStyle(TheaterTheme.textSecondary)
             }
           }
-          .pickerStyle(.segmented)
+        }
 
-          if authMode == .credentials {
-            TextField(L10n.t("Username"), text: $username)
-              .autocorrectionDisabled()
-            SecureField(L10n.t("Password"), text: $password)
+        Section {
+          if isLoadingLibraries {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text(L10n.t("Loading media libraries..."))
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+          } else if availableLibraries.isEmpty {
+            HStack {
+              Text(L10n.t("Test connection or load libraries to filter which libraries participate in multi-source search."))
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+              Spacer()
+              Button(L10n.t("Load Libraries")) {
+                Task { await loadLibraries() }
+              }
+              .disabled(!canSubmit || isTesting)
+            }
           } else {
-            SecureField(L10n.t("Access Token / API Key"), text: $apiToken)
+            HStack {
+              Text(
+                selectedLibraryIDs.isEmpty
+                  ? L10n.t("All libraries included")
+                  : L10n.format("%lld selected", selectedLibraryIDs.count)
+              )
+              .font(.caption)
+              .foregroundStyle(TheaterTheme.textSecondary)
+              Spacer()
+              if !selectedLibraryIDs.isEmpty {
+                Button(L10n.t("Select All")) {
+                  selectedLibraryIDs.removeAll()
+                }
+                .font(.caption)
+              }
+            }
+
+            ForEach(availableLibraries) { library in
+              let isChecked = selectedLibraryIDs.contains(library.id)
+              Button {
+                if isChecked {
+                  selectedLibraryIDs.remove(library.id)
+                } else {
+                  selectedLibraryIDs.insert(library.id)
+                }
+              } label: {
+                HStack(spacing: 10) {
+                  Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isChecked ? theaterAccent : TheaterTheme.textTertiary)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(library.name)
+                      .foregroundStyle(TheaterTheme.textPrimary)
+                    if let type = library.collectionType, !type.isEmpty {
+                      Text(type.capitalized)
+                        .font(.caption2)
+                        .foregroundStyle(TheaterTheme.textTertiary)
+                    }
+                  }
+                  Spacer()
+                }
+              }
+              .buttonStyle(.plain)
+            }
           }
+        } header: {
+          Text(L10n.t("Library Whitelist"))
+        } footer: {
+          Text(L10n.t("Leave all unchecked to search every library on this server."))
         }
 
         Section(L10n.t("Options")) {
           Toggle(L10n.t("Sync Watch Progress with Server"), isOn: $syncWatchProgress)
+            .tint(theaterAccent)
+
+          Toggle(isOn: $enablePlayableIndex) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(L10n.t("Enable Lightweight Playable Index"))
+              Text(L10n.t("Recommended for private servers only. Displays playable badges and enables the Playable Only catalog filter."))
+                .font(.caption2)
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+          }
+          .tint(theaterAccent)
         }
 
         if let statusMessage {
@@ -77,7 +221,7 @@ struct AddEmbySourceSheet: View {
         }
       }
       .formStyle(.grouped)
-      .navigationTitle(L10n.t("Add Emby Source"))
+      .navigationTitle(mode.isEditing ? L10n.t("Edit Emby Source") : L10n.t("Add Emby Source"))
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(L10n.t("Cancel")) { dismiss() }
@@ -97,14 +241,20 @@ struct AddEmbySourceSheet: View {
           }
         }
       }
+      .task {
+        await hydrateInitialState()
+      }
     }
     #if os(macOS)
-    .frame(minWidth: 460, minHeight: 420)
+    .frame(minWidth: 500, minHeight: 500)
     #endif
   }
 
   private var canSubmit: Bool {
     guard parsedURL != nil else { return false }
+    if !wantsCredentialUpdate {
+      return existingSecret != nil
+    }
     switch authMode {
     case .credentials:
       return !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -123,7 +273,35 @@ struct AddEmbySourceSheet: View {
     return url
   }
 
+  private func hydrateInitialState() async {
+    guard case let .edit(config, focusReauth) = mode else {
+      wantsCredentialUpdate = true
+      return
+    }
+    displayName = config.displayName
+    serverURLString = config.baseURL.absoluteString
+    syncWatchProgress = config.syncWatchProgress
+    enablePlayableIndex = config.enablePlayableIndex
+    selectedLibraryIDs = Set(config.includedLibraryIDs)
+    wantsCredentialUpdate = focusReauth
+
+    if let secret = try? await container.store.loadSecret(for: config.id) {
+      existingSecret = secret
+      if let savedUser = secret.username {
+        username = savedUser
+      }
+      if !focusReauth {
+        await loadLibraries()
+      }
+    } else {
+      wantsCredentialUpdate = true
+    }
+  }
+
   private func resolveSecret(for url: URL) async throws -> (MediaSourceSecret, String?) {
+    if !wantsCredentialUpdate, let existingSecret {
+      return (existingSecret, existingSecret.username)
+    }
     switch authMode {
     case .credentials:
       let auth = try await container.embyProvider.apiClient.authenticateByName(
@@ -150,6 +328,22 @@ struct AddEmbySourceSheet: View {
     }
   }
 
+  private func loadLibraries() async {
+    guard let url = parsedURL else { return }
+    isLoadingLibraries = true
+    defer { isLoadingLibraries = false }
+    do {
+      let (secret, _) = try await resolveSecret(for: url)
+      let tempConfig = makeConfig(id: mode.editingConfig?.id ?? UUID(), url: url, name: displayName.isEmpty ? "Emby" : displayName, lastConnectedAt: nil)
+      let libraries = try await container.embyProvider.fetchLibraries(config: tempConfig, secret: secret)
+      availableLibraries = libraries
+    } catch {
+      if availableLibraries.isEmpty {
+        errorMessage = error.localizedDescription
+      }
+    }
+  }
+
   private func testConnection() async {
     guard let url = parsedURL else { return }
     isTesting = true
@@ -159,20 +353,18 @@ struct AddEmbySourceSheet: View {
 
     do {
       let (secret, userName) = try await resolveSecret(for: url)
-      let tempConfig = MediaSourceConfig(
-        id: UUID(),
-        kind: .emby,
-        displayName: displayName.isEmpty ? (url.host ?? "Emby") : displayName,
-        baseURL: url,
-        isEnabled: true,
-        priority: nextPriority,
-        syncWatchProgress: syncWatchProgress,
-        enablePlayableIndex: false,
-        includedLibraryIDs: []
+      let tempConfig = makeConfig(
+        id: mode.editingConfig?.id ?? UUID(),
+        url: url,
+        name: displayName.isEmpty ? (url.host ?? "Emby") : displayName,
+        lastConnectedAt: nil
       )
       let info = try await container.embyProvider.testConnection(config: tempConfig, secret: secret)
       if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         displayName = info.serverName
+      }
+      if let libs = try? await container.embyProvider.fetchLibraries(config: tempConfig, secret: secret) {
+        availableLibraries = libs
       }
       let userText = (userName ?? info.userDisplayName).map { " (\($0))" } ?? ""
       statusMessage = L10n.format("Connected to %@ · %lld ms", "\(info.serverName)\(userText)", info.latencyMs)
@@ -191,40 +383,61 @@ struct AddEmbySourceSheet: View {
       let (secret, _) = try await resolveSecret(for: url)
       let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
       var finalName = trimmedName.isEmpty ? (url.host ?? "Emby") : trimmedName
+      let sourceID = mode.editingConfig?.id ?? UUID()
 
-      let tempConfig = MediaSourceConfig(
-        id: UUID(),
-        kind: .emby,
-        displayName: finalName,
-        baseURL: url,
-        isEnabled: true,
-        priority: nextPriority,
-        syncWatchProgress: syncWatchProgress,
-        enablePlayableIndex: false,
-        includedLibraryIDs: []
-      )
+      let tempConfig = makeConfig(id: sourceID, url: url, name: finalName, lastConnectedAt: .now)
       if trimmedName.isEmpty,
          let info = try? await container.embyProvider.testConnection(config: tempConfig, secret: secret)
       {
         finalName = info.serverName
       }
 
-      let config = MediaSourceConfig(
-        id: tempConfig.id,
-        kind: .emby,
-        displayName: finalName,
-        baseURL: url,
-        isEnabled: true,
-        priority: nextPriority,
-        syncWatchProgress: syncWatchProgress,
-        enablePlayableIndex: false,
-        includedLibraryIDs: []
-      )
+      let config = makeConfig(id: sourceID, url: url, name: finalName, lastConnectedAt: .now)
+      let previousIndexEnabled = mode.editingConfig?.enablePlayableIndex ?? false
+      let previousLibraries = Set(mode.editingConfig?.includedLibraryIDs ?? [])
+
       try await container.store.saveSource(config: config, secret: secret)
+      if !enablePlayableIndex && previousIndexEnabled {
+        try? container.store.clearPlayableIndex(for: sourceID)
+      }
+      await container.invalidateSourceCaches(for: sourceID)
+
+      // 首次启用可播索引或启用状态下修改了白名单库时，后台触发一次同步
+      if enablePlayableIndex && (!previousIndexEnabled || previousLibraries != selectedLibraryIDs) {
+        Task {
+          _ = try? await container.syncPlayableIndex(for: sourceID)
+        }
+      }
+
       onSaved()
       dismiss()
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+
+  private func makeConfig(id: UUID, url: URL, name: String, lastConnectedAt: Date?) -> MediaSourceConfig {
+    let priority: Int
+    let isEnabled: Bool
+    switch mode {
+    case let .add(nextPriority):
+      priority = nextPriority
+      isEnabled = true
+    case let .edit(existing, _):
+      priority = existing.priority
+      isEnabled = existing.isEnabled
+    }
+    return MediaSourceConfig(
+      id: id,
+      kind: .emby,
+      displayName: name,
+      baseURL: url,
+      isEnabled: isEnabled,
+      priority: priority,
+      syncWatchProgress: syncWatchProgress,
+      enablePlayableIndex: enablePlayableIndex,
+      includedLibraryIDs: Array(selectedLibraryIDs).sorted(),
+      lastConnectedAt: lastConnectedAt ?? mode.editingConfig?.lastConnectedAt
+    )
   }
 }

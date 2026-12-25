@@ -351,4 +351,295 @@ struct EmbyAndAggregatorTests {
     #expect(heuristic.introRange == 60.0...150.0)
     #expect(heuristic.creditsStart == 2200.0)
   }
+
+  @Test func embyProviderSupportsLibrariesWhitelistSeasonBatchBrowseDirectSearchAndPlayableIndex() async throws {
+    let apiClient = EmbyAPIClient(session: makeMockSession(), deviceID: "test-device")
+    let provider = EmbySourceProvider(apiClient: apiClient)
+    let config = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Private NAS",
+      baseURL: try #require(URL(string: "https://nas.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: true,
+      includedLibraryIDs: ["lib-movies", "lib-tv"]
+    )
+    let secret = MediaSourceSecret(accessToken: "tok-phase2", userID: "u1")
+
+    var seenParentIDs: [String] = []
+    EmbyMockURLProtocol.handler = { request in
+      let url = request.url!
+      let path = url.path
+      let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+      let queryMap = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+      let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+
+      if path == "/emby/Users/u1/Views" {
+        let json = """
+        {
+          "Items": [
+            {"Id": "lib-movies", "Name": "Movies", "CollectionType": "movies", "ChildCount": 120},
+            {"Id": "lib-tv", "Name": "TV Shows", "CollectionType": "tvshows", "ChildCount": 40},
+            {"Id": "lib-music", "Name": "Music", "CollectionType": "music", "ChildCount": 500}
+          ]
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+
+      if path == "/emby/Users/u1/Items" {
+        if let parent = queryMap["ParentId"] {
+          seenParentIDs.append(parent)
+        }
+        // 可播索引分页扫描
+        if queryMap["IncludeItemTypes"] == "Movie,Series" {
+          let parent = queryMap["ParentId"]
+          if parent == "lib-movies" {
+            let json = """
+            {"TotalRecordCount": 1, "Items": [{"Id": "m1", "Name": "Dune", "Type": "Movie", "ProviderIds": {"Tmdb": "693134"}}]}
+            """
+            return (resp, Data(json.utf8))
+          } else {
+            let json = """
+            {"TotalRecordCount": 1, "Items": [{"Id": "tv1", "Name": "Severance", "Type": "Series", "ProviderIds": {"Tmdb": "95396"}}]}
+            """
+            return (resp, Data(json.utf8))
+          }
+        }
+        // 直搜（包含 1 个已刮削电影 + 1 个未刮削私人演唱会）
+        if queryMap["SearchTerm"] == "Concert" {
+          if queryMap["ParentId"] == "lib-movies" {
+            let json = """
+            {
+              "Items": [
+                {
+                  "Id": "raw-1",
+                  "Name": "Live Concert 2024",
+                  "Type": "Video",
+                  "ProductionYear": 2024,
+                  "MediaSources": [{"Id": "ms-raw", "Name": "Concert.4K.mkv", "Container": "mkv", "MediaStreams": [{"Index": 0, "Type": "Video", "Codec": "hevc", "Width": 3840, "Height": 2160}]}]
+                }
+              ]
+            }
+            """
+            return (resp, Data(json.utf8))
+          }
+          return (resp, Data(#"{"Items": []}"#.utf8))
+        }
+        // 剧集 Series 查询（遵守 lib-tv）
+        if queryMap["IncludeItemTypes"] == "Series" {
+          if queryMap["ParentId"] == "lib-tv" {
+            let json = """
+            {"Items": [{"Id": "series-99", "Name": "Severance", "Type": "Series", "ProviderIds": {"Tmdb": "95396"}}]}
+            """
+            return (resp, Data(json.utf8))
+          }
+          return (resp, Data(#"{"Items": []}"#.utf8))
+        }
+        // 文件夹直览子项
+        if queryMap["ParentId"] == "lib-movies" {
+          let json = """
+          {
+            "Items": [
+              {"Id": "m1", "Name": "Dune", "Type": "Movie", "ProductionYear": 2024, "ProviderIds": {"Tmdb": "693134"}, "ImageTags": {"Primary": "tag1"}}
+            ]
+          }
+          """
+          return (resp, Data(json.utf8))
+        }
+      }
+
+      if path == "/emby/Shows/series-99/Episodes" {
+        let json = """
+        {
+          "Items": [
+            {"Id": "ep-1", "Name": "Good News", "Type": "Episode", "IndexNumber": 1, "ParentIndexNumber": 1, "MediaSources": [{"Id": "ms-e1", "Name": "S01E01.4K", "Container": "mkv", "MediaStreams": [{"Index": 0, "Type": "Video", "Codec": "hevc", "Width": 3840, "Height": 2160}]}]},
+            {"Id": "ep-2", "Name": "Half Loop", "Type": "Episode", "IndexNumber": 2, "ParentIndexNumber": 1, "MediaSources": [{"Id": "ms-e2", "Name": "S01E02.1080p", "Container": "mp4", "MediaStreams": [{"Index": 0, "Type": "Video", "Codec": "h264", "Width": 1920, "Height": 1080}]}]}
+          ]
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+
+      return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+    }
+    defer { EmbyMockURLProtocol.handler = nil }
+
+    // 1. 媒体库列表
+    let libs = try await provider.fetchLibraries(config: config, secret: secret)
+    #expect(libs.count == 3)
+    #expect(libs.first(where: { $0.id == "lib-music" })?.isVideoRecommended == false)
+    #expect(libs.first(where: { $0.id == "lib-movies" })?.isVideoRecommended == true)
+
+    // 2. 整季批量解析（遵守白名单并一次性映射全部集）
+    let tvContext = MediaLookupContext(canonicalID: CanonicalMediaID(kind: .tv, tmdbID: 95396), title: "Severance")
+    let seasonMap = try #require(try await provider.resolveSeasonEpisodeStreams(context: tvContext, season: 1, config: config, secret: secret))
+    #expect(seasonMap[1]?.first?.resolutionBadge == "4K")
+    #expect(seasonMap[2]?.first?.resolutionBadge == "1080p")
+    #expect(seenParentIDs.contains("lib-movies") && seenParentIDs.contains("lib-tv"))
+
+    // 3. 直览顶层媒体库与子项
+    let topBrowse = try await provider.browseItems(parentID: nil, config: config, secret: secret)
+    #expect(topBrowse.count == 3)
+    #expect(topBrowse[0].isContainer)
+
+    let subBrowse = try await provider.browseItems(parentID: "lib-movies", config: config, secret: secret)
+    #expect(subBrowse.count == 1)
+    #expect(subBrowse[0].canonicalID == CanonicalMediaID(kind: .movie, tmdbID: 693134))
+    #expect(subBrowse[0].imageURL?.absoluteString.contains("/emby/Items/m1/Images/Primary") == true)
+
+    // 4. 源直搜（返回未刮削视频且可直接播放）
+    let directHits = try await provider.searchDirectItems(query: "Concert", config: config, secret: secret)
+    #expect(directHits.count == 1)
+    #expect(directHits[0].canonicalID == nil)
+    #expect(directHits[0].isPlayable)
+
+    // 5. 可播索引扫描
+    let keys = try await provider.fetchPlayableCanonicalKeys(config: config, secret: secret)
+    #expect(keys == ["tmdb:movie:693134", "tmdb:tv:95396"])
+  }
+
+  @Test func aggregatorCachesSeasonStreamsPropagatesUnauthorizedAndSearchesDirectConcurrently() async throws {
+    final class CountingSeasonProvider: MediaSourceProvider, @unchecked Sendable {
+      let kind: MediaSourceKind = .emby
+      private let lock = NSLock()
+      private var _seasonCalls = 0
+      var seasonCalls: Int { lock.withLock { _seasonCalls } }
+      let authFailSourceID: UUID
+
+      init(authFailSourceID: UUID) {
+        self.authFailSourceID = authFailSourceID
+      }
+
+      func testConnection(config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> SourceConnectionInfo {
+        SourceConnectionInfo(serverName: config.displayName, serverVersion: "4.8", userDisplayName: nil, latencyMs: 5)
+      }
+      func resolveMovieStreams(context: MediaLookupContext, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [ResolvedStream] {
+        if config.id == authFailSourceID { throw EmbyAPIError.unauthorized }
+        return []
+      }
+      func resolveEpisodeStreams(context: MediaLookupContext, season: Int, episode: Int, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [ResolvedStream] { [] }
+      func resolveSeasonEpisodeStreams(context: MediaLookupContext, season: Int, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [Int: [ResolvedStream]]? {
+        if config.id == authFailSourceID { throw EmbyAPIError.unauthorized }
+        lock.withLock { _seasonCalls += 1 }
+        return [
+          1: [
+            ResolvedStream(
+              id: "\(config.id.uuidString):e1",
+              sourceID: config.id,
+              sourceName: config.displayName,
+              sourceKind: .emby,
+              remoteItemID: "ep1",
+              mediaSourceID: "ms1",
+              displayLabel: "4K",
+              container: "MKV",
+              width: 3840,
+              height: 2160,
+              videoCodec: "HEVC",
+              hdrFormat: nil,
+              audioSummary: nil,
+              bitRate: nil,
+              fileSizeBytes: nil,
+              latencyMs: 12
+            ),
+          ],
+        ]
+      }
+      func buildPlaybackTicket(for stream: ResolvedStream, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> PlaybackTicket {
+        PlaybackTicket(stream: stream, playbackSource: PlaybackSource(url: config.baseURL), externalSubtitles: [], introRange: nil, creditsStart: nil, playSessionID: nil)
+      }
+      func searchDirectItems(query: String, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [SourceBrowseItem] {
+        if config.id == authFailSourceID { throw EmbyAPIError.unauthorized }
+        return [
+          SourceBrowseItem(
+            id: "\(config.id.uuidString):vid1",
+            sourceID: config.id,
+            sourceName: config.displayName,
+            sourceKind: .emby,
+            remoteItemID: "vid1",
+            kind: .video,
+            title: "Unscraped \(query)",
+            subtitle: nil,
+            overview: nil,
+            year: 2025,
+            seasonNumber: nil,
+            episodeNumber: nil,
+            canonicalID: nil,
+            imageURL: nil,
+            imageHeaders: [:],
+            streams: []
+          ),
+        ]
+      }
+    }
+
+    let okID = UUID()
+    let expiredID = UUID()
+    let okConfig = MediaSourceConfig(
+      id: okID,
+      kind: .emby,
+      displayName: "OK Emby",
+      baseURL: try #require(URL(string: "https://ok.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    let expiredConfig = MediaSourceConfig(
+      id: expiredID,
+      kind: .emby,
+      displayName: "Expired Emby",
+      baseURL: try #require(URL(string: "https://expired.example.com")),
+      isEnabled: true,
+      priority: 1,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+
+    let provider = CountingSeasonProvider(authFailSourceID: expiredID)
+    let aggregator = SourceAggregator(
+      registry: MediaSourceRegistry(providers: [provider]),
+      perSourceTimeoutSeconds: 1.0,
+      seasonCacheTTLSeconds: 600
+    )
+    let pairs = [
+      (okConfig, MediaSourceSecret(accessToken: "ok")),
+      (expiredConfig, MediaSourceSecret(accessToken: "bad")),
+    ]
+    let tvContext = MediaLookupContext(canonicalID: CanonicalMediaID(kind: .tv, tmdbID: 95396), title: "Severance")
+
+    // 首次整季解析：OK 源被调用 1 次，过期源透传 .unauthorized
+    var seasonSnap: SeasonSourceResolutionSnapshot?
+    for await snap in await aggregator.resolveSeasonStreams(context: tvContext, season: 1, sources: pairs) {
+      seasonSnap = snap
+    }
+    #expect(seasonSnap?.streamsByEpisode[1]?.count == 1)
+    #expect(seasonSnap?.sourceStates[expiredID] == .unauthorized)
+    #expect(provider.seasonCalls == 1)
+
+    // 再次单集解析 S1E1（只传 OK 源）：直接命中 10 分钟季缓存，网络调用数仍为 1
+    var epSnap: SourceResolutionSnapshot?
+    for await snap in await aggregator.resolveStreams(context: tvContext, season: 1, episode: 1, sources: [(okConfig, MediaSourceSecret(accessToken: "ok"))]) {
+      epSnap = snap
+    }
+    #expect(epSnap?.streams.count == 1)
+    #expect(provider.seasonCalls == 1)
+
+    // 手动刷新（forceRefresh: true）应绕过缓存重新查询
+    for await _ in await aggregator.resolveSeasonStreams(context: tvContext, season: 1, sources: [(okConfig, MediaSourceSecret(accessToken: "ok"))], forceRefresh: true) {}
+    #expect(provider.seasonCalls == 2)
+
+    // 并发直搜：返回 OK 源结果且隔离过期源 .unauthorized
+    var searchSnap: DirectSourceSearchSnapshot?
+    for await snap in await aggregator.searchDirectAcrossSources(query: "Live", sources: pairs) {
+      searchSnap = snap
+    }
+    #expect(searchSnap?.isFinished == true)
+    #expect(searchSnap?.items.count == 1)
+    #expect(searchSnap?.sourceStates[expiredID] == .unauthorized)
+  }
 }

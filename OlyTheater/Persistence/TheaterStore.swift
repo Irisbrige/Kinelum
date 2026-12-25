@@ -43,6 +43,9 @@ final class TheaterStore {
       existing.enablePlayableIndex = config.enablePlayableIndex
       existing.includedLibraryIDs = config.includedLibraryIDs
       existing.encryptedSecretBlob = encrypted
+      if let lastConnectedAt = config.lastConnectedAt {
+        existing.lastConnectedAt = lastConnectedAt
+      }
     } else {
       let record = MediaSourceRecord(
         id: config.id,
@@ -54,12 +57,19 @@ final class TheaterStore {
         syncWatchProgress: config.syncWatchProgress,
         enablePlayableIndex: config.enablePlayableIndex,
         includedLibraryIDs: config.includedLibraryIDs,
-        encryptedSecretBlob: encrypted
+        encryptedSecretBlob: encrypted,
+        lastConnectedAt: config.lastConnectedAt
       )
       modelContext.insert(record)
     }
     try modelContext.save()
     return config
+  }
+
+  func updateSourceLastConnected(id: UUID, date: Date = .now) throws {
+    guard let record = try sourceRecord(id: id) else { return }
+    record.lastConnectedAt = date
+    try modelContext.save()
   }
 
   func loadSecret(for sourceID: UUID) async throws -> MediaSourceSecret? {
@@ -462,5 +472,30 @@ final class TheaterStore {
       predicate: #Predicate { $0.canonicalKey == key }
     )
     return Set(try modelContext.fetch(descriptor).map(\.sourceID))
+  }
+
+  /// 批量查询指定播放源集合下的全部已索引 canonicalKey 与单源条目数（供 AppContainer 内存 O(1) 缓存）
+  func fetchPlayableIndexSummary(for sourceIDs: Set<UUID>) throws -> (keys: Set<String>, countsBySource: [UUID: Int]) {
+    guard !sourceIDs.isEmpty else { return ([], [:]) }
+    let descriptor = FetchDescriptor<SourcePlayableIndexRecord>()
+    let records = try modelContext.fetch(descriptor)
+    var keys = Set<String>()
+    var counts: [UUID: Int] = [:]
+    for record in records where sourceIDs.contains(record.sourceID) {
+      keys.insert(record.canonicalKey)
+      counts[record.sourceID, default: 0] += 1
+    }
+    return (keys, counts)
+  }
+
+  func clearPlayableIndex(for sourceID: UUID) throws {
+    let targetID = sourceID
+    let descriptor = FetchDescriptor<SourcePlayableIndexRecord>(
+      predicate: #Predicate { $0.sourceID == targetID }
+    )
+    for existing in try modelContext.fetch(descriptor) {
+      modelContext.delete(existing)
+    }
+    try modelContext.save()
   }
 }

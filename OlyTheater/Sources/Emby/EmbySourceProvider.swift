@@ -1,7 +1,7 @@
 import Foundation
 import OlyPlaybackModel
 
-/// Emby 播放源协议实现（完整支持多服务器并发匹配、Direct Play 与进度回写）
+/// Emby 播放源协议实现（完整支持多服务器并发匹配、媒体库白名单、整季批量映射、源直览/直搜、可播索引与进度回写）
 nonisolated final class EmbySourceProvider: MediaSourceProvider {
   let kind: MediaSourceKind = .emby
   let apiClient: EmbyAPIClient
@@ -33,6 +33,26 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     )
   }
 
+  func fetchLibraries(
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [SourceLibrary] {
+    let userID = try await resolveUserID(config: config, secret: secret)
+    let views = try await apiClient.fetchUserViews(
+      baseURL: config.baseURL,
+      userID: userID,
+      secret: secret
+    )
+    return views.map { view in
+      SourceLibrary(
+        id: view.id,
+        name: view.name,
+        collectionType: view.collectionType,
+        itemCount: view.childCount
+      )
+    }
+  }
+
   func resolveMovieStreams(
     context: MediaLookupContext,
     config: MediaSourceConfig,
@@ -42,11 +62,11 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     let start = Date.now
 
     let providerQuery = Self.providerIDQuery(for: context)
-    var items = try await apiClient.fetchItems(
-      baseURL: config.baseURL,
+    var items = try await fetchItemsRespectingLibraries(
+      config: config,
       userID: userID,
       secret: secret,
-      queryItems: [
+      baseQueryItems: [
         URLQueryItem(name: "AnyProviderIdEquals", value: providerQuery),
         URLQueryItem(name: "IncludeItemTypes", value: "Movie"),
         URLQueryItem(name: "Recursive", value: "true"),
@@ -65,11 +85,11 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       if let year = context.releaseYear {
         fallbackQuery.append(URLQueryItem(name: "Years", value: "\(year - 1),\(year),\(year + 1)"))
       }
-      let candidates = try await apiClient.fetchItems(
-        baseURL: config.baseURL,
+      let candidates = try await fetchItemsRespectingLibraries(
+        config: config,
         userID: userID,
         secret: secret,
-        queryItems: fallbackQuery
+        baseQueryItems: fallbackQuery
       )
       items = candidates.filter { Self.matchesFallbackTitle($0, context: context) }
     }
@@ -85,15 +105,31 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     config: MediaSourceConfig,
     secret: MediaSourceSecret
   ) async throws -> [ResolvedStream] {
+    let byEpisode = try await resolveSeasonEpisodeStreams(
+      context: context,
+      season: season,
+      config: config,
+      secret: secret
+    ) ?? [:]
+    return byEpisode[episode] ?? []
+  }
+
+  /// 整季批量映射：1 次 Series 查询 + 1 次 Episodes 查询，返回该季全部分集的流列表
+  func resolveSeasonEpisodeStreams(
+    context: MediaLookupContext,
+    season: Int,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [Int: [ResolvedStream]]? {
     let userID = try await resolveUserID(config: config, secret: secret)
     let start = Date.now
 
     let providerQuery = Self.providerIDQuery(for: context)
-    var seriesItems = try await apiClient.fetchItems(
-      baseURL: config.baseURL,
+    var seriesItems = try await fetchItemsRespectingLibraries(
+      config: config,
       userID: userID,
       secret: secret,
-      queryItems: [
+      baseQueryItems: [
         URLQueryItem(name: "AnyProviderIdEquals", value: providerQuery),
         URLQueryItem(name: "IncludeItemTypes", value: "Series"),
         URLQueryItem(name: "Recursive", value: "true"),
@@ -102,11 +138,11 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     )
 
     if seriesItems.isEmpty {
-      let candidates = try await apiClient.fetchItems(
-        baseURL: config.baseURL,
+      let candidates = try await fetchItemsRespectingLibraries(
+        config: config,
         userID: userID,
         secret: secret,
-        queryItems: [
+        baseQueryItems: [
           URLQueryItem(name: "SearchTerm", value: context.title),
           URLQueryItem(name: "IncludeItemTypes", value: "Series"),
           URLQueryItem(name: "Recursive", value: "true"),
@@ -116,7 +152,7 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       seriesItems = candidates.filter { Self.matchesFallbackTitle($0, context: context) }
     }
 
-    guard let series = seriesItems.first else { return [] }
+    guard let series = seriesItems.first else { return [:] }
     let episodes = try await apiClient.fetchEpisodes(
       baseURL: config.baseURL,
       seriesID: series.id,
@@ -124,9 +160,15 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       userID: userID,
       secret: secret
     )
-    let matched = episodes.filter { $0.indexNumber == episode }
     let latencyMs = max(Int(Date.now.timeIntervalSince(start) * 1000), 1)
-    return matched.flatMap { Self.mapToStreams(item: $0, config: config, latencyMs: latencyMs) }
+
+    var grouped: [Int: [ResolvedStream]] = [:]
+    for ep in episodes {
+      guard let epNum = ep.indexNumber else { continue }
+      let streams = Self.mapToStreams(item: ep, config: config, latencyMs: latencyMs)
+      grouped[epNum, default: []].append(contentsOf: streams)
+    }
+    return grouped
   }
 
   func buildPlaybackTicket(
@@ -266,7 +308,300 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     return results
   }
 
+  func browseItems(
+    parentID: String?,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [SourceBrowseItem] {
+    let userID = try await resolveUserID(config: config, secret: secret)
+    let headers = await apiClient.authHeaders(secret: secret)
+    let start = Date.now
+
+    let rawItems: [EmbyItemDTO]
+    if let parentID {
+      rawItems = try await apiClient.fetchItems(
+        baseURL: config.baseURL,
+        userID: userID,
+        secret: secret,
+        queryItems: [
+          URLQueryItem(name: "ParentId", value: parentID),
+          URLQueryItem(name: "SortBy", value: "IsFolder,SortName"),
+          URLQueryItem(name: "SortOrder", value: "Ascending"),
+          URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,Overview,Path,ChildCount"),
+          URLQueryItem(name: "Limit", value: "200"),
+        ]
+      )
+    } else {
+      rawItems = try await apiClient.fetchUserViews(
+        baseURL: config.baseURL,
+        userID: userID,
+        secret: secret
+      )
+    }
+
+    let latencyMs = max(Int(Date.now.timeIntervalSince(start) * 1000), 1)
+    var results: [SourceBrowseItem] = []
+    results.reserveCapacity(rawItems.count)
+    for item in rawItems {
+      let mapped = await mapToBrowseItem(
+        item: item,
+        isTopLevelView: parentID == nil,
+        config: config,
+        headers: headers,
+        latencyMs: latencyMs
+      )
+      results.append(mapped)
+    }
+    return results
+  }
+
+  func searchDirectItems(
+    query: String,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [SourceBrowseItem] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return [] }
+
+    let userID = try await resolveUserID(config: config, secret: secret)
+    let headers = await apiClient.authHeaders(secret: secret)
+    let start = Date.now
+
+    let rawItems = try await fetchItemsRespectingLibraries(
+      config: config,
+      userID: userID,
+      secret: secret,
+      baseQueryItems: [
+        URLQueryItem(name: "SearchTerm", value: trimmed),
+        URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode,Video,MusicVideo"),
+        URLQueryItem(name: "Recursive", value: "true"),
+        URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,Overview,Path"),
+        URLQueryItem(name: "Limit", value: "60"),
+      ]
+    )
+
+    let latencyMs = max(Int(Date.now.timeIntervalSince(start) * 1000), 1)
+    var results: [SourceBrowseItem] = []
+    results.reserveCapacity(rawItems.count)
+    for item in rawItems {
+      let mapped = await mapToBrowseItem(
+        item: item,
+        isTopLevelView: false,
+        config: config,
+        headers: headers,
+        latencyMs: latencyMs
+      )
+      results.append(mapped)
+    }
+    return results
+  }
+
+  func fetchPlayableCanonicalKeys(
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> Set<String> {
+    let userID = try await resolveUserID(config: config, secret: secret)
+    let parentScopes: [String?] = config.includedLibraryIDs.isEmpty
+      ? [nil]
+      : config.includedLibraryIDs.map { Optional($0) }
+
+    let pageSize = 500
+    let maxTotalItems = 20_000
+    var scannedTotal = 0
+    var canonicalKeys = Set<String>()
+
+    for parentID in parentScopes {
+      var startIndex = 0
+      while scannedTotal < maxTotalItems {
+        try Task.checkCancellation()
+        var query = [
+          URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
+          URLQueryItem(name: "Recursive", value: "true"),
+          URLQueryItem(name: "Fields", value: "ProviderIds"),
+          URLQueryItem(name: "StartIndex", value: String(startIndex)),
+          URLQueryItem(name: "Limit", value: String(pageSize)),
+        ]
+        if let parentID {
+          query.append(URLQueryItem(name: "ParentId", value: parentID))
+        }
+        let page = try await apiClient.fetchItemsPage(
+          baseURL: config.baseURL,
+          userID: userID,
+          secret: secret,
+          queryItems: query
+        )
+        for item in page.items {
+          if let canonicalID = Self.extractCanonicalID(from: item) {
+            canonicalKeys.insert(canonicalID.storageKey)
+          }
+        }
+        let fetched = page.items.count
+        scannedTotal += fetched
+        startIndex += fetched
+        if fetched < pageSize {
+          break
+        }
+        if let total = page.totalRecordCount, startIndex >= total {
+          break
+        }
+      }
+    }
+    return canonicalKeys
+  }
+
   // MARK: - Helpers
+
+  /// 遵守 config.includedLibraryIDs 媒体库白名单：为空全局查询，非空按单 ParentId 并发查询并去重
+  private func fetchItemsRespectingLibraries(
+    config: MediaSourceConfig,
+    userID: String,
+    secret: MediaSourceSecret,
+    baseQueryItems: [URLQueryItem]
+  ) async throws -> [EmbyItemDTO] {
+    let libraries = config.includedLibraryIDs
+    if libraries.isEmpty {
+      return try await apiClient.fetchItems(
+        baseURL: config.baseURL,
+        userID: userID,
+        secret: secret,
+        queryItems: baseQueryItems
+      )
+    }
+
+    let client = self.apiClient
+    let baseURL = config.baseURL
+    let batches: [[EmbyItemDTO]] = try await withThrowingTaskGroup(of: [EmbyItemDTO].self) { group in
+      for libraryID in libraries {
+        group.addTask {
+          var scopedQuery = baseQueryItems
+          scopedQuery.append(URLQueryItem(name: "ParentId", value: libraryID))
+          return try await client.fetchItems(
+            baseURL: baseURL,
+            userID: userID,
+            secret: secret,
+            queryItems: scopedQuery
+          )
+        }
+      }
+      var all: [[EmbyItemDTO]] = []
+      for try await batch in group {
+        all.append(batch)
+      }
+      return all
+    }
+
+    var seen = Set<String>()
+    var deduplicated: [EmbyItemDTO] = []
+    for batch in batches {
+      for item in batch where seen.insert(item.id).inserted {
+        deduplicated.append(item)
+      }
+    }
+    return deduplicated
+  }
+
+  private func mapToBrowseItem(
+    item: EmbyItemDTO,
+    isTopLevelView: Bool,
+    config: MediaSourceConfig,
+    headers: [String: String],
+    latencyMs: Int
+  ) async -> SourceBrowseItem {
+    let browseKind: SourceBrowseItemKind = {
+      if isTopLevelView { return .library }
+      switch item.type?.lowercased() {
+      case "movie": return .movie
+      case "series": return .series
+      case "season": return .season
+      case "episode": return .episode
+      case "video", "musicvideo": return .video
+      case "collectionfolder", "userview": return .library
+      default:
+        return (item.isFolder == true) ? .folder : .video
+      }
+    }()
+
+    let canonicalID = Self.extractCanonicalID(from: item)
+    let streams: [ResolvedStream] = browseKind == .movie || browseKind == .episode || browseKind == .video
+      ? Self.mapToStreams(item: item, config: config, latencyMs: latencyMs)
+      : []
+
+    let imageURL: URL?
+    if let primaryTag = item.imageTags?["Primary"] {
+      imageURL = await apiClient.itemPrimaryImageURL(
+        baseURL: config.baseURL,
+        itemID: item.id,
+        tag: primaryTag,
+        maxWidth: 420
+      )
+    } else if !isTopLevelView, browseKind == .movie || browseKind == .series || browseKind == .episode {
+      imageURL = await apiClient.itemPrimaryImageURL(
+        baseURL: config.baseURL,
+        itemID: item.id,
+        tag: nil,
+        maxWidth: 420
+      )
+    } else {
+      imageURL = nil
+    }
+
+    let subtitle: String? = {
+      if browseKind == .episode {
+        let epPrefix: String
+        if let s = item.parentIndexNumber, let e = item.indexNumber {
+          epPrefix = "S\(s)·E\(e)"
+        } else if let e = item.indexNumber {
+          epPrefix = "E\(e)"
+        } else {
+          epPrefix = ""
+        }
+        let seriesPart = item.seriesName ?? ""
+        let parts = [seriesPart, epPrefix].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+      }
+      if isTopLevelView, let count = item.childCount, count > 0 {
+        return "\(count)"
+      }
+      if let year = item.productionYear {
+        return String(year)
+      }
+      return nil
+    }()
+
+    return SourceBrowseItem(
+      id: "\(config.id.uuidString):\(item.id)",
+      sourceID: config.id,
+      sourceName: config.displayName,
+      sourceKind: .emby,
+      remoteItemID: item.id,
+      kind: browseKind,
+      title: item.name,
+      subtitle: subtitle,
+      overview: item.overview?.isEmpty == true ? nil : item.overview,
+      year: item.productionYear,
+      seasonNumber: item.parentIndexNumber,
+      episodeNumber: item.indexNumber,
+      canonicalID: canonicalID,
+      imageURL: imageURL,
+      imageHeaders: headers,
+      streams: streams
+    )
+  }
+
+  private static func extractCanonicalID(from item: EmbyItemDTO) -> CanonicalMediaID? {
+    guard let raw = item.providerIds?["Tmdb"] ?? item.providerIds?["tmdb"],
+          let tmdbID = Int(raw),
+          tmdbID > 0
+    else { return nil }
+    switch item.type?.lowercased() {
+    case "movie":
+      return CanonicalMediaID(kind: .movie, tmdbID: tmdbID)
+    case "series":
+      return CanonicalMediaID(kind: .tv, tmdbID: tmdbID)
+    default:
+      return nil
+    }
+  }
 
   private func resolveUserID(config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> String {
     if let userID = secret.userID, !userID.isEmpty {
@@ -357,7 +692,6 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       resolved = combined
     }
 
-    // 若仍指向同一 Emby 宿主且缺少 api_key，补齐以防跨引擎/302 跳转丢头
     if resolved.host?.caseInsensitiveCompare(baseURL.host ?? "") == .orderedSame,
        var comp = URLComponents(url: resolved, resolvingAgainstBaseURL: false)
     {

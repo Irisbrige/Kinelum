@@ -3,13 +3,17 @@ import OSLog
 
 private nonisolated let embyLogger = Logger(subsystem: "com.irisbrige.OlyTheater", category: "emby-api")
 
-nonisolated enum EmbyAPIError: Error, LocalizedError, Equatable, Sendable {
+nonisolated enum EmbyAPIError: Error, LocalizedError, Equatable, Sendable, MediaSourceAuthClassifiable {
   case invalidURL
   case missingUserID
   case unauthorized
   case httpFailure(statusCode: Int, message: String)
   case networkFailure(String)
   case decodingFailure(String)
+
+  var isAuthenticationExpired: Bool {
+    self == .unauthorized
+  }
 
   var errorDescription: String? {
     switch self {
@@ -114,16 +118,54 @@ actor EmbyAPIClient {
     return try decode(EmbyItemDTO.self, from: data)
   }
 
+  func fetchUserViews(
+    baseURL: URL,
+    userID: String,
+    secret: MediaSourceSecret
+  ) async throws -> [EmbyItemDTO] {
+    let url = try buildURL(baseURL: baseURL, path: "/emby/Users/\(userID)/Views")
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemsResponseDTO.self, from: data).items
+  }
+
+  func fetchItemsPage(
+    baseURL: URL,
+    userID: String,
+    secret: MediaSourceSecret,
+    queryItems: [URLQueryItem]
+  ) async throws -> EmbyItemsResponseDTO {
+    let url = try buildURL(baseURL: baseURL, path: "/emby/Users/\(userID)/Items", queryItems: queryItems)
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemsResponseDTO.self, from: data)
+  }
+
   func fetchItems(
     baseURL: URL,
     userID: String,
     secret: MediaSourceSecret,
     queryItems: [URLQueryItem]
   ) async throws -> [EmbyItemDTO] {
-    let url = try buildURL(baseURL: baseURL, path: "/emby/Users/\(userID)/Items", queryItems: queryItems)
-    let request = makeAuthorizedRequest(url: url, secret: secret)
-    let data = try await execute(request)
-    return try decode(EmbyItemsResponseDTO.self, from: data).items
+    try await fetchItemsPage(
+      baseURL: baseURL,
+      userID: userID,
+      secret: secret,
+      queryItems: queryItems
+    ).items
+  }
+
+  func itemPrimaryImageURL(
+    baseURL: URL,
+    itemID: String,
+    tag: String?,
+    maxWidth: Int = 400
+  ) -> URL? {
+    var query = [URLQueryItem(name: "maxWidth", value: String(maxWidth))]
+    if let tag, !tag.isEmpty {
+      query.append(URLQueryItem(name: "tag", value: tag))
+    }
+    return try? buildURL(baseURL: baseURL, path: "/emby/Items/\(itemID)/Images/Primary", queryItems: query)
   }
 
   func fetchEpisodes(

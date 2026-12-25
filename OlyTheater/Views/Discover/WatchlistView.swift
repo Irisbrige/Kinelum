@@ -139,7 +139,8 @@ struct WatchlistView: View {
                           voteAverage: nil,
                           genreIDs: []
                         ),
-                        width: cardWidth
+                        width: cardWidth,
+                        isPlayable: container.isMediaPlayable(entry.canonicalID)
                       )
                     }
                     .buttonStyle(.plain)

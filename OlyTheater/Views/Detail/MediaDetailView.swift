@@ -21,12 +21,14 @@ struct MediaDetailView: View {
   @State private var detail: MediaDetail?
   @State private var selectedSeasonNumber: Int?
   @State private var seasonDetail: SeasonDetail?
+  @State private var seasonSourceSnapshot: SeasonSourceResolutionSnapshot?
   @State private var movieSourceSnapshot: SourceResolutionSnapshot?
   @State private var sourceNames: [UUID: String] = [:]
   @State private var preferredSourceID: UUID?
   @State private var progressByKey: [String: WatchProgress] = [:]
   @State private var activeEpisodeForPicker: EpisodeDetail?
   @State private var episodeSourceSnapshot: SourceResolutionSnapshot?
+  @State private var reauthSourceMode: EmbySourceEditorSheet.Mode?
   @State private var isResolvingQuickEpisode = false
   @State private var quickPlayAlertMessage: String?
   #if os(iOS)
@@ -102,7 +104,8 @@ struct MediaDetailView: View {
                   preferredSourceID: preferredSourceID,
                   onPlayStream: { launchMoviePlayback($0, detail: detail) },
                   onTogglePreferredSource: { togglePreferredSource($0, detail: detail) },
-                  onRefresh: { Task { await resolveMovieSources(for: detail) } }
+                  onRefresh: { Task { await resolveMovieSources(for: detail, forceRefresh: true) } },
+                  onReauthenticateSource: { openReauthSheet(for: $0) }
                 )
               }
 
@@ -211,9 +214,10 @@ struct MediaDetailView: View {
               },
               onRefresh: {
                 if let detail {
-                  Task { await resolveEpisodeSources(for: detail, episode: episode) }
+                  Task { await resolveEpisodeSources(for: detail, episode: episode, forceRefresh: true) }
                 }
-              }
+              },
+              onReauthenticateSource: { openReauthSheet(for: $0) }
             )
             .padding(20)
           }
@@ -232,6 +236,23 @@ struct MediaDetailView: View {
       #if os(macOS)
       .frame(minWidth: 540, minHeight: 400)
       #endif
+    }
+    .sheet(item: $reauthSourceMode) { mode in
+      EmbySourceEditorSheet(mode: mode) {
+        if let detail {
+          Task {
+            if detail.canonicalID.kind == .movie {
+              await resolveMovieSources(for: detail, forceRefresh: true)
+            } else if let season = selectedSeasonNumber {
+              await resolveSeasonSources(for: detail, seasonNumber: season, forceRefresh: true)
+              if let ep = activeEpisodeForPicker {
+                await resolveEpisodeSources(for: detail, episode: ep, forceRefresh: true)
+              }
+            }
+          }
+        }
+      }
+      .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
     #if os(iOS)
     .fullScreenCover(item: $activePlayback) { request in
@@ -471,10 +492,63 @@ struct MediaDetailView: View {
 
   private func seasonsSection(_ detail: MediaDetail) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      CinemaSectionHeader(
-        title: L10n.t("Episodes"),
-        subtitle: seasonDetail.map { L10n.format("%lld episodes", $0.episodes.count) }
-      )
+      HStack(spacing: 10) {
+        CinemaSectionHeader(
+          title: L10n.t("Episodes"),
+          subtitle: seasonDetail.map { L10n.format("%lld episodes", $0.episodes.count) }
+        )
+
+        if let snap = seasonSourceSnapshot, !snap.isFinished {
+          ProgressView().controlSize(.small)
+        }
+
+        Spacer()
+
+        if let season = selectedSeasonNumber {
+          Button {
+            Task { await resolveSeasonSources(for: detail, seasonNumber: season, forceRefresh: true) }
+          } label: {
+            Label(L10n.t("Refresh"), systemImage: "arrow.clockwise")
+              .labelStyle(.iconOnly)
+          }
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+        }
+      }
+
+      if let snap = seasonSourceSnapshot,
+         snap.sourceStates.values.contains(.unauthorized)
+      {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(
+              snap.sourceStates.filter { $0.value == .unauthorized }.map(\.key).sorted(by: { $0.uuidString < $1.uuidString }),
+              id: \.self
+            ) { id in
+              let name = sourceNames[id] ?? L10n.t("Sources")
+              Button {
+                openReauthSheet(for: id)
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.red)
+                  Text(L10n.format("%@ · auth expired", name))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.red)
+                  Text(L10n.t("Re-Login"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.red.opacity(0.85), in: Capsule())
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.red.opacity(0.12), in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
 
       // 季胶囊切换条
       ScrollView(.horizontal, showsIndicators: false) {
@@ -588,11 +662,23 @@ struct MediaDetailView: View {
 
           Button {
             activeEpisodeForPicker = episode
-            Task { await resolveEpisodeSources(for: detail, episode: episode) }
+            if let snap = seasonSourceSnapshot, snap.isFinished,
+               let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
+            {
+              episodeSourceSnapshot = SourceResolutionSnapshot(
+                streams: cachedStreams,
+                sourceStates: snap.sourceStates,
+                isFinished: true
+              )
+            } else {
+              Task { await resolveEpisodeSources(for: detail, episode: episode) }
+            }
           } label: {
             Label(L10n.t("Sources"), systemImage: "server.rack")
           }
           .buttonStyle(CinemaGlassButtonStyle(compact: true))
+
+          episodeSourceBadge(for: episode)
 
           Spacer()
         }
@@ -602,6 +688,25 @@ struct MediaDetailView: View {
     .padding(12)
     .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+  }
+
+  @ViewBuilder
+  private func episodeSourceBadge(for episode: EpisodeDetail) -> some View {
+    if let snap = seasonSourceSnapshot {
+      let streams = snap.streamsByEpisode[episode.episodeNumber] ?? []
+      if !streams.isEmpty {
+        let best = streams[0]
+        let spec = [best.resolutionBadge, best.hdrFormat].compactMap { $0 }.joined(separator: " ")
+        let label = spec.isEmpty
+          ? L10n.format("%lld src", streams.count)
+          : "\(L10n.format("%lld src", streams.count)) · \(spec)"
+        CinemaSpecBadge(text: label, tint: TheaterTheme.successGreen)
+      } else if !snap.isFinished {
+        ProgressView().controlSize(.mini)
+      } else if !snap.sourceStates.isEmpty {
+        CinemaSpecBadge(text: L10n.t("No source"), tint: TheaterTheme.textTertiary)
+      }
+    }
   }
 
   // MARK: - Cast & Recommendations
@@ -652,7 +757,11 @@ struct MediaDetailView: View {
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
-              PosterCardView(item: item, width: 136)
+              PosterCardView(
+                item: item,
+                width: 136,
+                isPlayable: container.isMediaPlayable(item.canonicalID)
+              )
             }
             .buttonStyle(.plain)
           }
@@ -723,20 +832,41 @@ struct MediaDetailView: View {
 
   private func loadSeason(tvID: Int, seasonNumber: Int) async {
     isLoadingSeason = true
+    seasonSourceSnapshot = nil
     defer { isLoadingSeason = false }
     seasonDetail = try? await container.catalogProvider.fetchSeasonDetail(
       tvID: tvID,
       seasonNumber: seasonNumber
     )
+    if let detail {
+      await resolveSeasonSources(for: detail, seasonNumber: seasonNumber, forceRefresh: false)
+    }
   }
 
-  private func resolveMovieSources(for detail: MediaDetail) async {
+  private func resolveSeasonSources(for detail: MediaDetail, seasonNumber: Int, forceRefresh: Bool = false) async {
+    let pairs = await container.loadEnabledSourceCredentials()
+    sourceNames = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config.displayName) })
+    let stream = await container.sourceAggregator.resolveSeasonStreams(
+      context: detail.lookupContext,
+      season: seasonNumber,
+      sources: pairs,
+      preferredSourceID: preferredSourceID,
+      forceRefresh: forceRefresh
+    )
+    for await snapshot in stream {
+      guard !Task.isCancelled else { break }
+      seasonSourceSnapshot = snapshot
+    }
+  }
+
+  private func resolveMovieSources(for detail: MediaDetail, forceRefresh: Bool = false) async {
     let pairs = await container.loadEnabledSourceCredentials()
     sourceNames = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config.displayName) })
     let stream = await container.sourceAggregator.resolveStreams(
       context: detail.lookupContext,
       sources: pairs,
-      preferredSourceID: preferredSourceID
+      preferredSourceID: preferredSourceID,
+      forceRefresh: forceRefresh
     )
     for await snapshot in stream {
       guard !Task.isCancelled else { break }
@@ -744,7 +874,7 @@ struct MediaDetailView: View {
     }
   }
 
-  private func resolveEpisodeSources(for detail: MediaDetail, episode: EpisodeDetail) async {
+  private func resolveEpisodeSources(for detail: MediaDetail, episode: EpisodeDetail, forceRefresh: Bool = false) async {
     episodeSourceSnapshot = nil
     let pairs = await container.loadEnabledSourceCredentials()
     sourceNames = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config.displayName) })
@@ -753,7 +883,8 @@ struct MediaDetailView: View {
       season: episode.seasonNumber,
       episode: episode.episodeNumber,
       sources: pairs,
-      preferredSourceID: preferredSourceID
+      preferredSourceID: preferredSourceID,
+      forceRefresh: forceRefresh
     )
     for await snapshot in stream {
       guard !Task.isCancelled else { break }
@@ -762,8 +893,26 @@ struct MediaDetailView: View {
   }
 
   private func quickPlayEpisode(_ episode: EpisodeDetail, detail: MediaDetail) async {
-    isResolvingQuickEpisode = true
     quickPlayAlertMessage = nil
+
+    // 优先复用整季批量预解析结果（0ms 秒开）
+    if let cached = seasonSourceSnapshot?.streamsByEpisode[episode.episodeNumber],
+       let best = cached.first
+    {
+      let request = PlaybackLaunchRequest(
+        media: detail,
+        seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        episodeTitle: episode.name,
+        seasonEpisodes: seasonDetail?.episodes ?? [episode],
+        initialStream: best,
+        availableStreams: cached
+      )
+      presentPlayer(request)
+      return
+    }
+
+    isResolvingQuickEpisode = true
     defer { isResolvingQuickEpisode = false }
 
     let pairs = await container.loadEnabledSourceCredentials()
@@ -798,6 +947,13 @@ struct MediaDetailView: View {
       availableStreams: finalStreams
     )
     presentPlayer(request)
+  }
+
+  private func openReauthSheet(for sourceID: UUID) {
+    guard let config = (try? container.store.fetchSources())?.first(where: { $0.id == sourceID }) else {
+      return
+    }
+    reauthSourceMode = .edit(config, focusReauth: true)
   }
 
   private func togglePreferredSource(_ sourceID: UUID, detail: MediaDetail) {

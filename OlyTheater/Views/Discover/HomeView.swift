@@ -518,7 +518,11 @@ struct HomeView: View {
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
-              PosterCardView(item: item, width: posterWidth)
+              PosterCardView(
+                item: item,
+                width: posterWidth,
+                isPlayable: container.isMediaPlayable(item.canonicalID)
+              )
             }
             .buttonStyle(.plain)
           }
