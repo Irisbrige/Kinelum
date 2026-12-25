@@ -115,6 +115,7 @@ final class TheaterPlaybackSession {
   private var activeSourceConfig: MediaSourceConfig?
   private var activeSourceSecret: MediaSourceSecret?
   private var subtitleTimelines: [String: SubtitleTimeline] = [:]
+  private var directEmbeddedSubtitleCues: [SubtitleCue] = []
   private var lastPersistedTime: TimeInterval = -100
   private var lastReportedAt: Date = .distantPast
   private var chromeHideTask: Task<Void, Never>?
@@ -299,6 +300,7 @@ final class TheaterPlaybackSession {
 
   func selectEmbeddedSubtitle(id: String?) {
     selectedExternalSubtitleID = nil
+    directEmbeddedSubtitleCues = []
     activeSubtitleCues = []
     engine.selectEmbeddedSubtitleTrack(id: id)
     selectedEmbeddedSubtitleTrackID = engine.selectedEmbeddedSubtitleTrackID
@@ -307,11 +309,13 @@ final class TheaterPlaybackSession {
   func selectExternalSubtitle(_ option: ExternalSubtitleOption?) async {
     guard let option else {
       selectedExternalSubtitleID = nil
+      directEmbeddedSubtitleCues = []
       activeSubtitleCues = []
       return
     }
     engine.selectEmbeddedSubtitleTrack(id: nil)
     selectedEmbeddedSubtitleTrackID = nil
+    directEmbeddedSubtitleCues = []
     selectedExternalSubtitleID = option.id
 
     if subtitleTimelines[option.id] == nil {
@@ -520,6 +524,13 @@ final class TheaterPlaybackSession {
     engine.onBufferedTimeUpdate = { [weak self] buffered in
       self?.bufferedTime = buffered
     }
+    engine.onEmbeddedSubtitleCuesUpdate = { [weak self] cues in
+      guard let self else { return }
+      self.directEmbeddedSubtitleCues = cues
+      if self.selectedExternalSubtitleID == nil {
+        self.activeSubtitleCues = cues
+      }
+    }
     engine.onEnded = { [weak self] in
       guard let self else { return }
       self.persistProgress(force: true)
@@ -629,12 +640,20 @@ final class TheaterPlaybackSession {
   }
 
   private func updateSubtitleCues(at time: TimeInterval) {
-    guard let id = selectedExternalSubtitleID,
-          let timeline = subtitleTimelines[id]
-    else {
-      if !activeSubtitleCues.isEmpty { activeSubtitleCues = [] }
+    if let id = selectedExternalSubtitleID,
+       let timeline = subtitleTimelines[id]
+    {
+      activeSubtitleCues = timeline.activeCues(at: time)
       return
     }
-    activeSubtitleCues = timeline.activeCues(at: time)
+    if selectedEmbeddedSubtitleTrackID != nil {
+      if activeSubtitleCues != directEmbeddedSubtitleCues {
+        activeSubtitleCues = directEmbeddedSubtitleCues
+      }
+      return
+    }
+    if !activeSubtitleCues.isEmpty {
+      activeSubtitleCues = []
+    }
   }
 }
