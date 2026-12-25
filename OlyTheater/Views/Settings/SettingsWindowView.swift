@@ -21,17 +21,17 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
   var systemImage: String {
     switch self {
-    case .appearance: "paintbrush.fill"
+    case .appearance: "circle.lefthalf.filled"
     case .language: "globe"
-    case .playback: "play.circle.fill"
+    case .playback: "play.circle"
     case .networkCache: "network"
-    case .about: "info.circle.fill"
+    case .about: "info.circle"
     }
   }
 
   var iconTint: Color {
     switch self {
-    case .appearance: TheaterTheme.dolbyPurple
+    case .appearance: TheaterTheme.textPrimary
     case .language: TheaterTheme.accentBlue
     case .playback: TheaterTheme.hdrAmber
     case .networkCache: TheaterTheme.successGreen
@@ -42,6 +42,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
 struct SettingsWindowView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
@@ -75,6 +76,10 @@ struct SettingsWindowView: View {
     ThemeAccentPreset.resolvedRGB(presetRaw: accentPresetRaw, customHex: customAccentHex)
   }
 
+  private var selectedSubtitleFontSize: SubtitleFontSizeOption {
+    SubtitleFontSizeOption(rawValue: subtitleFontSizeRaw) ?? .medium
+  }
+
   private var customColorBinding: Binding<Color> {
     Binding(
       get: {
@@ -92,103 +97,419 @@ struct SettingsWindowView: View {
     let _ = appLanguageRaw
 
     #if os(macOS)
-    macCategorizedSettings
-      .frame(minWidth: 720, minHeight: 500)
+    macCalmSettingsWindow
+      .frame(width: 580, height: 470)
     #else
     iosCategorizedSettings
     #endif
   }
 
-  // MARK: - macOS Categorized Two-Column Layout
+  // MARK: - macOS Independent Sculpted Settings Window (⌘,)
 
   #if os(macOS)
-  private var macCategorizedSettings: some View {
-    HStack(spacing: 0) {
-      // 左侧分类导航栏
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.t("Settings"))
-          .font(.system(size: 18, weight: .bold, design: .rounded))
-          .foregroundStyle(TheaterTheme.textPrimary)
-          .padding(.horizontal, 12)
-          .padding(.top, 18)
-          .padding(.bottom, 10)
-
+  private var macCalmSettingsWindow: some View {
+    VStack(spacing: 0) {
+      // 顶部极简分段页签（告别手写双侧边栏套娃与五彩方块图标）
+      HStack(spacing: 6) {
         ForEach(SettingsCategory.allCases) { category in
           let isSelected = selectedCategory == category
           Button {
-            selectedCategory = category
-          } label: {
-            HStack(spacing: 10) {
-              ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .fill(isSelected ? Color.white.opacity(0.22) : category.iconTint.opacity(0.16))
-                  .frame(width: 26, height: 26)
-                Image(systemName: category.systemImage)
-                  .font(.system(size: 12.5, weight: .semibold))
-                  .foregroundStyle(isSelected ? .white : category.iconTint)
-              }
-
-              VStack(alignment: .leading, spacing: 1) {
-                Text(category.title)
-                  .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium, design: .rounded))
-                  .foregroundStyle(isSelected ? .white : TheaterTheme.textPrimary)
-                Text(summaryValue(for: category))
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(isSelected ? .white.opacity(0.8) : TheaterTheme.textTertiary)
-                  .lineLimit(1)
-              }
-
-              Spacer(minLength: 0)
+            withAnimation(.easeOut(duration: 0.16)) {
+              selectedCategory = category
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-              RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? theaterAccent : .clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+          } label: {
+            Text(category.title)
+              .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+              .foregroundStyle(isSelected ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
+              .padding(.horizontal, 14)
+              .padding(.vertical, 6.5)
+              .background {
+                if isSelected {
+                  Capsule()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color.white)
+                    .overlay(
+                      Capsule()
+                        .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.5)
+                    )
+                    .shadow(color: TheaterTheme.shadowColor.opacity(0.6), radius: 6, y: 2)
+                }
+              }
+              .contentShape(Capsule())
           }
           .buttonStyle(.plain)
         }
-
-        Spacer()
       }
-      .padding(.horizontal, 10)
-      .frame(width: 218)
-      .background(TheaterTheme.sidebarBackground)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
 
-      Rectangle()
-        .fill(TheaterTheme.borderSubtle)
-        .frame(width: 1)
+      GalleryHairline()
 
-      // 右侧详情内容区
-      ZStack {
-        TheaterCanvasBackground()
-
-        ScrollView {
-          VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 10) {
-              ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                  .fill(selectedCategory.iconTint.opacity(0.18))
-                  .frame(width: 34, height: 34)
-                Image(systemName: selectedCategory.systemImage)
-                  .font(.system(size: 16, weight: .semibold))
-                  .foregroundStyle(selectedCategory.iconTint)
-              }
-              Text(selectedCategory.title)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Spacer()
-            }
-
-            detailContent(for: selectedCategory)
-          }
-          .padding(24)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          detailContent(for: selectedCategory)
         }
+        .padding(24)
       }
     }
+    .background(TheaterCanvasBackground())
     .navigationTitle(L10n.t("Settings"))
+  }
+
+  @ViewBuilder
+  private func detailContent(for category: SettingsCategory) -> some View {
+    switch category {
+    case .appearance:
+      macAppearanceSection
+    case .language:
+      macLanguageSection
+    case .playback:
+      macPlaybackSection
+    case .networkCache:
+      macNetworkCacheSection
+    case .about:
+      macAboutSection
+    }
+  }
+
+  private var macAppearanceSection: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(spacing: 0) {
+        macSettingRow(
+          title: L10n.t("Theme Mode"),
+          subtitle: L10n.t("Choose how OlyTheater looks. Auto follows your system appearance.")
+        ) {
+          HStack(spacing: 14) {
+            ForEach(AppearanceMode.allCases) { mode in
+              GalleryTextTabButton(
+                title: mode.displayName,
+                isActive: appearanceMode == mode
+              ) {
+                appearanceModeRaw = mode.rawValue
+                TheaterAppearanceController.apply(mode)
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Accent Color"),
+          subtitle: selectedAccentPreset == .custom ? resolvedAccentRGB.hexString : selectedAccentPreset.displayName
+        ) {
+          HStack(spacing: 10) {
+            ForEach(ThemeAccentPreset.builtInPresets) { preset in
+              let isSelected = selectedAccentPreset == preset
+              let color = preset.defaultRGB.color
+              Button {
+                accentPresetRaw = preset.rawValue
+              } label: {
+                Circle()
+                  .fill(color)
+                  .frame(width: 16, height: 16)
+                  .padding(2.5)
+                  .overlay(
+                    Circle()
+                      .strokeBorder(isSelected ? color : .clear, lineWidth: 1.5)
+                  )
+              }
+              .buttonStyle(.plain)
+              .help(preset.displayName)
+            }
+
+            ColorPicker("", selection: customColorBinding, supportsOpacity: false)
+              .labelsHidden()
+              .help(L10n.t("Custom Color"))
+          }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+    }
+  }
+
+  private var macLanguageSection: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      VStack(spacing: 0) {
+        macSettingRow(
+          title: L10n.t("Current Effective Language"),
+          subtitle: L10n.t("Changes take effect immediately across the interface and movie catalog.")
+        ) {
+          Text(L10n.currentLanguage.displayName)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(TheaterTheme.textPrimary)
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      VStack(spacing: 0) {
+        macLanguageRow(.system)
+        ForEach(AppLanguage.concreteLanguages) { lang in
+          GalleryHairline().padding(.horizontal, 18)
+          macLanguageRow(lang)
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+    }
+  }
+
+  private func macLanguageRow(_ lang: AppLanguage) -> some View {
+    let isSelected = selectedLanguage == lang
+    return Button {
+      appLanguageRaw = lang.rawValue
+      L10n.syncSystemLanguagePreference(for: lang)
+    } label: {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(lang.displayName)
+            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(TheaterTheme.textPrimary)
+          if lang != .system {
+            Text(lang.localizedName)
+              .font(.system(size: 11.5))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          } else {
+            Text(L10n.t("Matches your system setting"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+        }
+        Spacer()
+        if isSelected {
+          Image(systemName: "checkmark")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theaterAccent)
+        }
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 11)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var macPlaybackSection: some View {
+    VStack(spacing: 16) {
+      VStack(spacing: 0) {
+        macSettingRow(title: L10n.t("Skip Step")) {
+          HStack(spacing: 14) {
+            ForEach([5.0, 10.0, 15.0, 30.0], id: \.self) { seconds in
+              GalleryTextTabButton(
+                title: skipStepLabel(for: seconds),
+                isActive: abs(skipIntervalSeconds - seconds) < 0.1
+              ) {
+                skipIntervalSeconds = seconds
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Auto-Play Next Episode"),
+          subtitle: L10n.t("Automatically count down and play the next episode near the end.")
+        ) {
+          Toggle("", isOn: $autoPlayNextEpisode)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theaterAccent)
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      VStack(spacing: 0) {
+        macSettingRow(title: L10n.t("Font Size")) {
+          HStack(spacing: 14) {
+            ForEach(SubtitleFontSizeOption.allCases) { option in
+              GalleryTextTabButton(
+                title: option.displayName,
+                isActive: selectedSubtitleFontSize == option
+              ) {
+                subtitleFontSizeRaw = option.rawValue
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Subtitle Backdrop")) {
+          HStack(spacing: 14) {
+            ForEach(
+              [
+                (L10n.t("None"), 0.0),
+                (L10n.t("Light"), 0.35),
+                (L10n.t("Standard"), 0.62),
+              ],
+              id: \.1
+            ) { label, opacity in
+              GalleryTextTabButton(
+                title: label,
+                isActive: abs(subtitleBackgroundOpacity - opacity) < 0.05
+              ) {
+                subtitleBackgroundOpacity = opacity
+              }
+            }
+          }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+    }
+  }
+
+  private var macNetworkCacheSection: some View {
+    VStack(spacing: 16) {
+      VStack(spacing: 0) {
+        macSettingRow(title: L10n.t("Endpoint")) {
+          Text(container.relayConfiguration.baseURL.absoluteString)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .textSelection(.enabled)
+            .lineLimit(1)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Key ID")) {
+          Text(container.relayConfiguration.signingKeyID)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .textSelection(.enabled)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Signing Secret")) {
+          HStack(spacing: 8) {
+            Circle()
+              .fill(container.relayConfiguration.isConfigured ? TheaterTheme.successGreen : TheaterTheme.hdrAmber)
+              .frame(width: 6, height: 6)
+            Text(container.relayConfiguration.isConfigured ? L10n.t("Configured") : L10n.t("Missing"))
+              .font(.system(size: 12.5))
+              .foregroundStyle(TheaterTheme.textSecondary)
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Catalog Relay")) {
+          HStack(spacing: 10) {
+            if let relayHealthStatus {
+              Text(relayHealthStatus)
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(relayHealthOK ? TheaterTheme.successGreen : .red)
+                .textSelection(.enabled)
+            }
+
+            Button(L10n.t("Check Relay Health")) {
+              Task { await checkRelayHealth() }
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+            .disabled(isCheckingHealth)
+          }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      VStack(spacing: 0) {
+        macSettingRow(
+          title: L10n.t("Disk Cache Usage"),
+          subtitle: L10n.t("Posters and catalog JSON cached locally on disk (auto-managed up to 2 GB LRU).")
+        ) {
+          HStack(spacing: 12) {
+            if cacheClearedNotice {
+              Text(L10n.t("Cache cleared"))
+                .font(.system(size: 12))
+                .foregroundStyle(TheaterTheme.successGreen)
+            } else {
+              Text(diskCacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                .font(.system(size: 12.5).monospacedDigit())
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+
+            Button(L10n.t("Clear Cache")) {
+              Task {
+                await container.clearAllDiskCaches()
+                diskCacheSizeBytes = await container.totalDiskCacheBytes()
+                cacheClearedNotice = true
+              }
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+      .task {
+        diskCacheSizeBytes = await container.totalDiskCacheBytes()
+      }
+    }
+  }
+
+  private var macAboutSection: some View {
+    VStack(spacing: 16) {
+      VStack(spacing: 0) {
+        HStack(spacing: 14) {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(TheaterTheme.surfacePlaceholder)
+            .frame(width: 44, height: 44)
+            .overlay(
+              Image(systemName: "play.tv")
+                .font(.system(size: 20, weight: .light))
+                .foregroundStyle(TheaterTheme.textPrimary)
+            )
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text("OlyTheater")
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(TheaterTheme.textPrimary)
+            Text(appVersionString)
+              .font(.system(size: 12).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          Spacer()
+        }
+        .padding(18)
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Security & Privacy"),
+          subtitle: L10n.t("Server credentials are encrypted locally with AES-256-GCM inside the app sandbox.")
+        ) { EmptyView() }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
+        .font(.system(size: 11.5))
+        .foregroundStyle(TheaterTheme.textTertiary)
+        .padding(.horizontal, 4)
+    }
+  }
+
+  private func macSettingRow<Control: View>(
+    title: String,
+    subtitle: String? = nil,
+    @ViewBuilder control: () -> Control
+  ) -> some View {
+    HStack(alignment: .center, spacing: 16) {
+      VStack(alignment: .leading, spacing: 2.5) {
+        Text(title)
+          .font(.system(size: 13, weight: .regular))
+          .foregroundStyle(TheaterTheme.textPrimary)
+        if let subtitle {
+          Text(subtitle)
+            .font(.system(size: 11.5))
+            .foregroundStyle(TheaterTheme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      Spacer(minLength: 12)
+      control()
+    }
+    .padding(.horizontal, 18)
+    .padding(.vertical, 13)
   }
   #endif
 
@@ -207,7 +528,7 @@ struct SettingsWindowView: View {
                 TheaterCanvasBackground()
                 ScrollView {
                   VStack(alignment: .leading, spacing: 20) {
-                    detailContent(for: category)
+                    iosDetailContent(for: category)
                   }
                   .padding(16)
                 }
@@ -218,7 +539,7 @@ struct SettingsWindowView: View {
               HStack(spacing: 14) {
                 ZStack {
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(category.iconTint.opacity(0.18))
+                    .fill(category.iconTint.opacity(0.16))
                     .frame(width: 38, height: 38)
                   Image(systemName: category.systemImage)
                     .font(.system(size: 16, weight: .semibold))
@@ -253,461 +574,174 @@ struct SettingsWindowView: View {
     .navigationTitle(L10n.t("Settings"))
     .navigationBarTitleDisplayMode(.inline)
   }
-  #endif
-
-  // MARK: - Category Detail Content
 
   @ViewBuilder
-  private func detailContent(for category: SettingsCategory) -> some View {
+  private func iosDetailContent(for category: SettingsCategory) -> some View {
     switch category {
     case .appearance:
-      appearanceSection
+      iosAppearanceSection
     case .language:
-      languageSection
+      iosLanguageSection
     case .playback:
-      playbackSection
+      iosPlaybackSection
     case .networkCache:
-      networkCacheSection
+      iosNetworkCacheSection
     case .about:
-      aboutSection
+      iosAboutSection
     }
   }
 
-  private var appearanceSection: some View {
+  private var iosAppearanceSection: some View {
     VStack(spacing: 16) {
-      settingsCard(
+      iosSettingsCard(
         title: L10n.t("Theme Mode"),
         subtitle: L10n.t("Choose how OlyTheater looks. Auto follows your system appearance.")
       ) {
-        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        LazyVGrid(columns: columns, spacing: 12) {
+        HStack(spacing: 10) {
           ForEach(AppearanceMode.allCases) { mode in
             let isSelected = appearanceMode == mode
             Button {
               appearanceModeRaw = mode.rawValue
               TheaterAppearanceController.apply(mode)
             } label: {
-              VStack(spacing: 10) {
-                appearancePreviewCard(for: mode)
-                  .frame(height: 76)
-                  .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                      .strokeBorder(isSelected ? theaterAccent : TheaterTheme.borderStrong, lineWidth: isSelected ? 2 : 0.8)
-                  )
-
-                VStack(spacing: 2) {
-                  HStack(spacing: 5) {
-                    Image(systemName: mode.systemImage)
-                      .font(.system(size: 11.5, weight: .semibold))
-                      .foregroundStyle(isSelected ? theaterAccent : TheaterTheme.textSecondary)
-                    Text(mode.displayName)
-                      .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                      .foregroundStyle(TheaterTheme.textPrimary)
-                  }
-
-                  Text(appearanceSubtitle(for: mode))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(TheaterTheme.textTertiary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                }
-              }
-              .padding(10)
-              .frame(maxWidth: .infinity)
-              .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                  .fill(isSelected ? theaterAccent.opacity(0.11) : TheaterTheme.surfaceCardHover.opacity(0.45))
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                      .strokeBorder(isSelected ? theaterAccent.opacity(0.6) : TheaterTheme.borderSubtle, lineWidth: 1)
-                  )
-              )
+              Text(mode.displayName)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(isSelected ? .white : TheaterTheme.textPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? theaterAccent : TheaterTheme.surfacePlaceholder)
+                )
             }
             .buttonStyle(.plain)
           }
         }
       }
 
-      accentColorCard
-    }
-  }
-
-  private var accentColorCard: some View {
-    settingsCard(
-      title: L10n.t("Accent Color"),
-      subtitle: L10n.t("Pick a built-in accent color or customize your own from the palette.")
-    ) {
-      VStack(alignment: .leading, spacing: 16) {
-        let columns: [GridItem] = {
-          #if os(macOS)
-          Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
-          #else
-          Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
-          #endif
-        }()
-
-        LazyVGrid(columns: columns, spacing: 10) {
-          ForEach(ThemeAccentPreset.builtInPresets) { preset in
-            let isSelected = selectedAccentPreset == preset
-            let rgb = preset.defaultRGB
-            Button {
-              accentPresetRaw = preset.rawValue
-            } label: {
-              VStack(spacing: 7) {
-                ZStack {
+      iosSettingsCard(
+        title: L10n.t("Accent Color"),
+        subtitle: L10n.t("Pick a built-in accent color or customize your own from the palette.")
+      ) {
+        VStack(alignment: .leading, spacing: 14) {
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            ForEach(ThemeAccentPreset.builtInPresets) { preset in
+              let isSelected = selectedAccentPreset == preset
+              let rgb = preset.defaultRGB
+              Button {
+                accentPresetRaw = preset.rawValue
+              } label: {
+                VStack(spacing: 6) {
                   Circle()
-                    .fill(
-                      LinearGradient(
-                        colors: [rgb.color, rgb.color.opacity(0.76)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                      )
+                    .fill(rgb.color)
+                    .frame(width: 30, height: 30)
+                    .overlay(
+                      Circle().strokeBorder(isSelected ? rgb.color : .clear, lineWidth: 2).padding(-3)
                     )
-                    .frame(width: 34, height: 34)
-                    .shadow(color: rgb.color.opacity(isSelected ? 0.48 : 0.20), radius: isSelected ? 8 : 3, y: 2)
-
-                  if isSelected {
-                    Image(systemName: "checkmark")
-                      .font(.system(size: 13, weight: .bold))
-                      .foregroundStyle(rgb.luminance > 0.65 ? Color.black.opacity(0.8) : .white)
-                  }
+                  Text(preset.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(TheaterTheme.textSecondary)
+                    .lineLimit(1)
                 }
-                .padding(3)
-                .overlay(
-                  Circle()
-                    .strokeBorder(isSelected ? rgb.color : .clear, lineWidth: 2)
-                )
-
-                Text(preset.displayName)
-                  .font(.system(size: 11.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                  .foregroundStyle(isSelected ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
-                  .lineLimit(1)
+                .padding(.vertical, 6)
               }
-              .padding(.vertical, 8)
-              .padding(.horizontal, 6)
-              .frame(maxWidth: .infinity)
-              .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                  .fill(isSelected ? rgb.color.opacity(0.11) : TheaterTheme.surfacePlaceholder)
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                      .strokeBorder(isSelected ? rgb.color.opacity(0.55) : TheaterTheme.borderSubtle, lineWidth: 0.9)
-                  )
-              )
-              .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+          }
+
+          HStack {
+            Text(L10n.t("Custom Color"))
+              .font(.callout.weight(.medium))
+            Spacer()
+            ColorPicker("", selection: customColorBinding, supportsOpacity: false)
+              .labelsHidden()
           }
         }
-
-        Divider().overlay(TheaterTheme.borderSubtle)
-
-        // 调色板自取主题色
-        HStack(spacing: 12) {
-          ZStack {
-            Circle()
-              .fill(
-                AngularGradient(
-                  colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red],
-                  center: .center
-                )
-              )
-              .frame(width: 30, height: 30)
-            Circle()
-              .fill(resolvedAccentRGB.color)
-              .frame(width: 18, height: 18)
-              .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
-          }
-
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              Text(L10n.t("Custom Color"))
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              if selectedAccentPreset == .custom {
-                CinemaSpecBadge(text: resolvedAccentRGB.hexString, tint: theaterAccent)
-              }
-            }
-            Text(L10n.t("Choose any color from the system color palette"))
-              .font(.caption)
-              .foregroundStyle(TheaterTheme.textSecondary)
-          }
-
-          Spacer()
-
-          ColorPicker("", selection: customColorBinding, supportsOpacity: false)
-            .labelsHidden()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(selectedAccentPreset == .custom ? theaterAccent.opacity(0.11) : TheaterTheme.surfacePlaceholder)
-            .overlay(
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                  selectedAccentPreset == .custom ? theaterAccent.opacity(0.55) : TheaterTheme.borderSubtle,
-                  lineWidth: 0.9
-                )
-            )
-        )
       }
     }
   }
 
-  @ViewBuilder
-  private func appearancePreviewCard(for mode: AppearanceMode) -> some View {
-    switch mode {
-    case .auto:
-      HStack(spacing: 0) {
-        previewHalf(isDark: false)
-        previewHalf(isDark: true)
-      }
-    case .light:
-      previewHalf(isDark: false)
-    case .dark:
-      previewHalf(isDark: true)
-    }
-  }
-
-  private func previewHalf(isDark: Bool) -> some View {
-    let bg = isDark ? Color(red: 0.08, green: 0.09, blue: 0.14) : Color(red: 0.95, green: 0.96, blue: 0.99)
-    let card = isDark ? Color.white.opacity(0.14) : Color.white
-    let line = isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.28)
-    return ZStack(alignment: .topLeading) {
-      bg
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 4) {
-          Circle().fill(theaterAccent).frame(width: 6, height: 6)
-          Capsule().fill(line).frame(width: 28, height: 4)
-        }
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-          .fill(card)
-          .frame(height: 22)
-        HStack(spacing: 5) {
-          RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 18)
-          RoundedRectangle(cornerRadius: 3, style: .continuous).fill(card).frame(height: 18)
-        }
-      }
-      .padding(8)
-    }
-  }
-
-  private var languageSection: some View {
-    settingsCard(
+  private var iosLanguageSection: some View {
+    iosSettingsCard(
       title: L10n.t("App Language"),
       subtitle: L10n.t("Changes take effect immediately across the interface and movie catalog.")
     ) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack {
-          Text(L10n.t("Current Effective Language"))
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(TheaterTheme.textSecondary)
-          Spacer()
-          CinemaSpecBadge(
-            text: L10n.currentLanguage.displayName,
-            tint: theaterAccent
-          )
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(TheaterTheme.surfacePlaceholder, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-        // 跟随系统选项
-        languageRow(for: .system)
-
-        Divider().overlay(TheaterTheme.borderSubtle)
-
-        // 11 种语言网格 / 列表
-        let columns: [GridItem] = {
-          #if os(macOS)
-          [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-          #else
-          [GridItem(.flexible())]
-          #endif
-        }()
-        LazyVGrid(columns: columns, spacing: 10) {
-          ForEach(AppLanguage.concreteLanguages) { lang in
-            languageRow(for: lang)
+      VStack(spacing: 8) {
+        ForEach([AppLanguage.system] + AppLanguage.concreteLanguages) { lang in
+          let isSelected = selectedLanguage == lang
+          Button {
+            appLanguageRaw = lang.rawValue
+            L10n.syncSystemLanguagePreference(for: lang)
+          } label: {
+            HStack {
+              Text(lang.displayName)
+                .foregroundStyle(TheaterTheme.textPrimary)
+              Spacer()
+              if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                  .foregroundStyle(theaterAccent)
+              }
+            }
+            .padding(10)
+            .background(
+              RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? theaterAccent.opacity(0.12) : TheaterTheme.surfacePlaceholder)
+            )
           }
+          .buttonStyle(.plain)
         }
       }
     }
   }
 
-  private func languageRow(for lang: AppLanguage) -> some View {
-    let isSelected = selectedLanguage == lang
-    return Button {
-      appLanguageRaw = lang.rawValue
-      L10n.syncSystemLanguagePreference(for: lang)
-    } label: {
-      HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(lang.displayName)
-            .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
-            .foregroundStyle(TheaterTheme.textPrimary)
-          if lang != .system {
-            Text(lang.localizedName)
-              .font(.caption2)
-              .foregroundStyle(TheaterTheme.textTertiary)
-          } else {
-            Text(L10n.t("Matches your system setting"))
-              .font(.caption2)
-              .foregroundStyle(TheaterTheme.textTertiary)
-          }
-        }
-        Spacer()
-        if isSelected {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 16))
-            .foregroundStyle(theaterAccent)
-        }
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .fill(isSelected ? theaterAccent.opacity(0.12) : TheaterTheme.surfacePlaceholder)
-          .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-              .strokeBorder(isSelected ? theaterAccent.opacity(0.55) : TheaterTheme.borderSubtle, lineWidth: 0.9)
-          )
-      )
-      .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-    }
-    .buttonStyle(.plain)
-  }
-
-  private var selectedSubtitleFontSize: SubtitleFontSizeOption {
-    SubtitleFontSizeOption(rawValue: subtitleFontSizeRaw) ?? .medium
-  }
-
-  private var playbackSection: some View {
+  private var iosPlaybackSection: some View {
     VStack(spacing: 16) {
-      settingsCard(
+      iosSettingsCard(
         title: L10n.t("Playback Controls"),
         subtitle: L10n.t("Configure seek step intervals and episode auto-play behavior.")
       ) {
-        VStack(alignment: .leading, spacing: 16) {
-          VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("Skip Step"))
-              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-              .foregroundStyle(TheaterTheme.textPrimary)
-
-            HStack(spacing: 8) {
-              ForEach([5.0, 10.0, 15.0, 30.0], id: \.self) { seconds in
-                let active = abs(skipIntervalSeconds - seconds) < 0.1
-                Button {
-                  skipIntervalSeconds = seconds
-                } label: {
-                  Text(skipStepLabel(for: seconds))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(
-                      Capsule()
-                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
-                        .overlay(
-                          Capsule()
-                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 14) {
+          HStack(spacing: 8) {
+            ForEach([5.0, 10.0, 15.0, 30.0], id: \.self) { seconds in
+              let active = abs(skipIntervalSeconds - seconds) < 0.1
+              Button {
+                skipIntervalSeconds = seconds
+              } label: {
+                Text(skipStepLabel(for: seconds))
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                  .padding(.horizontal, 12)
+                  .padding(.vertical, 7)
+                  .background(Capsule().fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder))
               }
+              .buttonStyle(.plain)
             }
           }
 
-          Divider().overlay(TheaterTheme.borderSubtle)
-
-          Toggle(isOn: $autoPlayNextEpisode) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(L10n.t("Auto-Play Next Episode"))
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Text(L10n.t("Automatically count down and play the next episode near the end."))
-                .font(.caption)
-                .foregroundStyle(TheaterTheme.textSecondary)
-            }
-          }
-          .tint(theaterAccent)
+          Toggle(L10n.t("Auto-Play Next Episode"), isOn: $autoPlayNextEpisode)
+            .tint(theaterAccent)
         }
       }
 
-      settingsCard(
+      iosSettingsCard(
         title: L10n.t("Subtitle Appearance"),
         subtitle: L10n.t("Customize text size and backdrop contrast for overlay subtitles.")
       ) {
-        VStack(alignment: .leading, spacing: 16) {
-          VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("Font Size"))
-              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-              .foregroundStyle(TheaterTheme.textPrimary)
-
-            HStack(spacing: 8) {
-              ForEach(SubtitleFontSizeOption.allCases) { option in
-                let active = selectedSubtitleFontSize == option
-                Button {
-                  subtitleFontSizeRaw = option.rawValue
-                } label: {
-                  Text(option.displayName)
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(
-                      Capsule()
-                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
-                        .overlay(
-                          Capsule()
-                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 14) {
+          HStack(spacing: 8) {
+            ForEach(SubtitleFontSizeOption.allCases) { option in
+              let active = selectedSubtitleFontSize == option
+              Button {
+                subtitleFontSizeRaw = option.rawValue
+              } label: {
+                Text(option.displayName)
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 6)
+                  .background(Capsule().fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder))
               }
-            }
-          }
-
-          Divider().overlay(TheaterTheme.borderSubtle)
-
-          VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("Subtitle Backdrop"))
-              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-              .foregroundStyle(TheaterTheme.textPrimary)
-
-            HStack(spacing: 8) {
-              ForEach(
-                [
-                  (L10n.t("None"), 0.0),
-                  (L10n.t("Light"), 0.35),
-                  (L10n.t("Standard"), 0.62),
-                ],
-                id: \.1
-              ) { label, opacity in
-                let active = abs(subtitleBackgroundOpacity - opacity) < 0.05
-                Button {
-                  subtitleBackgroundOpacity = opacity
-                } label: {
-                  Text(label)
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(
-                      Capsule()
-                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
-                        .overlay(
-                          Capsule()
-                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
-              }
+              .buttonStyle(.plain)
             }
           }
         }
@@ -715,69 +749,38 @@ struct SettingsWindowView: View {
     }
   }
 
-  private var networkCacheSection: some View {
+  private var iosNetworkCacheSection: some View {
     VStack(spacing: 16) {
-      settingsCard(title: L10n.t("Catalog Relay"), subtitle: nil) {
-        VStack(alignment: .leading, spacing: 12) {
-          infoRow(label: L10n.t("Endpoint"), value: container.relayConfiguration.baseURL.absoluteString)
-          Divider().overlay(TheaterTheme.borderSubtle)
-          infoRow(label: L10n.t("Key ID"), value: container.relayConfiguration.signingKeyID)
-          Divider().overlay(TheaterTheme.borderSubtle)
-          HStack {
-            Text(L10n.t("Signing Secret"))
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(TheaterTheme.textSecondary)
-            Spacer()
-            CinemaSpecBadge(
-              text: container.relayConfiguration.isConfigured ? L10n.t("Configured") : L10n.t("Missing"),
-              tint: container.relayConfiguration.isConfigured ? TheaterTheme.successGreen : TheaterTheme.hdrAmber
-            )
+      iosSettingsCard(title: L10n.t("Catalog Relay"), subtitle: nil) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(container.relayConfiguration.baseURL.absoluteString)
+            .font(.caption.monospaced())
+            .foregroundStyle(TheaterTheme.textSecondary)
+          Button(L10n.t("Check Relay Health")) {
+            Task { await checkRelayHealth() }
           }
-
-          HStack(spacing: 12) {
-            Button(L10n.t("Check Relay Health")) {
-              Task { await checkRelayHealth() }
-            }
-            .buttonStyle(CinemaGlassButtonStyle(compact: true))
-            .disabled(isCheckingHealth)
-
-            if let relayHealthStatus {
-              Text(relayHealthStatus)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(relayHealthOK ? TheaterTheme.successGreen : .red)
-                .textSelection(.enabled)
-            }
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          if let relayHealthStatus {
+            Text(relayHealthStatus)
+              .font(.caption)
+              .foregroundStyle(relayHealthOK ? TheaterTheme.successGreen : .red)
           }
-          .padding(.top, 4)
         }
       }
 
-      settingsCard(
-        title: L10n.t("Catalog & Image Cache"),
-        subtitle: L10n.t("Posters and catalog JSON cached locally on disk (auto-managed up to 2 GB LRU).")
-      ) {
-        VStack(alignment: .leading, spacing: 12) {
-          infoRow(
-            label: L10n.t("Disk Cache Usage"),
-            value: diskCacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
-          )
-
-          HStack(spacing: 12) {
-            Button(L10n.t("Clear Cache")) {
-              Task {
-                await container.clearAllDiskCaches()
-                diskCacheSizeBytes = await container.totalDiskCacheBytes()
-                cacheClearedNotice = true
-              }
-            }
-            .buttonStyle(CinemaGlassButtonStyle(compact: true))
-
-            if cacheClearedNotice {
-              Label(L10n.t("Cache cleared"), systemImage: "checkmark.circle.fill")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(TheaterTheme.successGreen)
+      iosSettingsCard(title: L10n.t("Catalog & Image Cache"), subtitle: nil) {
+        HStack {
+          Text(diskCacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+            .font(.callout.monospacedDigit())
+          Spacer()
+          Button(L10n.t("Clear Cache")) {
+            Task {
+              await container.clearAllDiskCaches()
+              diskCacheSizeBytes = await container.totalDiskCacheBytes()
+              cacheClearedNotice = true
             }
           }
+          .buttonStyle(CinemaGlassButtonStyle(compact: true))
         }
         .task {
           diskCacheSizeBytes = await container.totalDiskCacheBytes()
@@ -786,72 +789,21 @@ struct SettingsWindowView: View {
     }
   }
 
-  private var aboutSection: some View {
-    VStack(spacing: 16) {
-      settingsCard(title: "OlyTheater", subtitle: nil) {
-        VStack(alignment: .leading, spacing: 14) {
-          HStack(spacing: 14) {
-            ZStack {
-              RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(
-                  LinearGradient(
-                    colors: [theaterAccent, TheaterTheme.dolbyPurple],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                  )
-                )
-                .frame(width: 52, height: 52)
-              Image(systemName: "play.tv.fill")
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-              Text("OlyTheater")
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Text(L10n.t("Cinema Hub"))
-                .font(.callout)
-                .foregroundStyle(TheaterTheme.textSecondary)
-            }
-            Spacer()
-            CinemaSpecBadge(text: appVersionString, tint: theaterAccent)
-          }
-
-          Divider().overlay(TheaterTheme.borderSubtle)
-
-          HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "lock.shield.fill")
-              .foregroundStyle(TheaterTheme.successGreen)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(L10n.t("Security & Privacy"))
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Text(L10n.t("Server credentials are encrypted locally with AES-256-GCM inside the app sandbox."))
-                .font(.caption)
-                .foregroundStyle(TheaterTheme.textSecondary)
-            }
-          }
-
-          Divider().overlay(TheaterTheme.borderSubtle)
-
-          Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
-            .font(.caption)
-            .foregroundStyle(TheaterTheme.textTertiary)
-        }
-      }
+  private var iosAboutSection: some View {
+    iosSettingsCard(title: "OlyTheater", subtitle: appVersionString) {
+      Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
+        .font(.caption)
+        .foregroundStyle(TheaterTheme.textTertiary)
     }
   }
 
-  // MARK: - Helpers
-
-  private func settingsCard<Content: View>(
+  private func iosSettingsCard<Content: View>(
     title: String,
     subtitle: String?,
     @ViewBuilder content: () -> Content
   ) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
         Text(title)
           .font(.system(size: 16, weight: .bold, design: .rounded))
           .foregroundStyle(TheaterTheme.textPrimary)
@@ -863,25 +815,14 @@ struct SettingsWindowView: View {
       }
       content()
     }
-    .padding(18)
+    .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9))
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
   }
+  #endif
 
-  private func infoRow(label: String, value: String) -> some View {
-    HStack {
-      Text(label)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(TheaterTheme.textSecondary)
-      Spacer()
-      Text(value)
-        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-        .foregroundStyle(TheaterTheme.textPrimary)
-        .textSelection(.enabled)
-        .lineLimit(1)
-    }
-  }
+  // MARK: - Helpers
 
   private func summaryValue(for category: SettingsCategory) -> String {
     switch category {
@@ -895,14 +836,6 @@ struct SettingsWindowView: View {
       container.relayConfiguration.isConfigured ? L10n.t("Configured") : L10n.t("Missing")
     case .about:
       appVersionString
-    }
-  }
-
-  private func appearanceSubtitle(for mode: AppearanceMode) -> String {
-    switch mode {
-    case .auto: L10n.t("Matches your system setting")
-    case .light: L10n.t("Bright, crisp interface")
-    case .dark: L10n.t("Deep cinema atmosphere")
     }
   }
 

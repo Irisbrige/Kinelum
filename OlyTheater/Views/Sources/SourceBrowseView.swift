@@ -33,15 +33,23 @@ struct SourceBrowseView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
-  private var libraryColumns: [GridItem] {
+  private var cardWidth: CGFloat {
     #if os(iOS)
-    [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14)]
+    112
     #else
-    [GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 16)]
+    178
+    #endif
+  }
+
+  private var columns: [GridItem] {
+    #if os(iOS)
+    [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
+    #else
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -52,7 +60,18 @@ struct SourceBrowseView: View {
       TheaterCanvasBackground()
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 28) {
+          #if os(macOS)
+          MacGalleryPageHeader(
+            title: parentID == nil ? source.displayName : navigationTitleText,
+            subtitle: items.isEmpty
+              ? nil
+              : (parentID == nil
+                  ? L10n.format("%lld libraries", items.count)
+                  : L10n.format("%lld items", items.count))
+          )
+          #endif
+
           if isLoading && items.isEmpty {
             ProgressView(L10n.t("Loading library items..."))
               .foregroundStyle(TheaterTheme.textSecondary)
@@ -68,32 +87,38 @@ struct SourceBrowseView: View {
               description: Text(L10n.t("No items found in this location."))
             )
             .frame(maxWidth: .infinity, minHeight: 300)
-          } else if parentID == nil {
-            CinemaSectionHeader(
-              title: source.displayName,
-              subtitle: L10n.format("%lld libraries", items.count)
-            )
-
-            LazyVGrid(columns: libraryColumns, spacing: 14) {
-              ForEach(items) { item in
-                libraryCard(item)
-              }
-            }
           } else {
+            #if !os(macOS)
             CinemaSectionHeader(
-              title: navigationTitleText,
-              subtitle: L10n.format("%lld items", items.count)
+              title: parentID == nil ? source.displayName : navigationTitleText,
+              subtitle: parentID == nil
+                ? L10n.format("%lld libraries", items.count)
+                : L10n.format("%lld items", items.count)
             )
+            #endif
 
-            VStack(spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 28) {
               ForEach(items) { item in
-                browseRow(item)
+                Button {
+                  handlePrimaryTap(item)
+                } label: {
+                  SourceBrowseCardView(item: item, width: cardWidth)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                  contextMenuItems(for: item)
+                }
               }
             }
           }
         }
         .padding(.horizontal, horizontalPadding)
+        #if os(macOS)
+        .padding(.top, 26)
+        .padding(.bottom, 48)
+        #else
         .padding(.vertical, 20)
+        #endif
       }
       .refreshable {
         await loadItems()
@@ -124,179 +149,59 @@ struct SourceBrowseView: View {
     #endif
   }
 
-  private func libraryCard(_ item: SourceBrowseItem) -> some View {
-    Button {
-      onOpenContainer(item)
-    } label: {
-      VStack(alignment: .leading, spacing: 10) {
-        ZStack(alignment: .bottomLeading) {
-          SourceItemImageView(
-            url: item.imageURL,
-            headers: item.imageHeaders,
-            placeholderSymbol: "folder.fill"
-          )
-          .frame(height: 112)
-
-          LinearGradient(
-            colors: [.clear, .black.opacity(0.75)],
-            startPoint: .top,
-            endPoint: .bottom
-          )
-
-          HStack {
-            Text(item.title)
-              .font(.system(size: 15, weight: .bold, design: .rounded))
-              .foregroundStyle(.white)
-              .lineLimit(1)
-            Spacer()
-            Image(systemName: "chevron.right")
-              .font(.caption.weight(.bold))
-              .foregroundStyle(.white.opacity(0.8))
-          }
-          .padding(12)
-        }
-        .frame(height: 112)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9)
-        )
-      }
-    }
-    .buttonStyle(.plain)
-  }
-
-  private func browseRow(_ item: SourceBrowseItem) -> some View {
-    HStack(spacing: 14) {
+  @ViewBuilder
+  private func contextMenuItems(for item: SourceBrowseItem) -> some View {
+    if item.isPlayable {
       Button {
-        handlePrimaryTap(item)
+        launchDirectPlayback(for: item)
       } label: {
-        HStack(spacing: 14) {
-          SourceItemImageView(
-            url: item.imageURL,
-            headers: item.imageHeaders,
-            placeholderSymbol: iconName(for: item.kind)
-          )
-          .frame(width: 62, height: item.kind == .episode || item.kind == .video ? 44 : 84)
-          .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
-
-          VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-              Text(item.title)
-                .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary)
-                .lineLimit(2)
-
-              if item.canonicalID != nil {
-                CinemaSpecBadge(text: "TMDB", tint: theaterAccent)
-              }
-            }
-
-            HStack(spacing: 8) {
-              if let subtitle = item.subtitle {
-                Text(subtitle)
-                  .font(.caption)
-                  .foregroundStyle(TheaterTheme.textSecondary)
-              }
-              if let stream = item.streams.first {
-                if let res = stream.resolutionBadge {
-                  CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : TheaterTheme.textSecondary)
-                }
-                if let hdr = stream.hdrFormat {
-                  CinemaSpecBadge(text: hdr, tint: TheaterTheme.dolbyPurple)
-                }
-                if let codec = stream.videoCodec {
-                  CinemaSpecBadge(text: codec, tint: TheaterTheme.textSecondary)
-                }
-              }
-            }
-
-            if let overview = item.overview {
-              Text(overview)
-                .font(.caption)
-                .foregroundStyle(TheaterTheme.textTertiary)
-                .lineLimit(2)
-            }
-          }
-
-          Spacer(minLength: 8)
-
-          if item.isContainer {
-            Image(systemName: "chevron.right")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(TheaterTheme.textTertiary)
-          }
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-
-      if item.isPlayable {
-        Button {
-          launchDirectPlayback(for: item)
-        } label: {
-          Label(L10n.t("Play"), systemImage: "play.fill")
-        }
-        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+        Label(L10n.t("Play from This Source"), systemImage: "play.fill")
       }
     }
-    .padding(12)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
-    .contextMenu {
-      if item.isPlayable {
-        Button {
-          launchDirectPlayback(for: item)
-        } label: {
-          Label(L10n.t("Play from This Source"), systemImage: "play.fill")
-        }
+    if let canonicalID = item.canonicalID {
+      Button {
+        onSelectMedia(canonicalID)
+      } label: {
+        Label(L10n.t("View Details"), systemImage: "info.circle")
       }
-      if let canonicalID = item.canonicalID {
-        Button {
-          onSelectMedia(canonicalID)
-        } label: {
-          Label(L10n.t("View Details"), systemImage: "info.circle")
-        }
-      }
-      if item.isContainer {
-        Button {
-          onOpenContainer(item)
-        } label: {
-          Label(L10n.t("Open Folder"), systemImage: "folder")
-        }
+    }
+    if item.isContainer {
+      Button {
+        onOpenContainer(item)
+      } label: {
+        Label(L10n.t("Open Folder"), systemImage: "folder")
       }
     }
   }
 
   private var unauthorizedView: some View {
-    VStack(spacing: 14) {
-      Image(systemName: "lock.trianglebadge.exclamationmark.fill")
-        .font(.system(size: 38))
+    VStack(spacing: 12) {
+      Image(systemName: "lock")
+        .font(.system(size: 28, weight: .light))
         .foregroundStyle(.red)
       Text(L10n.t("Authentication expired (401)"))
-        .font(.headline)
+        .font(.system(size: 15, weight: .medium))
         .foregroundStyle(TheaterTheme.textPrimary)
       Text(L10n.t("Sign in again to continue browsing this source."))
-        .font(.callout)
+        .font(.system(size: 13))
         .foregroundStyle(TheaterTheme.textSecondary)
       Button(L10n.t("Re-Login")) {
         reauthMode = .edit(source, focusReauth: true)
       }
       .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
     }
-    .frame(maxWidth: .infinity, minHeight: 300)
+    .frame(maxWidth: .infinity, minHeight: 280)
     .padding(24)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .gallerySculptedSurface(cornerRadius: 16)
   }
 
   private func errorView(_ message: String) -> some View {
     VStack(spacing: 12) {
       Image(systemName: "exclamationmark.triangle")
-        .font(.largeTitle)
+        .font(.system(size: 28, weight: .light))
         .foregroundStyle(TheaterTheme.hdrAmber)
       Text(message)
-        .font(.callout)
+        .font(.system(size: 13))
         .foregroundStyle(TheaterTheme.textSecondary)
         .multilineTextAlignment(.center)
         .textSelection(.enabled)
@@ -332,15 +237,6 @@ struct SourceBrowseView: View {
     #endif
   }
 
-  private func iconName(for kind: SourceBrowseItemKind) -> String {
-    switch kind {
-    case .library, .folder: "folder.fill"
-    case .movie: "film"
-    case .series, .season: "tv"
-    case .episode, .video: "play.rectangle.fill"
-    }
-  }
-
   private func loadItems() async {
     isLoading = true
     isUnauthorized = false
@@ -362,6 +258,227 @@ struct SourceBrowseView: View {
       errorMessage = error.localizedDescription
     }
   }
+}
+
+/// 与「静谧画廊」电影/剧集海报卡保持一致的播放源直览卡片
+private struct SourceBrowseCardView: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let item: SourceBrowseItem
+  let width: CGFloat
+
+  @State private var isHovering = false
+
+  private var isLandscape: Bool {
+    item.kind == .episode || item.kind == .video
+  }
+
+  private var imageHeight: CGFloat {
+    isLandscape ? width * 9.0 / 16.0 : width * 1.5
+  }
+
+  private var placeholderSymbol: String {
+    switch item.kind {
+    case .library, .folder: "folder"
+    case .movie: "film"
+    case .series, .season: "tv"
+    case .episode, .video: "play.rectangle"
+    }
+  }
+
+  private var metadataText: String? {
+    switch item.kind {
+    case .library:
+      if let subtitle = item.subtitle, let count = Int(subtitle) {
+        return L10n.format("%lld items", count)
+      }
+      return item.subtitle
+    case .movie, .series, .season:
+      if let year = item.year { return String(year) }
+      return item.subtitle
+    case .episode, .video, .folder:
+      return item.subtitle ?? item.year.map { String($0) }
+    }
+  }
+
+  private var resolutionBadge: String? {
+    item.streams.first?.resolutionBadge
+  }
+
+  var body: some View {
+    #if os(macOS)
+    macCard
+    #else
+    iosCard
+    #endif
+  }
+
+  #if os(macOS)
+  private var macCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      SourceItemImageView(
+        url: item.imageURL,
+        headers: item.imageHeaders,
+        placeholderSymbol: placeholderSymbol
+      )
+      .frame(width: width, height: imageHeight)
+      .brightness(isHovering ? 0.03 : 0)
+      .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(
+            colorScheme == .dark
+              ? Color.white.opacity(isHovering ? 0.22 : 0.08)
+              : Color.black.opacity(isHovering ? 0.10 : 0.045),
+            lineWidth: 0.6
+          )
+      )
+      .shadow(
+        color: isHovering ? TheaterTheme.hoverShadowColor : TheaterTheme.shadowColor,
+        radius: isHovering ? 22 : 12,
+        y: isHovering ? 12 : 6
+      )
+      .offset(y: isHovering ? -4 : 0)
+      .animation(.easeOut(duration: 0.24), value: isHovering)
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(item.title)
+          .font(.system(size: 13.5, weight: .medium))
+          .foregroundStyle(TheaterTheme.textPrimary)
+          .lineLimit(1)
+
+        HStack(spacing: 5) {
+          if item.isPlayable {
+            Circle()
+              .fill(TheaterTheme.successGreen)
+              .frame(width: 5, height: 5)
+          }
+
+          if let metadataText {
+            Text(metadataText)
+              .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+              .lineLimit(1)
+          }
+
+          if metadataText != nil, resolutionBadge != nil {
+            Text("·")
+              .font(.system(size: 11.5))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          if let resolutionBadge {
+            Text(resolutionBadge)
+              .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          Spacer(minLength: 0)
+        }
+      }
+      .padding(.horizontal, 1)
+    }
+    .frame(width: width, alignment: .leading)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      isHovering = hovering
+    }
+  }
+  #endif
+
+  #if !os(macOS)
+  private var iosCard: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ZStack(alignment: .bottomLeading) {
+        SourceItemImageView(
+          url: item.imageURL,
+          headers: item.imageHeaders,
+          placeholderSymbol: placeholderSymbol
+        )
+        .frame(width: width, height: imageHeight)
+
+        LinearGradient(
+          colors: [.clear, .clear, .black.opacity(0.65)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+
+        VStack {
+          HStack {
+            if item.isPlayable {
+              HStack(spacing: 3) {
+                Circle()
+                  .fill(TheaterTheme.successGreen)
+                  .frame(width: 6, height: 6)
+                Text(L10n.t("Playable"))
+                  .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                  .foregroundStyle(.white)
+              }
+              .padding(.horizontal, 6.5)
+              .padding(.vertical, 3)
+              .background(.black.opacity(0.62), in: Capsule())
+              .overlay(Capsule().strokeBorder(TheaterTheme.successGreen.opacity(0.55), lineWidth: 0.7))
+              .padding(7)
+            }
+            Spacer()
+          }
+          Spacer()
+        }
+
+        HStack(spacing: 4) {
+          if let kindBadge {
+            Text(kindBadge)
+              .font(.system(size: 9, weight: .bold, design: .rounded))
+              .tracking(0.5)
+              .foregroundStyle(.white.opacity(0.92))
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2.5)
+              .background(.black.opacity(0.58), in: Capsule())
+              .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
+          }
+          Spacer(minLength: 4)
+          if item.isContainer {
+            Image(systemName: "chevron.right")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(.white.opacity(0.92))
+              .padding(4)
+              .background(.black.opacity(0.55), in: Circle())
+          }
+        }
+        .padding(7)
+      }
+      .frame(width: width, height: imageHeight)
+      .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8)
+      )
+      .shadow(color: TheaterTheme.shadowColor, radius: 8, y: 4)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(item.title)
+          .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(TheaterTheme.textPrimary)
+          .lineLimit(1)
+
+        if let metadataText {
+          Text(metadataText)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(TheaterTheme.textTertiary)
+            .lineLimit(1)
+        }
+      }
+    }
+    .frame(width: width, alignment: .leading)
+  }
+
+  private var kindBadge: String? {
+    switch item.kind {
+    case .movie: L10n.t("MOVIE")
+    case .series: L10n.t("SERIES")
+    default: nil
+    }
+  }
+  #endif
 }
 
 extension PlaybackLaunchRequest {

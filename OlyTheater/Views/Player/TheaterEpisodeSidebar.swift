@@ -23,7 +23,7 @@ struct TheaterEpisodeSidebar: View {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
             Text(L10n.t("Episodes"))
-              .font(.system(size: 16, weight: .bold, design: .rounded))
+              .font(.system(size: 16, weight: .bold, design: TheaterTheme.fontDesign))
               .foregroundStyle(.white)
             if let s = session.displayedSeasonNumber ?? session.currentSeasonNumber {
               Text(L10n.format("Season %lld · %lld episodes", s, session.displayedSeasonEpisodes.count))
@@ -55,7 +55,7 @@ struct TheaterEpisodeSidebar: View {
                   Task { await session.switchDisplayedSeason(to: season.seasonNumber) }
                 } label: {
                   Text(season.name)
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11.5, weight: .semibold, design: TheaterTheme.fontDesign))
                     .foregroundStyle(isSelected ? .white : .white.opacity(0.72))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -108,7 +108,7 @@ struct TheaterEpisodeSidebar: View {
                       VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                           Text("E\(ep.episodeNumber)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 11, weight: .bold, design: TheaterTheme.fontDesign).monospacedDigit())
                             .foregroundStyle(isCurrent ? theaterAccent : .white.opacity(0.65))
                           if let runtime = ep.runtimeMinutes, runtime > 0 {
                             Text("· \(runtime)m")
@@ -117,7 +117,7 @@ struct TheaterEpisodeSidebar: View {
                           }
                         }
                         Text(ep.name)
-                          .font(.system(size: 13, weight: .semibold, design: .rounded))
+                          .font(.system(size: 13, weight: .semibold, design: TheaterTheme.fontDesign))
                           .foregroundStyle(.white)
                           .lineLimit(2)
                           .multilineTextAlignment(.leading)

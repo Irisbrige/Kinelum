@@ -33,6 +33,7 @@ struct MediaDetailView: View {
   @State private var reauthSourceMode: EmbySourceEditorSheet.Mode?
   @State private var isResolvingQuickEpisode = false
   @State private var quickPlayAlertMessage: String?
+  @State private var showingHeroSourcePopover = false
   #if os(iOS)
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
@@ -55,7 +56,7 @@ struct MediaDetailView: View {
     #if os(iOS)
     horizontalSizeClass == .compact ? 540 : 520
     #else
-    520
+    450
     #endif
   }
 
@@ -71,7 +72,7 @@ struct MediaDetailView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
@@ -83,67 +84,18 @@ struct MediaDetailView: View {
 
       ScrollView {
         if let detail {
-          VStack(alignment: .leading, spacing: 28) {
+          VStack(alignment: .leading, spacing: 32) {
             heroHeader(detail)
 
-            VStack(alignment: .leading, spacing: 28) {
-              if let quickPlayAlertMessage {
-                HStack(spacing: 8) {
-                  Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(TheaterTheme.hdrAmber)
-                  Text(quickPlayAlertMessage)
-                    .font(.caption)
-                    .foregroundStyle(TheaterTheme.textPrimary)
-                  Spacer()
-                }
-                .padding(12)
-                .background(TheaterTheme.hdrAmber.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-              }
-
-              if detail.canonicalID.kind == .movie {
-                SourcePickerSection(
-                  snapshot: movieSourceSnapshot,
-                  sourceNames: sourceNames,
-                  preferredSourceID: preferredSourceID,
-                  onPlayStream: { launchMoviePlayback($0, detail: detail) },
-                  onTogglePreferredSource: { togglePreferredSource($0, detail: detail) },
-                  onRefresh: { Task { await resolveMovieSources(for: detail, forceRefresh: true) } },
-                  onReauthenticateSource: { openReauthSheet(for: $0) }
-                )
-              }
-
-              if !detail.directorsOrCreators.isEmpty {
-                directorsOrCreatorsSection(detail)
-              }
-
-              if let overview = detail.overview {
-                VStack(alignment: .leading, spacing: 10) {
-                  CinemaSectionHeader(title: L10n.t("Synopsis"))
-                  Text(overview)
-                    .font(.system(size: 14.5))
-                    .lineSpacing(4)
-                    .foregroundStyle(TheaterTheme.textSecondary)
-                }
-              }
-
-              if let collection = detail.collection, onSelectCollection != nil {
-                collectionBannerCard(collection)
-              }
-
-              if detail.canonicalID.kind == .tv, !detail.seasons.isEmpty {
-                seasonsSection(detail)
-              }
-
-              if !detail.cast.isEmpty {
-                castSection(detail.cast)
-              }
-
-              if !detail.recommendations.isEmpty {
-                recommendationsSection(detail.recommendations)
-              }
-            }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.bottom, 40)
+            #if os(macOS)
+            macDetailBody(detail)
+              .padding(.horizontal, horizontalPadding)
+              .padding(.bottom, 56)
+            #else
+            iosDetailBody(detail)
+              .padding(.horizontal, horizontalPadding)
+              .padding(.bottom, 40)
+            #endif
           }
         } else if isLoading {
           VStack(spacing: 12) {
@@ -183,7 +135,6 @@ struct MediaDetailView: View {
     .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
     #else
     .navigationTitle(detail?.title ?? "")
-    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     #endif
     .task(id: "\(mediaID.storageKey)-\(appLanguageRaw)") {
       await loadDetail()
@@ -231,10 +182,10 @@ struct MediaDetailView: View {
               },
               onReauthenticateSource: { openReauthSheet(for: $0) }
             )
-            .padding(20)
+            .padding(24)
           }
         }
-        .navigationTitle("S\(episode.seasonNumber)·E\(episode.episodeNumber) \(episode.name)")
+        .navigationTitle("S\(episode.seasonNumber) · E\(episode.episodeNumber) \(episode.name)")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -246,7 +197,7 @@ struct MediaDetailView: View {
       }
       .preferredColorScheme(appearanceMode.preferredColorScheme)
       #if os(macOS)
-      .frame(minWidth: 540, minHeight: 400)
+      .frame(minWidth: 520, minHeight: 380)
       #endif
     }
     .sheet(item: $reauthSourceMode) { mode in
@@ -278,6 +229,243 @@ struct MediaDetailView: View {
     #endif
   }
 
+  // MARK: - macOS Desktop 2-Column Editorial Layout
+
+  #if os(macOS)
+  private func macDetailBody(_ detail: MediaDetail) -> some View {
+    HStack(alignment: .top, spacing: 52) {
+      // 主内容列（片源 / 分集 / 合理阅读列宽简介 / 演职员 / 推荐）
+      VStack(alignment: .leading, spacing: 38) {
+        if let quickPlayAlertMessage {
+          HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+              .foregroundStyle(TheaterTheme.hdrAmber)
+            Text(quickPlayAlertMessage)
+              .font(.system(size: 12.5))
+              .foregroundStyle(TheaterTheme.textPrimary)
+            Spacer()
+          }
+          .padding(14)
+          .gallerySculptedSurface(cornerRadius: 12)
+        }
+
+        if detail.canonicalID.kind == .movie {
+          SourcePickerSection(
+            snapshot: movieSourceSnapshot,
+            sourceNames: sourceNames,
+            preferredSourceID: preferredSourceID,
+            onPlayStream: { launchMoviePlayback($0, detail: detail) },
+            onTogglePreferredSource: { togglePreferredSource($0, detail: detail) },
+            onRefresh: { Task { await resolveMovieSources(for: detail, forceRefresh: true) } },
+            onReauthenticateSource: { openReauthSheet(for: $0) }
+          )
+        }
+
+        if detail.canonicalID.kind == .tv, !detail.seasons.isEmpty {
+          seasonsSection(detail)
+        }
+
+        if let overview = detail.overview {
+          VStack(alignment: .leading, spacing: 12) {
+            CinemaSectionHeader(title: L10n.t("Synopsis"))
+            Text(overview)
+              .font(.system(size: 14.5, weight: .regular))
+              .lineSpacing(6)
+              .foregroundStyle(TheaterTheme.textSecondary)
+              .frame(maxWidth: 640, alignment: .leading)
+          }
+        }
+
+        if !detail.cast.isEmpty {
+          castSection(detail.cast)
+        }
+
+        if !detail.recommendations.isEmpty {
+          recommendationsSection(detail.recommendations)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      // 右侧静谧信息侧栏（导演 / 规格 / 状态 / 合集）
+      macMetadataSidebar(detail)
+        .frame(width: 236, alignment: .leading)
+    }
+  }
+
+  private func macMetadataSidebar(_ detail: MediaDetail) -> some View {
+    VStack(alignment: .leading, spacing: 22) {
+      if !detail.directorsOrCreators.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(detail.canonicalID.kind == .movie ? L10n.t("Directed by") : L10n.t("Created by"))
+            .font(.system(size: 11, weight: .medium))
+            .tracking(0.5)
+            .foregroundStyle(TheaterTheme.textTertiary)
+
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(detail.directorsOrCreators) { member in
+              Button {
+                onSelectPerson(member.id)
+              } label: {
+                HStack(spacing: 8) {
+                  RelayImageView(path: member.profilePath, size: .w185, placeholderSymbol: "person.fill")
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                  Text(member.name)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(TheaterTheme.textPrimary)
+                    .lineLimit(1)
+                  Spacer(minLength: 4)
+                  Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(TheaterTheme.textTertiary)
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
+
+      if let bestSpec = bestAvailableSpecSummary(for: detail) {
+        macMetaKeyValue(label: L10n.t("Best Quality"), value: bestSpec)
+      }
+
+      if let status = detail.status, !status.isEmpty {
+        macMetaKeyValue(label: L10n.t("Status"), value: status)
+      }
+
+      if !detail.genres.isEmpty {
+        macMetaKeyValue(
+          label: L10n.t("All Genres"),
+          value: detail.genres.map(\.name).joined(separator: " · ")
+        )
+      }
+
+      if let collection = detail.collection, onSelectCollection != nil {
+        Button {
+          onSelectCollection?(collection.id)
+        } label: {
+          HStack(spacing: 12) {
+            if let poster = collection.posterPath {
+              RelayImageView(path: poster, size: .w185, placeholderSymbol: "film.stack")
+                .frame(width: 44, height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              Text(L10n.t("Part of Collection"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(TheaterTheme.textTertiary)
+              Text(collection.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(TheaterTheme.textPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+          .padding(12)
+          .gallerySculptedSurface(cornerRadius: 13)
+          .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(.top, 4)
+  }
+
+  private func macMetaKeyValue(label: String, value: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(label)
+        .font(.system(size: 11, weight: .medium))
+        .tracking(0.5)
+        .foregroundStyle(TheaterTheme.textTertiary)
+      Text(value)
+        .font(.system(size: 13, weight: .regular))
+        .foregroundStyle(TheaterTheme.textPrimary)
+        .lineSpacing(3)
+    }
+  }
+
+  private func bestAvailableSpecSummary(for detail: MediaDetail) -> String? {
+    let topStream: ResolvedStream?
+    if detail.canonicalID.kind == .movie {
+      topStream = movieSourceSnapshot?.streams.first
+    } else {
+      topStream = seasonSourceSnapshot?.streamsByEpisode.values.first?.first
+    }
+    guard let topStream else { return nil }
+    let parts = [topStream.resolutionBadge, topStream.hdrFormat, topStream.audioSummary]
+      .compactMap { $0 }
+      .filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+  #endif
+
+  #if !os(macOS)
+  private func iosDetailBody(_ detail: MediaDetail) -> some View {
+    VStack(alignment: .leading, spacing: 28) {
+      if let quickPlayAlertMessage {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .foregroundStyle(TheaterTheme.hdrAmber)
+          Text(quickPlayAlertMessage)
+            .font(.caption)
+            .foregroundStyle(TheaterTheme.textPrimary)
+          Spacer()
+        }
+        .padding(12)
+        .background(TheaterTheme.hdrAmber.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      }
+
+      if detail.canonicalID.kind == .movie {
+        SourcePickerSection(
+          snapshot: movieSourceSnapshot,
+          sourceNames: sourceNames,
+          preferredSourceID: preferredSourceID,
+          onPlayStream: { launchMoviePlayback($0, detail: detail) },
+          onTogglePreferredSource: { togglePreferredSource($0, detail: detail) },
+          onRefresh: { Task { await resolveMovieSources(for: detail, forceRefresh: true) } },
+          onReauthenticateSource: { openReauthSheet(for: $0) }
+        )
+      }
+
+      if !detail.directorsOrCreators.isEmpty {
+        directorsOrCreatorsSection(detail)
+      }
+
+      if let overview = detail.overview {
+        VStack(alignment: .leading, spacing: 10) {
+          CinemaSectionHeader(title: L10n.t("Synopsis"))
+          Text(overview)
+            .font(.system(size: 14.5))
+            .lineSpacing(4)
+            .foregroundStyle(TheaterTheme.textSecondary)
+        }
+      }
+
+      if let collection = detail.collection, onSelectCollection != nil {
+        collectionBannerCard(collection)
+      }
+
+      if detail.canonicalID.kind == .tv, !detail.seasons.isEmpty {
+        seasonsSection(detail)
+      }
+
+      if !detail.cast.isEmpty {
+        castSection(detail.cast)
+      }
+
+      if !detail.recommendations.isEmpty {
+        recommendationsSection(detail.recommendations)
+      }
+    }
+  }
+  #endif
+
   // MARK: - Hero Header
 
   private func heroImageSpec(for detail: MediaDetail) -> (path: String?, size: CatalogImageSize) {
@@ -295,9 +483,9 @@ struct MediaDetailView: View {
   private var immersiveTopScrim: LinearGradient {
     LinearGradient(
       stops: [
-        .init(color: .black.opacity(0.48), location: 0.0),
-        .init(color: .black.opacity(0.20), location: 0.16),
-        .init(color: .clear, location: 0.34),
+        .init(color: .black.opacity(0.36), location: 0.0),
+        .init(color: .black.opacity(0.14), location: 0.16),
+        .init(color: .clear, location: 0.30),
       ],
       startPoint: .top,
       endPoint: .bottom
@@ -305,12 +493,12 @@ struct MediaDetailView: View {
   }
 
   private var immersiveBottomScrim: LinearGradient {
-    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.90)
+    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.86)
     return LinearGradient(
       stops: [
-        .init(color: .clear, location: 0.34),
-        .init(color: .black.opacity(0.42), location: 0.60),
-        .init(color: .black.opacity(0.80), location: 0.84),
+        .init(color: .clear, location: 0.36),
+        .init(color: .black.opacity(0.36), location: 0.62),
+        .init(color: .black.opacity(0.76), location: 0.84),
         .init(color: bottomColor, location: 1.0),
       ],
       startPoint: .top,
@@ -344,19 +532,69 @@ struct MediaDetailView: View {
         }
         #endif
 
-      HStack(alignment: .bottom, spacing: 24) {
-        #if os(macOS)
-        RelayImageView(path: detail.posterPath, size: .w500)
-          .frame(width: 162, height: 243)
-          .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-              .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-          )
-          .shadow(color: .black.opacity(0.6), radius: 18, y: 10)
-        #endif
+        VStack(alignment: .leading, spacing: 11) {
+          #if os(macOS)
+          if let original = detail.originalTitle, original != detail.title {
+            Text(original.uppercased())
+              .font(.system(size: 11, weight: .medium))
+              .tracking(1.6)
+              .foregroundStyle(Color.white.opacity(0.64))
+              .lineLimit(1)
+          }
 
-        VStack(alignment: .leading, spacing: 10) {
+          if let logoPath = detail.logoPath {
+            RelayImageView(
+              path: logoPath,
+              size: .w500,
+              contentMode: .fit,
+              placeholderSymbol: "film",
+              showsPlaceholderBackground: false,
+              alignment: .leading
+            )
+            .frame(maxWidth: 340, maxHeight: 84, alignment: .leading)
+            .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+          } else {
+            Text(detail.title)
+              .font(.system(size: heroTitleSize, weight: .medium))
+              .tracking(-0.8)
+              .foregroundStyle(.white)
+              .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+          }
+
+          if let tagline = detail.tagline, !tagline.isEmpty {
+            Text(tagline)
+              .font(.system(size: 13.5, weight: .regular))
+              .foregroundStyle(Color.white.opacity(0.74))
+              .lineLimit(1)
+          }
+
+          // 静谧内联元数据行（纯文字中点分隔，无彩色描边胶囊堆砌）
+          HStack(spacing: 8) {
+            if let year = detail.releaseYear {
+              Text(String(year))
+            }
+            if !detail.genres.isEmpty {
+              Text("·").opacity(0.42)
+              Text(detail.genres.prefix(3).map(\.name).joined(separator: " / "))
+            }
+            if let runtime = detail.runtimeMinutes, runtime > 0 {
+              Text("·").opacity(0.42)
+              Text("\(runtime) min")
+            }
+            if let rating = detail.voteAverage, rating > 0 {
+              Text("·").opacity(0.42)
+              Text("★ \(String(format: "%.1f", rating))")
+            }
+            if let best = movieSourceSnapshot?.streams.first {
+              let spec = [best.resolutionBadge, best.hdrFormat].compactMap { $0 }.joined(separator: " ")
+              if !spec.isEmpty {
+                CinemaSpecBadge(text: spec, onBackdrop: true)
+              }
+            }
+          }
+          .font(.system(size: 13, weight: .regular).monospacedDigit())
+          .foregroundStyle(Color.white.opacity(0.80))
+          #else
           if let logoPath = detail.logoPath {
             RelayImageView(
               path: logoPath,
@@ -382,7 +620,6 @@ struct MediaDetailView: View {
               .lineLimit(2)
           }
 
-          // 元数据与类型胶囊行（在深色 Hero 遮罩上始终保持亮色高对比）
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
               if let rating = detail.voteAverage, rating > 0 {
@@ -399,61 +636,58 @@ struct MediaDetailView: View {
               }
             }
           }
+          #endif
 
           // 主操作按钮行
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-              primaryActionButton(for: detail)
+          HStack(spacing: 10) {
+            primaryActionButton(for: detail)
 
+            Button {
+              toggleWatchlist(detail: detail)
+            } label: {
+              Label(
+                isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"),
+                systemImage: isInWatchlist ? "bookmark.fill" : "bookmark"
+              )
+            }
+            .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
+
+            Button {
+              toggleFavorite(detail: detail)
+            } label: {
+              Image(systemName: isFavorite ? "heart.fill" : "heart")
+                .font(.system(size: 13.5, weight: .medium))
+                .frame(width: 16, height: 16)
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: isFavorite, onBackdrop: true))
+            .help(isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"))
+
+            if detail.canonicalID.kind == .movie {
+              let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
               Button {
-                toggleWatchlist(detail: detail)
+                toggleMovieWatched(detail: detail)
               } label: {
-                Label(
-                  isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"),
-                  systemImage: isInWatchlist ? "bookmark.fill" : "bookmark"
-                )
+                Image(systemName: movieWatched ? "checkmark.circle.fill" : "checkmark.circle")
+                  .font(.system(size: 13.5, weight: .medium))
+                  .frame(width: 16, height: 16)
               }
-              .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
+              .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: movieWatched, onBackdrop: true))
+              .help(movieWatched ? L10n.t("Watched") : L10n.t("Mark as Watched"))
+            }
 
+            if let trailerURL = detail.trailers.first(where: { $0.watchURL != nil })?.watchURL {
               Button {
-                toggleFavorite(detail: detail)
+                openURL(trailerURL)
               } label: {
-                Label(
-                  isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"),
-                  systemImage: isFavorite ? "heart.fill" : "heart"
-                )
+                Label(L10n.t("Trailer"), systemImage: "play.rectangle")
               }
-              .buttonStyle(CinemaGlassButtonStyle(isActive: isFavorite, onBackdrop: true))
-
-              if detail.canonicalID.kind == .movie {
-                let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
-                Button {
-                  toggleMovieWatched(detail: detail)
-                } label: {
-                  Label(
-                    movieWatched ? L10n.t("Watched") : L10n.t("Mark as Watched"),
-                    systemImage: movieWatched ? "checkmark.circle.fill" : "checkmark.circle"
-                  )
-                }
-                .buttonStyle(CinemaGlassButtonStyle(isActive: movieWatched, onBackdrop: true))
-              }
-
-              if let trailerURL = detail.trailers.first(where: { $0.watchURL != nil })?.watchURL {
-                Button {
-                  openURL(trailerURL)
-                } label: {
-                  Label(L10n.t("Trailer"), systemImage: "play.rectangle")
-                }
-                .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
-              }
+              .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
             }
           }
-          .padding(.top, 4)
+          .padding(.top, 6)
         }
-        Spacer(minLength: 0)
-      }
         .padding(.horizontal, horizontalPadding)
-        .padding(.bottom, 26)
+        .padding(.bottom, 32)
       }
       .frame(width: width, height: stretchedHeight)
       .clipped()
@@ -467,30 +701,94 @@ struct MediaDetailView: View {
   private func primaryActionButton(for detail: MediaDetail) -> some View {
     if detail.canonicalID.kind == .movie {
       let savedProgress = progressByKey[detail.canonicalID.progressKey()]
-      if let best = movieSourceSnapshot?.streams.first {
+      if let streams = movieSourceSnapshot?.streams, let best = streams.first {
+        let playTitle: String = {
+          if let savedProgress, !savedProgress.isWatched, savedProgress.positionSeconds > 5 {
+            return L10n.format("Resume · %@", MediaMetadata.formatTime(savedProgress.positionSeconds))
+          }
+          return L10n.format("Play · %@", best.sourceName)
+        }()
+
+        #if os(macOS)
+        if streams.count > 1 {
+          // 「静谧画廊」标志性双段式雕塑播放按钮：左半直接播，右半 ⌄ 弹出通透选源浮层
+          HStack(spacing: 0) {
+            Button {
+              launchMoviePlayback(best, detail: detail)
+            } label: {
+              HStack(spacing: 7) {
+                Image(systemName: "play.fill")
+                  .font(.system(size: 11.5, weight: .semibold))
+                Text(playTitle)
+                  .font(.system(size: 13.5, weight: .medium))
+              }
+              .foregroundStyle(Color(red: 0.08, green: 0.08, blue: 0.10))
+              .padding(.leading, 18)
+              .padding(.trailing, 14)
+              .frame(height: 38)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Rectangle()
+              .fill(Color.black.opacity(0.14))
+              .frame(width: 0.5, height: 18)
+
+            Button {
+              showingHeroSourcePopover.toggle()
+            } label: {
+              Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(red: 0.08, green: 0.08, blue: 0.10).opacity(0.82))
+                .padding(.leading, 11)
+                .padding(.trailing, 14)
+                .frame(height: 38)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("Switch Source"))
+            .popover(isPresented: $showingHeroSourcePopover, arrowEdge: .bottom) {
+              MacHeroSourcePopoverView(
+                streams: streams,
+                preferredSourceID: preferredSourceID,
+                onPlayStream: { stream in
+                  showingHeroSourcePopover = false
+                  launchMoviePlayback(stream, detail: detail)
+                },
+                onTogglePreferredSource: { sourceID in
+                  togglePreferredSource(sourceID, detail: detail)
+                }
+              )
+            }
+          }
+          .background(Capsule().fill(Color.white.opacity(0.95)))
+          .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        } else {
+          Button {
+            launchMoviePlayback(best, detail: detail)
+          } label: {
+            Label(playTitle, systemImage: "play.fill")
+          }
+          .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
+        }
+        #else
         Button {
           launchMoviePlayback(best, detail: detail)
         } label: {
-          if let savedProgress, !savedProgress.isWatched, savedProgress.positionSeconds > 5 {
-            Label(
-              L10n.format("Resume · %@", MediaMetadata.formatTime(savedProgress.positionSeconds)),
-              systemImage: "play.fill"
-            )
-          } else {
-            Label(L10n.format("Play · %@", best.sourceName), systemImage: "play.fill")
-          }
+          Label(playTitle, systemImage: "play.fill")
         }
         .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
+        #endif
       } else if movieSourceSnapshot?.isFinished == false {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small).tint(.black)
           Text(L10n.t("Finding Sources..."))
         }
-        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+        .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.black)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.84), in: Capsule())
+        .background(Color.white.opacity(0.86), in: Capsule())
       } else {
         Button {
           Task { await resolveMovieSources(for: detail) }
@@ -530,15 +828,15 @@ struct MediaDetailView: View {
     #if os(iOS)
     28
     #else
-    38
+    40
     #endif
   }
 
   // MARK: - Seasons & Episodes
 
   private func seasonsSection(_ detail: MediaDetail) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 10) {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
         CinemaSectionHeader(
           title: L10n.t("Episodes"),
           subtitle: seasonDetail.map { L10n.format("%lld episodes", $0.episodes.count) }
@@ -548,16 +846,17 @@ struct MediaDetailView: View {
           ProgressView().controlSize(.small)
         }
 
-        Spacer()
-
         if let season = selectedSeasonNumber {
           Button {
             Task { await resolveSeasonSources(for: detail, seasonNumber: season, forceRefresh: true) }
           } label: {
-            Label(L10n.t("Refresh"), systemImage: "arrow.clockwise")
-              .labelStyle(.iconOnly)
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 12))
+              .foregroundStyle(TheaterTheme.textTertiary)
+              .padding(6)
           }
-          .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          .buttonStyle(.plain)
+          .help(L10n.t("Refresh"))
         }
       }
 
@@ -565,7 +864,7 @@ struct MediaDetailView: View {
          snap.sourceStates.values.contains(.unauthorized)
       {
         ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
+          HStack(spacing: 12) {
             ForEach(
               snap.sourceStates.filter { $0.value == .unauthorized }.map(\.key).sorted(by: { $0.uuidString < $1.uuidString }),
               id: \.self
@@ -575,20 +874,15 @@ struct MediaDetailView: View {
                 openReauthSheet(for: id)
               } label: {
                 HStack(spacing: 6) {
-                  Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.red)
+                  Circle().fill(Color.red).frame(width: 6, height: 6)
                   Text(L10n.format("%@ · auth expired", name))
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.red)
                   Text(L10n.t("Re-Login"))
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.red.opacity(0.85), in: Capsule())
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.red)
+                    .underline()
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.red.opacity(0.12), in: Capsule())
               }
               .buttonStyle(.plain)
             }
@@ -596,11 +890,16 @@ struct MediaDetailView: View {
         }
       }
 
-      // 季胶囊切换条
+      // 季切换栏（macOS 采用纯文字内联标签，iOS 保持轻胶囊）
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+        HStack(spacing: 16) {
           ForEach(detail.seasons) { season in
             let isSelected = (selectedSeasonNumber ?? detail.seasons.first?.seasonNumber) == season.seasonNumber
+            #if os(macOS)
+            GalleryTextTabButton(title: season.name, isActive: isSelected) {
+              selectedSeasonNumber = season.seasonNumber
+            }
+            #else
             Button {
               selectedSeasonNumber = season.seasonNumber
             } label: {
@@ -618,6 +917,7 @@ struct MediaDetailView: View {
                 )
             }
             .buttonStyle(.plain)
+            #endif
           }
         }
       }
@@ -626,114 +926,114 @@ struct MediaDetailView: View {
         ProgressView()
           .frame(maxWidth: .infinity, minHeight: 100)
       } else if let episodes = seasonDetail?.episodes {
-        VStack(spacing: 12) {
-          ForEach(episodes) { episode in
-            episodeCard(episode, detail: detail)
+        VStack(spacing: 0) {
+          ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
+            episodeRow(episode, detail: detail)
+            if index < episodes.count - 1 {
+              GalleryHairline()
+            }
           }
         }
       }
     }
   }
 
-  private func episodeCard(_ episode: EpisodeDetail, detail: MediaDetail) -> some View {
+  private func episodeRow(_ episode: EpisodeDetail, detail: MediaDetail) -> some View {
     let key = detail.canonicalID.progressKey(season: episode.seasonNumber, episode: episode.episodeNumber)
     let progress = progressByKey[key]
     let thumbWidth: CGFloat = {
       #if os(iOS)
       132
       #else
-      196
+      176
       #endif
     }()
 
-    return HStack(alignment: .top, spacing: 14) {
-      ZStack(alignment: .bottomLeading) {
-        RelayImageView(path: episode.stillPath ?? detail.backdropPath, size: .w780, placeholderSymbol: "play.rectangle")
-          .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
+    return HStack(alignment: .center, spacing: 16) {
+      Button {
+        Task { await quickPlayEpisode(episode, detail: detail) }
+      } label: {
+        ZStack(alignment: .bottomLeading) {
+          RelayImageView(path: episode.stillPath ?? detail.backdropPath, size: .w780, placeholderSymbol: "play.rectangle")
+            .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
 
-        LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
-
-        if let progress, progress.isWatched {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 15))
-            .foregroundStyle(TheaterTheme.successGreen)
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        } else if let progress, progress.positionSeconds > 5 {
-          GeometryReader { geo in
-            ZStack(alignment: .leading) {
-              Capsule().fill(Color.white.opacity(0.28))
-              Capsule()
-                .fill(theaterAccent)
-                .frame(width: max(geo.size.width * progress.progressFraction, 4))
+          if let progress, !progress.isWatched, progress.positionSeconds > 5 {
+            GeometryReader { geo in
+              ZStack(alignment: .leading) {
+                Rectangle().fill(Color.white.opacity(0.24))
+                Rectangle()
+                  .fill(Color.white.opacity(0.94))
+                  .frame(width: max(geo.size.width * progress.progressFraction, 4))
+              }
             }
+            .frame(height: 2.5)
           }
-          .frame(height: 3.5)
-          .padding(7)
         }
+        .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.5)
+        )
       }
-      .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
-      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+      .buttonStyle(.plain)
 
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .firstTextBaseline) {
-          Text("E\(episode.episodeNumber) · \(episode.name)")
-            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text("\(episode.episodeNumber). \(episode.name)")
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(TheaterTheme.textPrimary)
-            .lineLimit(2)
-          Spacer(minLength: 8)
+            .lineLimit(1)
+
           if let runtime = episode.runtimeMinutes, runtime > 0 {
             Text("\(runtime)m")
-              .font(.caption.monospacedDigit())
+              .font(.system(size: 11.5).monospacedDigit())
               .foregroundStyle(TheaterTheme.textTertiary)
           }
+
+          if progress?.isWatched == true {
+            Image(systemName: "checkmark")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(TheaterTheme.successGreen)
+          }
+
+          Spacer(minLength: 8)
         }
 
-        if let overview = episode.overview {
+        if let overview = episode.overview, !overview.isEmpty {
           Text(overview)
             .font(.system(size: 12.5))
+            .lineSpacing(3)
             .foregroundStyle(TheaterTheme.textSecondary)
             .lineLimit(2)
         }
 
-        HStack(spacing: 8) {
-          Button {
-            Task { await quickPlayEpisode(episode, detail: detail) }
-          } label: {
-            Label(L10n.t("Play"), systemImage: "play.fill")
-          }
-          .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
-          .disabled(isResolvingQuickEpisode)
+        episodeSourceLabel(for: episode)
+      }
 
-          Button {
-            activeEpisodeForPicker = episode
-            if let snap = seasonSourceSnapshot, snap.isFinished,
-               let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
-            {
-              episodeSourceSnapshot = SourceResolutionSnapshot(
-                streams: cachedStreams,
-                sourceStates: snap.sourceStates,
-                isFinished: true
-              )
-            } else {
-              Task { await resolveEpisodeSources(for: detail, episode: episode) }
-            }
-          } label: {
-            Label(L10n.t("Sources"), systemImage: "server.rack")
-          }
-          .buttonStyle(CinemaGlassButtonStyle(compact: true))
-
-          episodeSourceBadge(for: episode)
-
-          Spacer()
+      HStack(spacing: 8) {
+        Button {
+          Task { await quickPlayEpisode(episode, detail: detail) }
+        } label: {
+          Label(L10n.t("Play"), systemImage: "play.fill")
         }
-        .padding(.top, 2)
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
+        .disabled(isResolvingQuickEpisode)
+
+        Button {
+          openEpisodeSourcePicker(episode, detail: detail)
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .frame(width: 28, height: 28)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("Sources"))
       }
     }
-    .padding(12)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+    .padding(.vertical, 14)
     .contextMenu {
       Button {
         Task { await quickPlayEpisode(episode, detail: detail) }
@@ -742,18 +1042,7 @@ struct MediaDetailView: View {
       }
 
       Button {
-        activeEpisodeForPicker = episode
-        if let snap = seasonSourceSnapshot, snap.isFinished,
-           let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
-        {
-          episodeSourceSnapshot = SourceResolutionSnapshot(
-            streams: cachedStreams,
-            sourceStates: snap.sourceStates,
-            isFinished: true
-          )
-        } else {
-          Task { await resolveEpisodeSources(for: detail, episode: episode) }
-        }
+        openEpisodeSourcePicker(episode, detail: detail)
       } label: {
         Label(L10n.t("Sources"), systemImage: "server.rack")
       }
@@ -776,8 +1065,23 @@ struct MediaDetailView: View {
     }
   }
 
+  private func openEpisodeSourcePicker(_ episode: EpisodeDetail, detail: MediaDetail) {
+    activeEpisodeForPicker = episode
+    if let snap = seasonSourceSnapshot, snap.isFinished,
+       let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
+    {
+      episodeSourceSnapshot = SourceResolutionSnapshot(
+        streams: cachedStreams,
+        sourceStates: snap.sourceStates,
+        isFinished: true
+      )
+    } else {
+      Task { await resolveEpisodeSources(for: detail, episode: episode) }
+    }
+  }
+
   @ViewBuilder
-  private func episodeSourceBadge(for episode: EpisodeDetail) -> some View {
+  private func episodeSourceLabel(for episode: EpisodeDetail) -> some View {
     if let snap = seasonSourceSnapshot {
       let streams = snap.streamsByEpisode[episode.episodeNumber] ?? []
       if !streams.isEmpty {
@@ -786,17 +1090,22 @@ struct MediaDetailView: View {
         let label = spec.isEmpty
           ? L10n.format("%lld src", streams.count)
           : "\(L10n.format("%lld src", streams.count)) · \(spec)"
-        CinemaSpecBadge(text: label, tint: TheaterTheme.successGreen)
+        Text(label)
+          .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textTertiary)
       } else if !snap.isFinished {
         ProgressView().controlSize(.mini)
       } else if !snap.sourceStates.isEmpty {
-        CinemaSpecBadge(text: L10n.t("No source"), tint: TheaterTheme.textTertiary)
+        Text(L10n.t("No source"))
+          .font(.system(size: 11.5))
+          .foregroundStyle(TheaterTheme.textTertiary)
       }
     }
   }
 
-  // MARK: - Directors / Creators, Collection, Cast & Recommendations
+  // MARK: - Cast, Recommendations & iOS Helpers
 
+  #if !os(macOS)
   private func directorsOrCreatorsSection(_ detail: MediaDetail) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(detail.canonicalID.kind == .movie ? L10n.t("Directed by") : L10n.t("Created by"))
@@ -896,34 +1205,35 @@ struct MediaDetailView: View {
     }
     .buttonStyle(.plain)
   }
+  #endif
 
   private func castSection(_ cast: [CastMember]) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 16) {
       CinemaSectionHeader(title: L10n.t("Cast & Crew"))
 
       ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 16) {
+        LazyHStack(spacing: 18) {
           ForEach(cast) { person in
             Button {
               onSelectPerson(person.id)
             } label: {
-              VStack(spacing: 7) {
+              VStack(spacing: 8) {
                 RelayImageView(path: person.profilePath, size: .w185, placeholderSymbol: "person.fill")
-                  .frame(width: 82, height: 82)
+                  .frame(width: 74, height: 74)
                   .clipShape(Circle())
-                  .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
+                  .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.6))
                 Text(person.name)
-                  .font(.system(size: 12, weight: .semibold, design: .rounded))
+                  .font(.system(size: 12.5, weight: .medium))
                   .foregroundStyle(TheaterTheme.textPrimary)
                   .lineLimit(1)
                 if let character = person.character {
                   Text(character)
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(TheaterTheme.textTertiary)
                     .lineLimit(1)
                 }
               }
-              .frame(width: 96)
+              .frame(width: 88)
             }
             .buttonStyle(.plain)
           }
@@ -934,25 +1244,25 @@ struct MediaDetailView: View {
   }
 
   private func recommendationsSection(_ items: [MediaSummary]) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 16) {
       CinemaSectionHeader(title: L10n.t("More Like This"))
 
       ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 16) {
+        LazyHStack(spacing: 20) {
           ForEach(items) { item in
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
               PosterCardView(
                 item: item,
-                width: 136,
+                width: 156,
                 isPlayable: container.isMediaPlayable(item.canonicalID)
               )
             }
             .buttonStyle(.plain)
           }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
       }
     }
   }
@@ -1082,7 +1392,6 @@ struct MediaDetailView: View {
   private func quickPlayEpisode(_ episode: EpisodeDetail, detail: MediaDetail) async {
     quickPlayAlertMessage = nil
 
-    // 优先复用整季批量预解析结果（0ms 秒开）
     if let cached = seasonSourceSnapshot?.streamsByEpisode[episode.episodeNumber],
        let best = cached.first
     {

@@ -125,7 +125,7 @@ struct TheaterPlayerChromeView: View {
 
       VStack(alignment: .leading, spacing: 2) {
         Text(session.displayTitle)
-          .font(.system(size: isNarrowPortrait ? 13.5 : 14.5, weight: .bold, design: .rounded))
+          .font(.system(size: isNarrowPortrait ? 13.5 : 14.5, weight: .bold, design: TheaterTheme.fontDesign))
           .foregroundStyle(.white)
           .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
           .lineLimit(1)
@@ -135,7 +135,7 @@ struct TheaterPlayerChromeView: View {
             Image(systemName: "arrow.down")
               .font(.system(size: 9, weight: .bold))
             Text(MediaMetadata.formatTransferSpeed(speed))
-              .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+              .font(.system(size: 11, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
           }
           .foregroundStyle(.white.opacity(0.78))
           .shadow(color: .black.opacity(0.8), radius: 3, y: 1)
@@ -401,7 +401,7 @@ struct TheaterPlayerChromeView: View {
         }
       } label: {
         Text(String(format: "%.2gx", session.playbackRate))
-          .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+          .font(.system(size: 11.5, weight: .bold, design: TheaterTheme.fontDesign).monospacedDigit())
           .padding(.horizontal, 8)
           .padding(.vertical, 4)
           .background(Color.white.opacity(0.14), in: Capsule())
@@ -567,7 +567,7 @@ struct TheaterPlayerChromeView: View {
       customVolumeSlider(width: 72)
 
       Text("\(Int(((session.isMuted ? 0 : session.volume) * 100).rounded()))%")
-        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .font(.system(size: 10.5, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
         .foregroundStyle(.white.opacity(0.75))
         .frame(width: 32, alignment: .leading)
     }

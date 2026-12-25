@@ -19,8 +19,8 @@ struct WatchlistView: View {
 
     var systemImage: String {
       switch self {
-      case .watchlist: "bookmark.fill"
-      case .favorites: "heart.fill"
+      case .watchlist: "bookmark"
+      case .favorites: "heart"
       case .history: "clock.arrow.circlepath"
       }
     }
@@ -48,7 +48,7 @@ struct WatchlistView: View {
     #if os(iOS)
     112
     #else
-    160
+    178
     #endif
   }
 
@@ -56,7 +56,7 @@ struct WatchlistView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -64,7 +64,7 @@ struct WatchlistView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
@@ -72,7 +72,7 @@ struct WatchlistView: View {
     #if os(iOS)
     248
     #else
-    286
+    316
     #endif
   }
 
@@ -83,19 +83,41 @@ struct WatchlistView: View {
       TheaterCanvasBackground()
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 30) {
+          #if os(macOS)
+          MacGalleryPageHeader(title: L10n.t("Watchlist")) {
+            HStack(spacing: 18) {
+              ForEach(LibraryTab.allCases) { tab in
+                GalleryTextTabButton(
+                  title: tab.title,
+                  count: countForTab(tab),
+                  isActive: selectedTab == tab
+                ) {
+                  withAnimation(.easeInOut(duration: 0.16)) {
+                    selectedTab = tab
+                  }
+                }
+              }
+            }
+            .padding(.trailing, 40)
+          }
+          .padding(.horizontal, horizontalPadding)
+          #endif
+
           if !continueWatching.isEmpty {
             continueWatchingSection
           }
 
-          tabSelectorBar
+          #if !os(macOS)
+          iosTabSelectorBar
             .padding(.horizontal, horizontalPadding)
+          #endif
 
           switch selectedTab {
           case .watchlist:
             entryGridSection(
               entries: watchlist,
-              emptyIcon: "bookmark.circle.fill",
+              emptyIcon: "bookmark",
               emptyTitle: L10n.t("No Saved Watchlist Titles"),
               emptyDescription: L10n.t("Bookmark movies or TV shows to build your watchlist."),
               isFavoriteTab: false
@@ -103,7 +125,7 @@ struct WatchlistView: View {
           case .favorites:
             entryGridSection(
               entries: favorites,
-              emptyIcon: "heart.circle.fill",
+              emptyIcon: "heart",
               emptyTitle: L10n.t("No Favorite Titles Yet"),
               emptyDescription: L10n.t("Tap the heart button on any title to keep your favorites here."),
               isFavoriteTab: true
@@ -112,7 +134,12 @@ struct WatchlistView: View {
             historySection
           }
         }
+        #if os(macOS)
+        .padding(.top, 26)
+        .padding(.bottom, 48)
+        #else
         .padding(.vertical, 20)
+        #endif
       }
       .refreshable {
         await reload()
@@ -153,15 +180,20 @@ struct WatchlistView: View {
   // MARK: - Sections
 
   private var continueWatchingSection: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 16) {
+      #if os(macOS)
+      CinemaSectionHeader(title: L10n.t("Continue Watching"))
+        .padding(.horizontal, horizontalPadding)
+      #else
       CinemaSectionHeader(
         title: L10n.t("Continue Watching"),
         subtitle: L10n.format("%lld in progress", continueWatching.count)
       )
       .padding(.horizontal, horizontalPadding)
+      #endif
 
       ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 16) {
+        LazyHStack(spacing: 22) {
           ForEach(continueWatching) { item in
             Button {
               onSelectMedia(item.canonicalID)
@@ -199,12 +231,13 @@ struct WatchlistView: View {
           }
         }
         .padding(.horizontal, horizontalPadding)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
       }
     }
   }
 
-  private var tabSelectorBar: some View {
+  #if !os(macOS)
+  private var iosTabSelectorBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
         ForEach(LibraryTab.allCases) { tab in
@@ -239,6 +272,7 @@ struct WatchlistView: View {
       .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
     }
   }
+  #endif
 
   private func countForTab(_ tab: LibraryTab) -> Int {
     switch tab {
@@ -257,23 +291,23 @@ struct WatchlistView: View {
     isFavoriteTab: Bool
   ) -> some View {
     if entries.isEmpty {
-      VStack(spacing: 12) {
+      VStack(spacing: 10) {
         Image(systemName: emptyIcon)
-          .font(.system(size: 46))
-          .foregroundStyle(isFavoriteTab ? Color.pink.opacity(0.85) : TheaterTheme.cinemaGold.opacity(0.88))
+          .font(.system(size: 30, weight: .ultraLight))
+          .foregroundStyle(TheaterTheme.textTertiary)
         Text(emptyTitle)
-          .font(.title3.weight(.bold))
+          .font(.system(size: 16, weight: .medium))
           .foregroundStyle(TheaterTheme.textPrimary)
         Text(emptyDescription)
-          .font(.callout)
+          .font(.system(size: 13))
           .foregroundStyle(TheaterTheme.textSecondary)
           .multilineTextAlignment(.center)
-          .frame(maxWidth: 380)
+          .frame(maxWidth: 360)
       }
       .frame(maxWidth: .infinity, minHeight: 260)
       .padding(.horizontal, horizontalPadding)
     } else {
-      LazyVGrid(columns: columns, spacing: 22) {
+      LazyVGrid(columns: columns, spacing: 28) {
         ForEach(entries) { entry in
           Button {
             onSelectMedia(entry.canonicalID)
@@ -333,27 +367,32 @@ struct WatchlistView: View {
   @ViewBuilder
   private var historySection: some View {
     if watchHistory.isEmpty {
-      VStack(spacing: 12) {
+      VStack(spacing: 10) {
         Image(systemName: "clock.arrow.circlepath")
-          .font(.system(size: 46))
-          .foregroundStyle(theaterAccent.opacity(0.85))
+          .font(.system(size: 30, weight: .ultraLight))
+          .foregroundStyle(TheaterTheme.textTertiary)
         Text(L10n.t("No Watch History Yet"))
-          .font(.title3.weight(.bold))
+          .font(.system(size: 16, weight: .medium))
           .foregroundStyle(TheaterTheme.textPrimary)
         Text(L10n.t("Titles you watch across any Emby server will appear here."))
-          .font(.callout)
+          .font(.system(size: 13))
           .foregroundStyle(TheaterTheme.textSecondary)
           .multilineTextAlignment(.center)
-          .frame(maxWidth: 380)
+          .frame(maxWidth: 360)
       }
       .frame(maxWidth: .infinity, minHeight: 260)
       .padding(.horizontal, horizontalPadding)
     } else {
-      VStack(spacing: 10) {
-        ForEach(watchHistory) { item in
+      VStack(spacing: 0) {
+        ForEach(Array(watchHistory.enumerated()), id: \.element.id) { index, item in
           historyRow(item)
+          if index < watchHistory.count - 1 {
+            GalleryHairline()
+              .padding(.horizontal, 18)
+          }
         }
       }
+      .gallerySculptedSurface(cornerRadius: 16)
       .padding(.horizontal, horizontalPadding)
     }
   }
@@ -363,15 +402,15 @@ struct WatchlistView: View {
       #if os(iOS)
       108
       #else
-      142
+      136
       #endif
     }()
 
-    return HStack(spacing: 14) {
+    return HStack(spacing: 16) {
       Button {
         onSelectMedia(item.canonicalID)
       } label: {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
           ZStack(alignment: .bottomLeading) {
             RelayImageView(
               path: item.backdropPathSnapshot ?? item.posterPathSnapshot,
@@ -380,55 +419,50 @@ struct WatchlistView: View {
             )
             .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
 
-            if item.isWatched {
-              Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(TheaterTheme.successGreen)
-                .padding(5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            } else if item.positionSeconds > 5 {
+            if !item.isWatched && item.positionSeconds > 5 {
               GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                  Capsule().fill(Color.white.opacity(0.28))
-                  Capsule()
-                    .fill(theaterAccent)
+                  Rectangle().fill(Color.white.opacity(0.24))
+                  Rectangle()
+                    .fill(Color.white.opacity(0.92))
                     .frame(width: max(geo.size.width * item.progressFraction, 4))
                 }
               }
-              .frame(height: 3.5)
-              .padding(6)
+              .frame(height: 2.5)
             }
           }
           .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
-          .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
+          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.5))
 
           VStack(alignment: .leading, spacing: 4) {
             Text(item.titleSnapshot ?? item.canonicalID.storageKey)
-              .font(.system(size: 14.5, weight: .bold, design: .rounded))
+              .font(.system(size: 14, weight: .medium))
               .foregroundStyle(TheaterTheme.textPrimary)
               .lineLimit(1)
 
             if let season = item.seasonNumber, let episode = item.episodeNumber {
               let epTitle = item.episodeTitleSnapshot.map { " · \($0)" } ?? ""
-              Text("S\(season)·E\(episode)\(epTitle)")
-                .font(.caption.weight(.medium))
+              Text("S\(season) · E\(episode)\(epTitle)")
+                .font(.system(size: 12))
                 .foregroundStyle(TheaterTheme.textSecondary)
                 .lineLimit(1)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
               if item.isWatched {
-                CinemaSpecBadge(text: L10n.t("Watched"), tint: TheaterTheme.successGreen)
+                Text(L10n.t("Watched"))
+                  .foregroundStyle(TheaterTheme.successGreen)
               } else if item.durationSeconds > 0 {
                 Text("\(MediaMetadata.formatTime(item.positionSeconds)) / \(MediaMetadata.formatTime(item.durationSeconds))")
-                  .font(.caption2.monospacedDigit())
                   .foregroundStyle(TheaterTheme.textTertiary)
               }
+              Text("·")
+                .foregroundStyle(TheaterTheme.textTertiary)
               Text(item.lastPlayedAt.formatted(.relative(presentation: .named)))
-                .font(.caption2)
                 .foregroundStyle(TheaterTheme.textTertiary)
             }
+            .font(.system(size: 11.5).monospacedDigit())
           }
 
           Spacer(minLength: 8)
@@ -442,11 +476,10 @@ struct WatchlistView: View {
       } label: {
         Label(L10n.t("Play"), systemImage: "play.fill")
       }
-      .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+      .buttonStyle(CinemaGlassButtonStyle(compact: true))
     }
-    .padding(11)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+    .padding(.horizontal, 18)
+    .padding(.vertical, 13)
     .contextMenu {
       Button {
         Task { await quickPlayContinueItem(item) }

@@ -330,7 +330,7 @@ struct MacHoverMenuRow: View {
           .frame(width: 18, alignment: .center)
 
         Text(title)
-          .font(.system(size: 12.5, weight: .medium, design: .rounded))
+          .font(.system(size: 12.5, weight: .medium, design: TheaterTheme.fontDesign))
           .foregroundStyle(.white.opacity(0.95))
           .lineLimit(1)
 
@@ -380,13 +380,13 @@ struct MacHoverSourceOptionRow: View {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 1.5) {
           Text(sourceName)
-            .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .rounded))
+            .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: TheaterTheme.fontDesign))
             .foregroundStyle(isSelected ? accent : .white.opacity(0.92))
             .lineLimit(1)
 
           if let specSummary {
             Text(specSummary)
-              .font(.system(size: 10, weight: .medium, design: .rounded))
+              .font(.system(size: 10, weight: .medium, design: TheaterTheme.fontDesign))
               .foregroundStyle(.white.opacity(0.55))
               .lineLimit(1)
           }

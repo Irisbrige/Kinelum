@@ -78,7 +78,7 @@ struct OlyTheaterApp: App {
     }
     .modelContainer(container.modelContainer)
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 1260, height: 820)
+    .defaultSize(width: 1320, height: 860)
     .defaultLaunchBehavior(.presented)
     .commands {
       TheaterCommands()
@@ -112,6 +112,7 @@ struct OlyTheaterApp: App {
         .tint(accentColor)
         .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
+    .windowResizability(.contentSize)
     #else
     WindowGroup {
       mainRootView

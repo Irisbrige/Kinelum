@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 多播放源聚合选线组件（自适应亮/暗色玻璃卡片风格，服务于电影详情页与剧集选源弹窗）
+/// 多播放源聚合选线组件（macOS 采用「静谧画廊」无框发丝线列表，悬停渐显编码详情；iOS 保留紧凑玻璃卡片）
 struct SourcePickerSection: View {
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
@@ -16,7 +16,36 @@ struct SourcePickerSection: View {
     let _ = appLanguageRaw
 
     VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        #if os(macOS)
+        Text(L10n.t("Available Sources"))
+          .font(.system(size: 18.5, weight: .medium))
+          .tracking(-0.2)
+          .foregroundStyle(TheaterTheme.textPrimary)
+
+        if let snapshot, !snapshot.isFinished {
+          ProgressView()
+            .controlSize(.small)
+        } else if let snapshot, !snapshot.streams.isEmpty {
+          Text("\(snapshot.streams.count)")
+            .font(.system(size: 12.5, weight: .regular).monospacedDigit())
+            .foregroundStyle(TheaterTheme.textTertiary)
+        }
+
+        Spacer()
+
+        Button {
+          onRefresh()
+        } label: {
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 12, weight: .regular))
+            .foregroundStyle(TheaterTheme.textTertiary)
+            .padding(6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("Refresh"))
+        #else
         Text(L10n.t("Available Sources"))
           .font(.system(size: 19, weight: .bold, design: .rounded))
           .foregroundStyle(TheaterTheme.textPrimary)
@@ -38,44 +67,118 @@ struct SourcePickerSection: View {
             .labelStyle(.iconOnly)
         }
         .buttonStyle(CinemaGlassButtonStyle(compact: true))
+        #endif
       }
 
       if let snapshot {
-        if !snapshot.sourceStates.isEmpty {
-          sourceStatusStrip(snapshot.sourceStates)
+        #if os(macOS)
+        if shouldShowMacStatusStrip(snapshot) {
+          macSourceStatusStrip(snapshot.sourceStates)
         }
+        #else
+        if !snapshot.sourceStates.isEmpty {
+          iosSourceStatusStrip(snapshot.sourceStates)
+        }
+        #endif
 
         if snapshot.streams.isEmpty {
           if snapshot.isFinished {
             HStack(spacing: 12) {
               Image(systemName: snapshot.sourceStates.isEmpty ? "server.rack" : "magnifyingglass")
-                .font(.title3)
+                .font(.system(size: 15, weight: .light))
                 .foregroundStyle(TheaterTheme.textTertiary)
               Text(
                 snapshot.sourceStates.isEmpty
                   ? L10n.t("No enabled Emby sources. Add a server in Sources to start streaming.")
                   : L10n.format("No matching stream found across %lld enabled source(s).", snapshot.sourceStates.count)
               )
-              .font(.callout)
+              .font(.system(size: 13))
               .foregroundStyle(TheaterTheme.textSecondary)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+            .gallerySculptedSurface(cornerRadius: 14)
           }
         } else {
-          VStack(spacing: 10) {
+          #if os(macOS)
+          VStack(spacing: 0) {
             ForEach(Array(snapshot.streams.enumerated()), id: \.element.id) { index, stream in
-              streamCard(stream, isTopPick: index == 0)
+              MacCuratedStreamRow(
+                stream: stream,
+                isTopPick: index == 0,
+                isPreferred: preferredSourceID == stream.sourceID,
+                showsBottomDivider: index < snapshot.streams.count - 1,
+                onPlay: { onPlayStream(stream) },
+                onTogglePin: { onTogglePreferredSource(stream.sourceID) }
+              )
             }
           }
+          #else
+          VStack(spacing: 10) {
+            ForEach(Array(snapshot.streams.enumerated()), id: \.element.id) { index, stream in
+              iosStreamCard(stream, isTopPick: index == 0)
+            }
+          }
+          #endif
         }
       }
     }
   }
 
-  private func sourceStatusStrip(_ states: [UUID: SourceQueryState]) -> some View {
+  #if os(macOS)
+  /// 仅在检索进行中、或有源认证失效/离线时展示状态条；所有在线源解析完毕后保持画廊洁净
+  private func shouldShowMacStatusStrip(_ snapshot: SourceResolutionSnapshot) -> Bool {
+    guard !snapshot.sourceStates.isEmpty else { return false }
+    if !snapshot.isFinished { return true }
+    return snapshot.sourceStates.values.contains { state in
+      switch state {
+      case .unauthorized, .failed:
+        true
+      case .loading, .found, .notFound:
+        false
+      }
+    }
+  }
+
+  private func macSourceStatusStrip(_ states: [UUID: SourceQueryState]) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 14) {
+        ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
+          let name = sourceNames[id] ?? L10n.t("Sources")
+          let state = states[id] ?? .loading
+          if state == .unauthorized, let onReauthenticateSource {
+            Button {
+              onReauthenticateSource(id)
+            } label: {
+              HStack(spacing: 6) {
+                Circle().fill(Color.red).frame(width: 6, height: 6)
+                Text(statusText(name: name, state: state))
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(.red)
+                Text(L10n.t("Re-Login"))
+                  .font(.system(size: 11.5, weight: .medium))
+                  .foregroundStyle(.red)
+                  .underline()
+              }
+            }
+            .buttonStyle(.plain)
+          } else {
+            HStack(spacing: 6) {
+              statusDot(for: state)
+              Text(statusText(name: name, state: state))
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(TheaterTheme.textTertiary)
+            }
+          }
+        }
+      }
+      .padding(.vertical, 2)
+    }
+  }
+  #endif
+
+  #if !os(macOS)
+  private func iosSourceStatusStrip(_ states: [UUID: SourceQueryState]) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
         ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
@@ -120,7 +223,7 @@ struct SourcePickerSection: View {
     }
   }
 
-  private func streamCard(_ stream: ResolvedStream, isTopPick: Bool) -> some View {
+  private func iosStreamCard(_ stream: ResolvedStream, isTopPick: Bool) -> some View {
     let isPreferred = preferredSourceID == stream.sourceID
     return HStack(spacing: 14) {
       Button {
@@ -217,22 +320,23 @@ struct SourcePickerSection: View {
         )
     )
   }
+  #endif
 
   @ViewBuilder
   private func statusDot(for state: SourceQueryState) -> some View {
     switch state {
     case .loading:
-      Circle().fill(TheaterTheme.hdrAmber).frame(width: 7, height: 7)
+      Circle().fill(TheaterTheme.hdrAmber).frame(width: 6, height: 6)
     case .found:
-      Circle().fill(TheaterTheme.successGreen).frame(width: 7, height: 7)
+      Circle().fill(TheaterTheme.successGreen).frame(width: 6, height: 6)
     case .notFound:
-      Circle().fill(TheaterTheme.textTertiary).frame(width: 7, height: 7)
+      Circle().fill(TheaterTheme.textTertiary).frame(width: 6, height: 6)
     case .unauthorized:
       Image(systemName: "lock.fill")
         .font(.system(size: 9, weight: .bold))
         .foregroundStyle(.red)
     case .failed:
-      Circle().fill(Color.red).frame(width: 7, height: 7)
+      Circle().fill(Color.red).frame(width: 6, height: 6)
     }
   }
 
@@ -246,3 +350,234 @@ struct SourcePickerSection: View {
     }
   }
 }
+
+#if os(macOS)
+/// 「静谧画廊」无框发丝线播放源行：默认仅呈服务器名与优雅画质摘要，悬停柔和展开编码与版本名
+private struct MacCuratedStreamRow: View {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.theaterAccent) private var theaterAccent
+  let stream: ResolvedStream
+  let isTopPick: Bool
+  let isPreferred: Bool
+  let showsBottomDivider: Bool
+  let onPlay: () -> Void
+  let onTogglePin: () -> Void
+
+  @State private var isHovered = false
+
+  private var humanSummaryLine: String {
+    var parts: [String] = []
+    if let res = stream.resolutionBadge { parts.append(res) }
+    if let hdr = stream.hdrFormat { parts.append(hdr) }
+    if let audio = stream.audioSummary, !audio.isEmpty { parts.append(audio) }
+    if let size = stream.fileSizeBytes, size > 0 {
+      parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+    }
+    return parts.isEmpty ? stream.displayLabel : parts.joined(separator: " · ")
+  }
+
+  private var technicalDetailLine: String {
+    var parts: [String] = []
+    if !stream.displayLabel.isEmpty { parts.append(stream.displayLabel) }
+    if let codec = stream.videoCodec { parts.append(codec) }
+    if let container = stream.container { parts.append(container) }
+    if let bitRate = stream.bitRate, bitRate > 0 {
+      let mbps = Double(bitRate) / 1_000_000.0
+      parts.append(String(format: "%.1f Mbps", mbps))
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 14) {
+        Button(action: onPlay) {
+          HStack(spacing: 14) {
+            ZStack {
+              Circle()
+                .fill(
+                  isTopPick
+                    ? (colorScheme == .dark ? Color.white.opacity(0.94) : TheaterTheme.textPrimary)
+                    : TheaterTheme.surfacePlaceholder
+                )
+                .frame(width: 34, height: 34)
+              Image(systemName: "play.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(
+                  isTopPick
+                    ? (colorScheme == .dark ? Color.black : Color.white)
+                    : TheaterTheme.textPrimary
+                )
+                .offset(x: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(spacing: 8) {
+                Text(stream.sourceName)
+                  .font(.system(size: 14, weight: .medium))
+                  .foregroundStyle(TheaterTheme.textPrimary)
+
+                if isTopPick {
+                  Text(L10n.t("Recommended"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theaterAccent)
+                }
+              }
+
+              Text(humanSummaryLine)
+                .font(.system(size: 12.5, weight: .regular).monospacedDigit())
+                .foregroundStyle(TheaterTheme.textSecondary)
+                .lineLimit(1)
+
+              if isHovered && !technicalDetailLine.isEmpty && technicalDetailLine != humanSummaryLine {
+                Text(technicalDetailLine)
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(TheaterTheme.textTertiary)
+                  .lineLimit(1)
+                  .transition(.opacity)
+              }
+            }
+
+            Spacer(minLength: 12)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        if let ms = stream.latencyMs {
+          Text("\(ms) ms")
+            .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+            .foregroundStyle(TheaterTheme.textTertiary)
+        }
+
+        Button(action: onTogglePin) {
+          Image(systemName: isPreferred ? "pin.fill" : "pin")
+            .font(.system(size: 12, weight: .regular))
+            .foregroundStyle(isPreferred ? theaterAccent : TheaterTheme.textTertiary)
+            .frame(width: 28, height: 28)
+            .background(
+              Circle()
+                .fill(isPreferred ? theaterAccent.opacity(0.12) : .clear)
+            )
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(isPreferred ? L10n.t("Unpin preferred source") : L10n.t("Pin as preferred source for this title"))
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 13)
+      .background(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .fill(isHovered ? TheaterTheme.surfaceCardHover : .clear)
+      )
+      .animation(.easeOut(duration: 0.16), value: isHovered)
+
+      if showsBottomDivider && !isHovered {
+        GalleryHairline()
+          .padding(.horizontal, 14)
+      }
+    }
+    .padding(.horizontal, -14)
+    .onHover { isHovered = $0 }
+  }
+}
+
+/// 详情页 Hero 双段式雕塑播放按钮弹出菜单内容（一键切换线路，无需向下翻滚）
+struct MacHeroSourcePopoverView: View {
+  @Environment(\.theaterAccent) private var theaterAccent
+  let streams: [ResolvedStream]
+  let preferredSourceID: UUID?
+  let onPlayStream: (ResolvedStream) -> Void
+  let onTogglePreferredSource: (UUID) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack {
+        Text(L10n.t("Switch Source"))
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(TheaterTheme.textTertiary)
+        Spacer()
+        Text("\(streams.count)")
+          .font(.system(size: 11, weight: .regular).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textTertiary)
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 6)
+      .padding(.bottom, 4)
+
+      ScrollView {
+        VStack(spacing: 2) {
+          ForEach(Array(streams.enumerated()), id: \.element.id) { index, stream in
+            popoverRow(stream, isTopPick: index == 0)
+          }
+        }
+      }
+      .frame(maxHeight: 280)
+    }
+    .padding(8)
+    .frame(width: 370)
+  }
+
+  private func popoverRow(_ stream: ResolvedStream, isTopPick: Bool) -> some View {
+    let isPreferred = preferredSourceID == stream.sourceID
+    let summary = [
+      stream.resolutionBadge,
+      stream.hdrFormat,
+      stream.audioSummary,
+      stream.fileSizeBytes.flatMap { $0 > 0 ? ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) : nil },
+    ]
+    .compactMap { $0 }
+    .filter { !$0.isEmpty }
+    .joined(separator: " · ")
+
+    return HStack(spacing: 10) {
+      Button {
+        onPlayStream(stream)
+      } label: {
+        HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+              Text(stream.sourceName)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(TheaterTheme.textPrimary)
+              if isTopPick {
+                Text(L10n.t("Recommended"))
+                  .font(.system(size: 10.5, weight: .medium))
+                  .foregroundStyle(theaterAccent)
+              }
+            }
+            Text(summary.isEmpty ? stream.displayLabel : summary)
+              .font(.system(size: 11.5).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textSecondary)
+              .lineLimit(1)
+          }
+          Spacer(minLength: 6)
+          if let ms = stream.latencyMs {
+            Text("\(ms) ms")
+              .font(.system(size: 11).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      Button {
+        onTogglePreferredSource(stream.sourceID)
+      } label: {
+        Image(systemName: isPreferred ? "pin.fill" : "pin")
+          .font(.system(size: 11.5))
+          .foregroundStyle(isPreferred ? theaterAccent : TheaterTheme.textTertiary)
+          .padding(6)
+      }
+      .buttonStyle(.plain)
+    }
+    .background(
+      RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .fill(isTopPick ? TheaterTheme.surfacePlaceholder : .clear)
+    )
+  }
+}
+#endif

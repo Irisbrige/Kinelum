@@ -15,7 +15,7 @@ enum TheaterPlayerOverlays {
       VStack(spacing: 4) {
         ForEach(cues) { cue in
           Text(cue.text)
-            .font(.system(size: fontSize.pointSize, weight: .semibold, design: .rounded))
+            .font(.system(size: fontSize.pointSize, weight: .semibold, design: TheaterTheme.fontDesign))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .shadow(color: .black.opacity(backgroundOpacity < 0.15 ? 0.95 : 0.45), radius: 3, y: 1)
@@ -46,7 +46,7 @@ enum TheaterPlayerOverlays {
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(.white)
         Text(message.text)
-          .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+          .font(.system(size: 13, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
           .foregroundStyle(.white.opacity(0.95))
       }
       .padding(.horizontal, 15)
@@ -66,7 +66,7 @@ enum TheaterPlayerOverlays {
         .tint(.white)
         .controlSize(.regular)
       Text(isSwitchingSource ? L10n.t("Switching source...") : L10n.t("Preparing Direct Play..."))
-        .font(.system(size: 13, weight: .semibold, design: .rounded))
+        .font(.system(size: 13, weight: .semibold, design: TheaterTheme.fontDesign))
         .foregroundStyle(.white.opacity(0.9))
     }
     .padding(.horizontal, 22)
@@ -116,7 +116,7 @@ enum TheaterPlayerOverlays {
                 Image(systemName: "server.rack")
                   .font(.caption.weight(.semibold))
                 Text(backup.sourceName)
-                  .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                  .font(.system(size: 12.5, weight: .semibold, design: TheaterTheme.fontDesign))
                 if !spec.isEmpty {
                   Text(spec)
                     .font(.caption2)
@@ -204,7 +204,7 @@ enum TheaterPlayerOverlays {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(TheaterTheme.accentBlue)
               Text(episode.name)
-                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .font(.system(size: 13.5, weight: .bold, design: TheaterTheme.fontDesign))
                 .foregroundStyle(.white)
                 .lineLimit(2)
             }
@@ -274,7 +274,7 @@ enum TheaterPlayerOverlays {
         .frame(width: isNarrowPortrait ? 118 : 132, height: 14)
 
         Text("\(percentage)%")
-          .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+          .font(.system(size: 12, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
           .foregroundStyle(.white.opacity(0.9))
           .frame(width: 38, alignment: .trailing)
       }

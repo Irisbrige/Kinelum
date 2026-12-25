@@ -70,7 +70,7 @@ actor SourceAggregator {
         if context.canonicalID.kind == .tv, let season, let episode {
           for entry in enabledSources {
             if !forceRefresh,
-               let cached = await self.cachedSeasonStreams(
+               let cached = self.cachedSeasonStreams(
                  sourceID: entry.config.id,
                  tvID: context.canonicalID.tmdbID,
                  season: season

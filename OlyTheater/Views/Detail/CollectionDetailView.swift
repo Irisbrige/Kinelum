@@ -16,7 +16,7 @@ struct CollectionDetailView: View {
     #if os(iOS)
     112
     #else
-    160
+    178
     #endif
   }
 
@@ -24,7 +24,7 @@ struct CollectionDetailView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -32,7 +32,7 @@ struct CollectionDetailView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
@@ -55,10 +55,10 @@ struct CollectionDetailView: View {
 
       ScrollView {
         if let collection {
-          VStack(alignment: .leading, spacing: 26) {
+          VStack(alignment: .leading, spacing: 30) {
             collectionHeader(collection)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
               let parts = sortedParts
               let watchedCount = parts.filter { watchedKeys.contains($0.id) }.count
               CinemaSectionHeader(
@@ -68,7 +68,7 @@ struct CollectionDetailView: View {
                   : L10n.format("%lld films", parts.count)
               )
 
-              LazyVGrid(columns: columns, spacing: 22) {
+              LazyVGrid(columns: columns, spacing: 28) {
                 ForEach(parts) { item in
                   let isWatched = watchedKeys.contains(item.id)
                   Button {
@@ -109,7 +109,7 @@ struct CollectionDetailView: View {
               }
             }
             .padding(.horizontal, horizontalPadding)
-            .padding(.bottom, 36)
+            .padding(.bottom, 48)
           }
         } else if isLoading {
           ProgressView(L10n.t("Loading collection..."))
@@ -118,7 +118,7 @@ struct CollectionDetailView: View {
         } else if let errorMessage {
           VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
-              .font(.largeTitle)
+              .font(.system(size: 28, weight: .light))
               .foregroundStyle(TheaterTheme.hdrAmber)
             Text(errorMessage)
               .font(.callout)
@@ -134,6 +134,7 @@ struct CollectionDetailView: View {
           .padding(24)
         }
       }
+      .ignoresSafeArea(edges: .top)
     }
     .navigationTitle(collection?.name ?? L10n.t("Collection"))
     #if os(iOS)
@@ -153,7 +154,7 @@ struct CollectionDetailView: View {
   private func collectionHeader(_ collection: CollectionDetail) -> some View {
     let parts = sortedParts
     let watchedCount = parts.filter { watchedKeys.contains($0.id) }.count
-    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.88)
+    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.86)
 
     return ZStack(alignment: .bottomLeading) {
       RelayImageView(
@@ -162,65 +163,52 @@ struct CollectionDetailView: View {
         placeholderSymbol: "film.stack"
       )
       .frame(maxWidth: .infinity)
-      .frame(height: 280)
+      .frame(height: 320)
       .clipped()
 
       LinearGradient(
         stops: [
-          .init(color: .black.opacity(0.25), location: 0.0),
-          .init(color: .black.opacity(0.55), location: 0.55),
+          .init(color: .black.opacity(0.28), location: 0.0),
+          .init(color: .black.opacity(0.50), location: 0.56),
           .init(color: bottomColor, location: 1.0),
         ],
         startPoint: .top,
         endPoint: .bottom
       )
 
-      HStack(alignment: .bottom, spacing: 20) {
-        #if os(macOS)
-        if let poster = collection.posterPath ?? parts.first?.posterPath {
-          RelayImageView(path: poster, size: .w342, placeholderSymbol: "film.stack")
-            .frame(width: 112, height: 168)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.55), radius: 14, y: 8)
-        }
-        #endif
-
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 8) {
-            CinemaSpecBadge(text: L10n.t("Collection"), tint: TheaterTheme.cinemaGold)
-            CinemaSpecBadge(text: L10n.format("%lld films", parts.count), tint: .white)
-            if watchedCount > 0 {
-              CinemaSpecBadge(
-                text: L10n.format("%lld of %lld watched", watchedCount, parts.count),
-                tint: TheaterTheme.successGreen
-              )
-            }
-          }
-
-          Text(collection.name)
-            .font(.system(size: 28, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
-
-          if let overview = collection.overview, !overview.isEmpty {
-            Text(overview)
-              .font(.system(size: 13.5))
-              .lineSpacing(3)
-              .foregroundStyle(.white.opacity(0.84))
-              .lineLimit(3)
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          Text(L10n.t("Collection").uppercased())
+            .tracking(1.4)
+          Text("·").opacity(0.45)
+          Text(L10n.format("%lld films", parts.count))
+          if watchedCount > 0 {
+            Text("·").opacity(0.45)
+            Text(L10n.format("%lld of %lld watched", watchedCount, parts.count))
           }
         }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(Color.white.opacity(0.74))
 
-        Spacer(minLength: 0)
+        Text(collection.name)
+          .font(.system(size: 34, weight: .medium))
+          .tracking(-0.6)
+          .foregroundStyle(.white)
+          .shadow(color: .black.opacity(0.4), radius: 10, y: 3)
+
+        if let overview = collection.overview, !overview.isEmpty {
+          Text(overview)
+            .font(.system(size: 13.5))
+            .lineSpacing(4)
+            .foregroundStyle(Color.white.opacity(0.78))
+            .frame(maxWidth: 600, alignment: .leading)
+            .lineLimit(3)
+        }
       }
       .padding(.horizontal, horizontalPadding)
-      .padding(.bottom, 22)
+      .padding(.bottom, 28)
     }
-    .frame(height: 280)
+    .frame(height: 320)
   }
 
   private func loadCollection() async {

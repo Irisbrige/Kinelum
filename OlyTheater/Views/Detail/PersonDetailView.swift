@@ -19,7 +19,7 @@ struct PersonDetailView: View {
     #if os(iOS)
     112
     #else
-    158
+    178
     #endif
   }
 
@@ -27,7 +27,7 @@ struct PersonDetailView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 156, maximum: 182), spacing: 20)]
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -35,7 +35,7 @@ struct PersonDetailView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
@@ -55,7 +55,7 @@ struct PersonDetailView: View {
 
       ScrollView {
         if let person {
-          VStack(alignment: .leading, spacing: 22) {
+          VStack(alignment: .leading, spacing: 30) {
             profileHeader(person)
 
             if !person.creditItems.isEmpty {
@@ -63,7 +63,12 @@ struct PersonDetailView: View {
             }
           }
           .padding(.horizontal, horizontalPadding)
+          #if os(macOS)
+          .padding(.top, 58)
+          .padding(.bottom, 48)
+          #else
           .padding(.vertical, 20)
+          #endif
         } else if isLoading {
           ProgressView(L10n.t("Loading profile..."))
             .foregroundStyle(TheaterTheme.textSecondary)
@@ -71,7 +76,7 @@ struct PersonDetailView: View {
         } else if let errorMessage {
           VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
-              .font(.largeTitle)
+              .font(.system(size: 28, weight: .light))
               .foregroundStyle(TheaterTheme.hdrAmber)
             Text(errorMessage)
               .font(.callout)
@@ -98,30 +103,32 @@ struct PersonDetailView: View {
   }
 
   private func profileHeader(_ person: PersonDetail) -> some View {
-    HStack(alignment: .top, spacing: 18) {
+    HStack(alignment: .top, spacing: 24) {
       RelayImageView(path: person.profilePath, size: .w342, placeholderSymbol: "person.fill")
-        .frame(width: 96, height: 144)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
-        .shadow(color: TheaterTheme.shadowColor, radius: 12, y: 5)
+        .frame(width: 104, height: 156)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.6))
+        .shadow(color: TheaterTheme.shadowColor, radius: 14, y: 6)
 
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: 8) {
         Text(person.name)
-          .font(.system(size: 24, weight: .heavy, design: .rounded))
+          .font(.system(size: 28, weight: .light))
+          .tracking(-0.4)
           .foregroundStyle(TheaterTheme.textPrimary)
 
         if let birthday = person.birthday {
           Text(birthday + (person.placeOfBirth.map { " · \($0)" } ?? ""))
-            .font(.caption)
+            .font(.system(size: 12.5))
             .foregroundStyle(TheaterTheme.textTertiary)
         }
 
-        if let bio = person.biography {
+        if let bio = person.biography, !bio.isEmpty {
           Text(bio)
-            .font(.system(size: 13))
-            .lineSpacing(3)
+            .font(.system(size: 13.5))
+            .lineSpacing(5)
             .foregroundStyle(TheaterTheme.textSecondary)
-            .lineLimit(isBioExpanded ? nil : 3)
+            .frame(maxWidth: 640, alignment: .leading)
+            .lineLimit(isBioExpanded ? nil : 4)
             .onTapGesture {
               withAnimation(.easeInOut(duration: 0.2)) {
                 isBioExpanded.toggle()
@@ -131,21 +138,54 @@ struct PersonDetailView: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(16)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+    .padding(20)
+    .gallerySculptedSurface(cornerRadius: 16)
   }
 
   private func filmographySection(_ person: PersonDetail) -> some View {
     let credits = displayedCredits
 
-    return VStack(alignment: .leading, spacing: 14) {
+    return VStack(alignment: .leading, spacing: 18) {
+      #if os(macOS)
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .lastTextBaseline, spacing: 18) {
+          CinemaSectionHeader(
+            title: L10n.t("Movies & TV Shows"),
+            subtitle: L10n.format("%lld titles", credits.count)
+          )
+
+          HStack(spacing: 14) {
+            ForEach(PersonCreditFilter.allCases) { option in
+              GalleryTextTabButton(
+                title: filterTitle(for: option),
+                count: countForFilter(option, in: person),
+                isActive: creditFilter == option
+              ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                  creditFilter = option
+                }
+              }
+            }
+          }
+
+          Rectangle()
+            .fill(TheaterTheme.borderSubtle)
+            .frame(width: 0.5, height: 13)
+
+          HStack(spacing: 14) {
+            macSortTab(for: .relevance)
+            macSortTab(for: .releaseDate)
+            macSortTab(for: .rating)
+          }
+        }
+        GalleryHairline()
+      }
+      #else
       CinemaSectionHeader(
         title: L10n.t("Movies & TV Shows"),
         subtitle: L10n.format("%lld titles", credits.count)
       )
 
-      // 筛选栏（全部 / 电影 / 剧集 / 其他）+ 排序栏（默认 / 时间正反 / 评分正反）
       VStack(alignment: .leading, spacing: 10) {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
@@ -183,12 +223,13 @@ struct PersonDetailView: View {
 
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
-            sortPill(for: .relevance)
-            sortPill(for: .releaseDate)
-            sortPill(for: .rating)
+            iosSortPill(for: .relevance)
+            iosSortPill(for: .releaseDate)
+            iosSortPill(for: .rating)
           }
         }
       }
+      #endif
 
       if credits.isEmpty {
         Text(L10n.t("No matching titles in this category."))
@@ -196,7 +237,7 @@ struct PersonDetailView: View {
           .foregroundStyle(TheaterTheme.textSecondary)
           .frame(maxWidth: .infinity, minHeight: 140)
       } else {
-        LazyVGrid(columns: columns, spacing: 22) {
+        LazyVGrid(columns: columns, spacing: 28) {
           ForEach(credits) { credit in
             Button {
               onSelectMedia(credit.media.canonicalID)
@@ -214,7 +255,36 @@ struct PersonDetailView: View {
     }
   }
 
-  private func sortPill(for field: PersonCreditSortField) -> some View {
+  #if os(macOS)
+  private func macSortTab(for field: PersonCreditSortField) -> some View {
+    let isActive = sortField == field
+    return Button {
+      withAnimation(.easeInOut(duration: 0.16)) {
+        if sortField == field {
+          if field != .relevance {
+            sortDirection.toggle()
+          }
+        } else {
+          sortField = field
+          sortDirection = .descending
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Text(sortTitle(for: field))
+          .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
+        if isActive, field != .relevance {
+          Image(systemName: sortDirection == .descending ? "arrow.down" : "arrow.up")
+            .font(.system(size: 9.5, weight: .medium))
+        }
+      }
+      .foregroundStyle(isActive ? TheaterTheme.textPrimary : TheaterTheme.textTertiary)
+      .padding(.vertical, 4)
+    }
+    .buttonStyle(.plain)
+  }
+  #else
+  private func iosSortPill(for field: PersonCreditSortField) -> some View {
     let isActive = sortField == field
     return Button {
       withAnimation(.easeInOut(duration: 0.16)) {
@@ -229,8 +299,6 @@ struct PersonDetailView: View {
       }
     } label: {
       HStack(spacing: 5) {
-        Image(systemName: sortIcon(for: field))
-          .font(.system(size: 11, weight: .semibold))
         Text(sortTitle(for: field))
           .font(.system(size: 12, weight: .semibold, design: .rounded))
         if isActive, field != .relevance {
@@ -252,6 +320,7 @@ struct PersonDetailView: View {
     }
     .buttonStyle(.plain)
   }
+  #endif
 
   private func countForFilter(_ filter: PersonCreditFilter, in person: PersonDetail) -> Int {
     switch filter {
@@ -276,14 +345,6 @@ struct PersonDetailView: View {
     case .relevance: L10n.t("Default")
     case .releaseDate: L10n.t("Release Date")
     case .rating: L10n.t("Rating")
-    }
-  }
-
-  private func sortIcon(for field: PersonCreditSortField) -> String {
-    switch field {
-    case .relevance: "sparkles"
-    case .releaseDate: "calendar"
-    case .rating: "star.fill"
     }
   }
 

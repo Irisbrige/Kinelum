@@ -20,7 +20,7 @@ struct TheaterVideoInfoHUD: View {
           .foregroundStyle(theaterAccent)
 
         Text(L10n.t("Video Info"))
-          .font(.system(size: 13.5, weight: .bold, design: .rounded))
+          .font(.system(size: 13.5, weight: .bold, design: TheaterTheme.fontDesign))
           .foregroundStyle(.white)
 
         Spacer(minLength: 8)
@@ -108,14 +108,14 @@ struct TheaterVideoInfoHUD: View {
   private func videoInfoRow(label: String, value: String, accent: Color? = nil) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Text(label)
-        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+        .font(.system(size: 11.5, weight: .medium, design: TheaterTheme.fontDesign))
         .foregroundStyle(.white.opacity(0.58))
         .lineLimit(1)
 
       Spacer(minLength: 8)
 
       Text(value)
-        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .font(.system(size: 11.5, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
         .foregroundStyle(accent ?? .white.opacity(0.95))
         .multilineTextAlignment(.trailing)
         .lineLimit(2)

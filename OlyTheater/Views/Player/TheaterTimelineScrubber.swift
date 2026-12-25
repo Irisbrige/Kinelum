@@ -36,7 +36,7 @@ struct TheaterTimelineScrubber: View {
   var body: some View {
     HStack(spacing: 10) {
       Text(MediaMetadata.formatTime(displayedTime))
-        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .font(.system(size: 11.5, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
         .foregroundStyle(.white.opacity(0.95))
         .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
         .frame(width: 50, alignment: .trailing)
@@ -44,7 +44,7 @@ struct TheaterTimelineScrubber: View {
       timelineTrack
 
       Text("-\(MediaMetadata.formatTime(max(session.duration - displayedTime, 0)))")
-        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .font(.system(size: 11.5, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
         .foregroundStyle(.white.opacity(0.84))
         .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
         .frame(width: 54, alignment: .leading)
@@ -177,7 +177,7 @@ struct TheaterTimelineScrubber: View {
       }
 
       Text(MediaMetadata.formatTime(time))
-        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .font(.system(size: 10.5, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)

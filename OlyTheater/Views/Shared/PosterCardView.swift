@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct PosterCardView: View {
+  @Environment(\.colorScheme) private var colorScheme
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let item: MediaSummary
-  var width: CGFloat = 158
+  var width: CGFloat = 176
   var isPlayable: Bool = false
   var isWatched: Bool = false
 
@@ -12,6 +13,94 @@ struct PosterCardView: View {
   var body: some View {
     let _ = appLanguageRaw
 
+    #if os(macOS)
+    macGalleryPosterCard
+    #else
+    iosPosterCard
+    #endif
+  }
+
+  #if os(macOS)
+  /// 「静谧画廊」零干扰纯粹电影海报：画面无四角角标、无厚边框、无黑罩遮挡
+  private var macGalleryPosterCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      RelayImageView(
+        path: item.posterPath,
+        size: .w342,
+        placeholderSymbol: item.canonicalID.kind == .movie ? "film" : "tv"
+      )
+      .frame(width: width, height: width * 1.5)
+      .brightness(isHovering ? 0.03 : 0)
+      .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(
+            colorScheme == .dark
+              ? Color.white.opacity(isHovering ? 0.22 : 0.08)
+              : Color.black.opacity(isHovering ? 0.10 : 0.045),
+            lineWidth: 0.6
+          )
+      )
+      .shadow(
+        color: isHovering ? TheaterTheme.hoverShadowColor : TheaterTheme.shadowColor,
+        radius: isHovering ? 22 : 12,
+        y: isHovering ? 12 : 6
+      )
+      .offset(y: isHovering ? -4 : 0)
+      .animation(.easeOut(duration: 0.24), value: isHovering)
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(item.title)
+          .font(.system(size: 13.5, weight: .medium))
+          .foregroundStyle(TheaterTheme.textPrimary)
+          .lineLimit(1)
+
+        HStack(spacing: 5) {
+          if isPlayable {
+            Circle()
+              .fill(TheaterTheme.successGreen)
+              .frame(width: 5, height: 5)
+          }
+
+          if let year = item.releaseYear {
+            Text(String(year))
+              .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          if item.releaseYear != nil, let rating = item.voteAverage, rating > 0 {
+            Text("·")
+              .font(.system(size: 11.5))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          if let rating = item.voteAverage, rating > 0 {
+            Text("★ \(String(format: "%.1f", rating))")
+              .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+
+          Spacer(minLength: 0)
+
+          if isWatched {
+            Image(systemName: "checkmark")
+              .font(.system(size: 9.5, weight: .semibold))
+              .foregroundStyle(TheaterTheme.successGreen.opacity(0.85))
+          }
+        }
+      }
+      .padding(.horizontal, 1)
+    }
+    .frame(width: width, alignment: .leading)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      isHovering = hovering
+    }
+  }
+  #endif
+
+  #if !os(macOS)
+  private var iosPosterCard: some View {
     VStack(alignment: .leading, spacing: 8) {
       ZStack(alignment: .bottomLeading) {
         RelayImageView(
@@ -21,14 +110,12 @@ struct PosterCardView: View {
         )
         .frame(width: width, height: width * 1.5)
 
-        // 底部微弱渐隐，衬托微徽标
         LinearGradient(
           colors: [.clear, .clear, .black.opacity(0.65)],
           startPoint: .top,
           endPoint: .bottom
         )
 
-        // 顶部角标行：左上轻量可播角标 + 右上评分徽标
         VStack {
           HStack {
             if isPlayable {
@@ -66,23 +153,6 @@ struct PosterCardView: View {
           Spacer()
         }
 
-        // macOS 悬停中心播放提示
-        #if os(macOS)
-        if isHovering {
-          ZStack {
-            Color.black.opacity(0.25)
-            Image(systemName: "play.fill")
-              .font(.system(size: 20, weight: .bold))
-              .foregroundStyle(.white)
-              .padding(14)
-              .background(.black.opacity(0.55), in: Circle())
-              .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
-          }
-          .transition(.opacity)
-        }
-        #endif
-
-        // 底部角标行：左下角类型小徽标 + 右下角已看标记
         HStack(spacing: 4) {
           Text(item.canonicalID.kind == .movie ? L10n.t("MOVIE") : L10n.t("SERIES"))
             .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -109,14 +179,9 @@ struct PosterCardView: View {
       .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 13, style: .continuous)
-          .strokeBorder(
-            isHovering ? TheaterTheme.borderStrong : TheaterTheme.borderSubtle,
-            lineWidth: isHovering ? 1.2 : 0.8
-          )
+          .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8)
       )
-      .shadow(color: TheaterTheme.shadowColor, radius: isHovering ? 16 : 8, y: isHovering ? 8 : 4)
-      .scaleEffect(isHovering ? 1.03 : 1.0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovering)
+      .shadow(color: TheaterTheme.shadowColor, radius: 8, y: 4)
 
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title)
@@ -132,8 +197,6 @@ struct PosterCardView: View {
       }
     }
     .frame(width: width, alignment: .leading)
-    .onHover { hovering in
-      isHovering = hovering
-    }
   }
+  #endif
 }

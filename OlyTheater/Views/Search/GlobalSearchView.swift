@@ -35,6 +35,7 @@ struct GlobalSearchView: View {
   @Environment(\.theaterAccent) private var theaterAccent
   #if os(macOS)
   @Environment(\.openWindow) private var openWindow
+  @FocusState private var isSearchFieldFocused: Bool
   #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
@@ -68,7 +69,7 @@ struct GlobalSearchView: View {
     #if os(iOS)
     112
     #else
-    160
+    178
     #endif
   }
 
@@ -76,7 +77,7 @@ struct GlobalSearchView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -84,7 +85,15 @@ struct GlobalSearchView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 156, maximum: 220), spacing: 12)]
     #else
-    [GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 14)]
+    [GridItem(.adaptive(minimum: 228, maximum: 284), spacing: 16)]
+    #endif
+  }
+
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    36
     #endif
   }
 
@@ -107,8 +116,12 @@ struct GlobalSearchView: View {
       TheaterCanvasBackground()
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
-          modePickerBar
+        VStack(alignment: .leading, spacing: 26) {
+          #if os(macOS)
+          macSearchHeader
+          #else
+          iosModePickerBar
+          #endif
 
           if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             emptyPromptView
@@ -118,19 +131,28 @@ struct GlobalSearchView: View {
             directSourceResultsContent
           }
         }
-        .padding(20)
+        .padding(.horizontal, horizontalPadding)
+        #if os(macOS)
+        .padding(.top, 26)
+        .padding(.bottom, 48)
+        #else
+        .padding(.vertical, 20)
+        #endif
       }
     }
     .navigationTitle(L10n.t("Search"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
-    #endif
     .searchable(text: $query, prompt: L10n.t("Search movies, TV shows, people..."))
     .onSubmit(of: .search) {
       recordSearchQuery(query)
     }
+    #endif
     .onAppear {
       recentSearches = SearchHistoryStore.shared.load()
+      #if os(macOS)
+      isSearchFieldFocused = true
+      #endif
     }
     .task(id: "\(query)-\(searchMode.rawValue)-\(appLanguageRaw)") {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,7 +193,62 @@ struct GlobalSearchView: View {
     #endif
   }
 
-  private var modePickerBar: some View {
+  // MARK: - macOS Sculpted Search Header
+
+  #if os(macOS)
+  private var macSearchHeader: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      MacGalleryPageHeader(title: L10n.t("Search")) {
+        HStack(spacing: 18) {
+          ForEach(SearchMode.allCases) { mode in
+            GalleryTextTabButton(title: mode.title, isActive: searchMode == mode) {
+              withAnimation(.easeInOut(duration: 0.16)) {
+                searchMode = mode
+              }
+            }
+          }
+        }
+      }
+
+      HStack(spacing: 12) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 14, weight: .regular))
+          .foregroundStyle(TheaterTheme.textTertiary)
+
+        TextField(
+          L10n.t("Search movies, TV shows, people..."),
+          text: $query
+        )
+        .textFieldStyle(.plain)
+        .font(.system(size: 15, weight: .regular))
+        .foregroundStyle(TheaterTheme.textPrimary)
+        .focused($isSearchFieldFocused)
+        .onSubmit {
+          recordSearchQuery(query)
+        }
+
+        if !query.isEmpty {
+          Button {
+            query = ""
+            isSearchFieldFocused = true
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+              .font(.system(size: 13))
+              .foregroundStyle(TheaterTheme.textTertiary)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
+      .frame(maxWidth: 560)
+      .gallerySculptedSurface(cornerRadius: 13)
+    }
+  }
+  #endif
+
+  #if !os(macOS)
+  private var iosModePickerBar: some View {
     HStack(spacing: 4) {
       ForEach(SearchMode.allCases) { mode in
         let active = searchMode == mode
@@ -198,12 +275,13 @@ struct GlobalSearchView: View {
     .background(TheaterTheme.surfaceCard, in: Capsule())
     .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
   }
+  #endif
 
   private var emptyPromptView: some View {
-    VStack(alignment: .leading, spacing: 24) {
+    VStack(alignment: .leading, spacing: 28) {
       if !recentSearches.isEmpty {
         VStack(alignment: .leading, spacing: 12) {
-          HStack {
+          HStack(alignment: .firstTextBaseline) {
             CinemaSectionHeader(title: L10n.t("Recent Searches"))
             Spacer()
             Button(L10n.t("Clear History")) {
@@ -211,8 +289,8 @@ struct GlobalSearchView: View {
                 recentSearches = SearchHistoryStore.shared.clear()
               }
             }
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundStyle(TheaterTheme.textSecondary)
+            .font(.system(size: 12))
+            .foregroundStyle(TheaterTheme.textTertiary)
             .buttonStyle(.plain)
           }
 
@@ -223,15 +301,10 @@ struct GlobalSearchView: View {
                   Button {
                     query = term
                   } label: {
-                    HStack(spacing: 5) {
-                      Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(TheaterTheme.textTertiary)
-                      Text(term)
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(TheaterTheme.textPrimary)
-                        .lineLimit(1)
-                    }
+                    Text(term)
+                      .font(.system(size: 12.5, weight: .regular))
+                      .foregroundStyle(TheaterTheme.textPrimary)
+                      .lineLimit(1)
                   }
                   .buttonStyle(.plain)
 
@@ -241,43 +314,43 @@ struct GlobalSearchView: View {
                     }
                   } label: {
                     Image(systemName: "xmark")
-                      .font(.system(size: 9.5, weight: .bold))
+                      .font(.system(size: 9, weight: .medium))
                       .foregroundStyle(TheaterTheme.textTertiary)
                   }
                   .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(TheaterTheme.surfaceCard, in: Capsule())
-                .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+                .padding(.vertical, 6.5)
+                .gallerySculptedSurface(cornerRadius: 99)
               }
             }
+            .padding(.vertical, 4)
           }
         }
       }
 
-      VStack(spacing: 14) {
-        Image(systemName: searchMode == .catalog ? "magnifyingglass.circle.fill" : "server.rack")
-          .font(.system(size: 52))
-          .foregroundStyle(theaterAccent.opacity(0.85))
+      VStack(spacing: 10) {
+        Image(systemName: searchMode == .catalog ? "magnifyingglass" : "server.rack")
+          .font(.system(size: 30, weight: .ultraLight))
+          .foregroundStyle(TheaterTheme.textTertiary)
         Text(
           searchMode == .catalog
             ? L10n.t("Explore the Global Catalog")
             : L10n.t("Search Connected Sources Directly")
         )
-        .font(.title3.weight(.bold))
+        .font(.system(size: 16, weight: .medium))
         .foregroundStyle(TheaterTheme.textPrimary)
         Text(
           searchMode == .catalog
             ? L10n.t("Search movies, TV shows, and people across TMDB, then stream from any of your Emby servers.")
             : L10n.t("Find unscraped videos, concerts, documentaries, or niche titles directly inside your enabled Emby servers.")
         )
-        .font(.callout)
+        .font(.system(size: 13))
         .foregroundStyle(TheaterTheme.textSecondary)
         .multilineTextAlignment(.center)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: 400)
       }
-      .frame(maxWidth: .infinity, minHeight: recentSearches.isEmpty ? 340 : 250)
+      .frame(maxWidth: .infinity, minHeight: recentSearches.isEmpty ? 320 : 220)
     }
   }
 
@@ -286,18 +359,18 @@ struct GlobalSearchView: View {
     if isSearching && !hasAnyCatalogResult {
       ProgressView(L10n.t("Searching..."))
         .foregroundStyle(TheaterTheme.textSecondary)
-        .frame(maxWidth: .infinity, minHeight: 260)
+        .frame(maxWidth: .infinity, minHeight: 240)
     } else if let errorMessage {
       VStack(spacing: 10) {
         Image(systemName: "exclamationmark.triangle")
-          .font(.largeTitle)
+          .font(.system(size: 26, weight: .light))
           .foregroundStyle(TheaterTheme.hdrAmber)
         Text(errorMessage)
           .font(.callout)
           .foregroundStyle(TheaterTheme.textSecondary)
           .textSelection(.enabled)
       }
-      .frame(maxWidth: .infinity, minHeight: 260)
+      .frame(maxWidth: .infinity, minHeight: 240)
     } else if !hasAnyCatalogResult {
       ContentUnavailableView.search(text: query)
     } else {
@@ -328,22 +401,22 @@ struct GlobalSearchView: View {
               LazyHStack(spacing: 14) {
                 ForEach(peopleResults) { person in
                   personCard(person)
-                    .frame(width: 240)
+                    .frame(width: 244)
                 }
               }
-              .padding(.vertical, 2)
+              .padding(.vertical, 4)
             }
           }
         }
       }
 
       if showMediaSection {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
           CinemaSectionHeader(
             title: peopleResults.isEmpty ? L10n.t("Results") : L10n.t("Movies & TV Shows"),
             subtitle: L10n.format("%lld matches", mediaResults.count)
           )
-          LazyVGrid(columns: columns, spacing: 22) {
+          LazyVGrid(columns: columns, spacing: 28) {
             ForEach(mediaResults) { item in
               Button {
                 recordSearchQuery(query)
@@ -401,11 +474,16 @@ struct GlobalSearchView: View {
           subtitle: L10n.format("%lld matches", snap.items.count)
         )
 
-        VStack(spacing: 10) {
-          ForEach(snap.items) { item in
+        VStack(spacing: 0) {
+          ForEach(Array(snap.items.enumerated()), id: \.element.id) { index, item in
             directSearchItemRow(item)
+            if index < snap.items.count - 1 {
+              GalleryHairline()
+                .padding(.horizontal, 16)
+            }
           }
         }
+        .gallerySculptedSurface(cornerRadius: 16)
       }
     } else if isSearching {
       ProgressView(L10n.t("Searching..."))
@@ -416,7 +494,7 @@ struct GlobalSearchView: View {
 
   private func directSourceStatusStrip(_ states: [UUID: SourceQueryState]) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
+      HStack(spacing: 14) {
         ForEach(Array(states.keys).sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
           let name = sourceConfigsByID[id]?.displayName ?? L10n.t("Sources")
           let state = states[id] ?? .loading
@@ -425,35 +503,26 @@ struct GlobalSearchView: View {
               reauthMode = .edit(config, focusReauth: true)
             } label: {
               HStack(spacing: 6) {
-                Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.red)
+                Circle().fill(Color.red).frame(width: 6, height: 6)
                 Text(L10n.format("%@ · auth expired", name))
-                  .font(.system(size: 11, weight: .semibold, design: .rounded))
+                  .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(.red)
                 Text(L10n.t("Re-Login"))
-                  .font(.system(size: 10, weight: .bold, design: .rounded))
-                  .foregroundStyle(.white)
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 2)
-                  .background(Color.red.opacity(0.85), in: Capsule())
+                  .font(.system(size: 11.5, weight: .medium))
+                  .foregroundStyle(.red)
+                  .underline()
               }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(Color.red.opacity(0.12), in: Capsule())
             }
             .buttonStyle(.plain)
           } else {
             HStack(spacing: 6) {
               Circle()
                 .fill(directStateColor(state))
-                .frame(width: 7, height: 7)
+                .frame(width: 6, height: 6)
               Text(directStateText(name: name, state: state))
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(TheaterTheme.textPrimary.opacity(0.84))
+                .font(.system(size: 12))
+                .foregroundStyle(TheaterTheme.textTertiary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(TheaterTheme.surfaceCard, in: Capsule())
-            .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
           }
         }
       }
@@ -471,29 +540,26 @@ struct GlobalSearchView: View {
             headers: item.imageHeaders,
             placeholderSymbol: item.kind == .series ? "tv" : "film"
           )
-          .frame(width: 58, height: 82)
-          .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
+          .frame(width: 54, height: 78)
+          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.5))
 
-          VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-              CinemaSpecBadge(text: item.sourceName, tint: theaterAccent)
-              if item.canonicalID != nil {
-                CinemaSpecBadge(text: "TMDB", tint: TheaterTheme.successGreen)
-              }
-              if let stream = item.streams.first, let res = stream.resolutionBadge {
-                CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : TheaterTheme.textSecondary)
-              }
-            }
-
+          VStack(alignment: .leading, spacing: 4) {
             Text(item.title)
-              .font(.system(size: 14.5, weight: .bold, design: .rounded))
+              .font(.system(size: 14, weight: .medium))
               .foregroundStyle(TheaterTheme.textPrimary)
               .lineLimit(2)
 
-            if let subtitle = item.subtitle {
-              Text(subtitle)
-                .font(.caption)
+            let metaParts = [
+              item.sourceName,
+              item.streams.first?.resolutionBadge,
+              item.subtitle,
+            ]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            if !metaParts.isEmpty {
+              Text(metaParts.joined(separator: " · "))
+                .font(.system(size: 12))
                 .foregroundStyle(TheaterTheme.textSecondary)
                 .lineLimit(1)
             }
@@ -511,18 +577,24 @@ struct GlobalSearchView: View {
         } label: {
           Label(L10n.t("Play"), systemImage: "play.fill")
         }
-        .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+        .buttonStyle(CinemaGlassButtonStyle(compact: true))
       }
     }
-    .padding(12)
-    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
   }
 
   private var scopeFilterBar: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 16) {
       ForEach(SearchScope.allCases) { option in
         let isSelected = scope == option
+        #if os(macOS)
+        GalleryTextTabButton(title: option.title, isActive: isSelected) {
+          withAnimation(.easeInOut(duration: 0.16)) {
+            scope = option
+          }
+        }
+        #else
         Button {
           withAnimation(.easeInOut(duration: 0.16)) {
             scope = option
@@ -543,6 +615,7 @@ struct GlobalSearchView: View {
             )
         }
         .buttonStyle(.plain)
+        #endif
       }
       Spacer()
     }
@@ -555,26 +628,26 @@ struct GlobalSearchView: View {
     } label: {
       HStack(spacing: 12) {
         RelayImageView(path: person.profilePath, size: .w185, placeholderSymbol: "person.fill")
-          .frame(width: 58, height: 58)
+          .frame(width: 52, height: 52)
           .clipShape(Circle())
-          .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
+          .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.6))
 
         VStack(alignment: .leading, spacing: 3) {
           Text(person.name)
-            .font(.system(size: 14, weight: .bold, design: .rounded))
+            .font(.system(size: 13.5, weight: .medium))
             .foregroundStyle(TheaterTheme.textPrimary)
             .lineLimit(1)
 
           if let dept = person.knownForDepartment {
             Text(dept)
-              .font(.system(size: 11, weight: .semibold, design: .rounded))
-              .foregroundStyle(theaterAccent)
+              .font(.system(size: 11.5))
+              .foregroundStyle(TheaterTheme.textSecondary)
               .lineLimit(1)
           }
 
           if !person.knownForTitles.isEmpty {
             Text(person.knownForTitles.joined(separator: " · "))
-              .font(.caption2)
+              .font(.system(size: 11))
               .foregroundStyle(TheaterTheme.textTertiary)
               .lineLimit(1)
           }
@@ -583,12 +656,11 @@ struct GlobalSearchView: View {
         Spacer(minLength: 0)
 
         Image(systemName: "chevron.right")
-          .font(.system(size: 11, weight: .semibold))
+          .font(.system(size: 10.5, weight: .medium))
           .foregroundStyle(TheaterTheme.textTertiary)
       }
-      .padding(11)
-      .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.85))
+      .padding(12)
+      .gallerySculptedSurface(cornerRadius: 14)
       .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
     .buttonStyle(.plain)
@@ -690,7 +762,7 @@ struct GlobalSearchView: View {
       let freshPeople = paged.people.filter { existingPeople.insert($0.id).inserted }
       peopleResults.append(contentsOf: freshPeople)
     } catch {
-      // 分页加载失败静默保留当前已展示结果，避免覆盖首屏内容
+      // 分页加载失败静默保留当前已展示结果
     }
   }
 

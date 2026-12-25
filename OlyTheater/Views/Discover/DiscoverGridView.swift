@@ -204,7 +204,7 @@ struct DiscoverGridView: View {
     #if os(iOS)
     112
     #else
-    160
+    178
     #endif
   }
 
@@ -212,7 +212,7 @@ struct DiscoverGridView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 158, maximum: 184), spacing: 20)]
+    [GridItem(.adaptive(minimum: 176, maximum: 204), spacing: 24)]
     #endif
   }
 
@@ -220,7 +220,7 @@ struct DiscoverGridView: View {
     #if os(iOS)
     16
     #else
-    28
+    36
     #endif
   }
 
@@ -240,6 +240,15 @@ struct DiscoverGridView: View {
     return "\(sortOption.rawValue)|\(selectedEra.rawValue)|\(selectedLanguage.rawValue)|\(networkPart)|\(selectedRating.rawValue)|\(genrePart)"
   }
 
+  private var selectedGenreMenuTitle: String {
+    guard !selectedGenreIDs.isEmpty else { return L10n.t("All Genres") }
+    let names = genres.filter { selectedGenreIDs.contains($0.id) }.map(\.name)
+    if names.count == 1, let first = names.first {
+      return first
+    }
+    return "\(names.first ?? L10n.t("All Genres")) +\(max(names.count - 1, 0))"
+  }
+
   var body: some View {
     let _ = appLanguageRaw
 
@@ -247,8 +256,12 @@ struct DiscoverGridView: View {
       TheaterCanvasBackground()
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
-          filterBar
+        VStack(alignment: .leading, spacing: 28) {
+          #if os(macOS)
+          macGalleryHeader
+          #else
+          iosFilterBar
+          #endif
 
           if let errorMessage, items.isEmpty {
             VStack(spacing: 12) {
@@ -263,7 +276,7 @@ struct DiscoverGridView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 260)
           } else {
-            LazyVGrid(columns: columns, spacing: 22) {
+            LazyVGrid(columns: columns, spacing: 28) {
               ForEach(displayedItems) { item in
                 Button {
                   onSelectMedia(item.canonicalID)
@@ -309,7 +322,12 @@ struct DiscoverGridView: View {
           }
         }
         .padding(.horizontal, horizontalPadding)
+        #if os(macOS)
+        .padding(.top, 26)
+        .padding(.bottom, 48)
+        #else
         .padding(.vertical, 18)
+        #endif
       }
     }
     .navigationTitle(kindBinding != nil ? L10n.t("Catalog") : (kind == .movie ? L10n.t("Movies") : L10n.t("TV Shows")))
@@ -346,7 +364,176 @@ struct DiscoverGridView: View {
     return items.filter { container.isMediaPlayable($0.canonicalID) }
   }
 
-  private var filterBar: some View {
+  // MARK: - macOS「静谧画廊」单行纯文字内联筛选页头
+
+  #if os(macOS)
+  private var macGalleryHeader: some View {
+    MacGalleryPageHeader(title: kind == .movie ? L10n.t("Movies") : L10n.t("TV Shows")) {
+      HStack(spacing: 16) {
+        HStack(spacing: 14) {
+          ForEach(DiscoverSortOption.allCases) { option in
+            GalleryTextTabButton(
+              title: option.title,
+              isActive: sortOption == option
+            ) {
+              sortOption = option
+              if option == .upcoming {
+                selectedEra = .all
+              }
+            }
+          }
+        }
+
+        Rectangle()
+          .fill(TheaterTheme.borderSubtle)
+          .frame(width: 0.5, height: 13)
+
+        if !genres.isEmpty {
+          Menu {
+            Button {
+              selectedGenreIDs.removeAll()
+            } label: {
+              if selectedGenreIDs.isEmpty {
+                Label(L10n.t("All Genres"), systemImage: "checkmark")
+              } else {
+                Text(L10n.t("All Genres"))
+              }
+            }
+
+            Divider()
+
+            ForEach(genres) { genre in
+              Button {
+                if selectedGenreIDs.contains(genre.id) {
+                  selectedGenreIDs.remove(genre.id)
+                } else {
+                  selectedGenreIDs.insert(genre.id)
+                }
+              } label: {
+                if selectedGenreIDs.contains(genre.id) {
+                  Label(genre.name, systemImage: "checkmark")
+                } else {
+                  Text(genre.name)
+                }
+              }
+            }
+          } label: {
+            GalleryInlineMenuLabel(
+              title: selectedGenreMenuTitle,
+              isActive: !selectedGenreIDs.isEmpty
+            )
+          }
+          .menuStyle(.borderlessButton)
+          .fixedSize()
+        }
+
+        Menu {
+          ForEach(DiscoverEraFilter.allCases) { era in
+            Button {
+              selectedEra = era
+              if era != .all && sortOption == .upcoming {
+                sortOption = .popular
+              }
+            } label: {
+              if selectedEra == era {
+                Label(era.title, systemImage: "checkmark")
+              } else {
+                Text(era.title)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(title: selectedEra.title, isActive: selectedEra != .all)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+
+        Menu {
+          ForEach(DiscoverLanguageFilter.allCases) { lang in
+            Button {
+              selectedLanguage = lang
+            } label: {
+              if selectedLanguage == lang {
+                Label(lang.title, systemImage: "checkmark")
+              } else {
+                Text(lang.title)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(title: selectedLanguage.title, isActive: selectedLanguage != .all)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+
+        if kind == .tv {
+          Menu {
+            ForEach(DiscoverNetworkFilter.allCases) { network in
+              Button {
+                selectedNetwork = network
+              } label: {
+                if selectedNetwork == network {
+                  Label(network.title, systemImage: "checkmark")
+                } else {
+                  Text(network.title)
+                }
+              }
+            }
+          } label: {
+            GalleryInlineMenuLabel(title: selectedNetwork.title, isActive: selectedNetwork != .all)
+          }
+          .menuStyle(.borderlessButton)
+          .fixedSize()
+        }
+
+        Menu {
+          ForEach(DiscoverRatingFilter.allCases) { rating in
+            Button {
+              selectedRating = rating
+            } label: {
+              if selectedRating == rating {
+                Label(rating.title, systemImage: "checkmark")
+              } else {
+                Text(rating.title)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(title: selectedRating.title, isActive: selectedRating != .all)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+
+        if !container.playableCanonicalKeys.isEmpty {
+          GalleryTextTabButton(
+            title: L10n.t("Playable Only"),
+            leadingDotColor: TheaterTheme.successGreen,
+            isActive: playableOnly
+          ) {
+            withAnimation(.easeInOut(duration: 0.16)) {
+              playableOnly.toggle()
+            }
+          }
+        }
+
+        if hasActiveFilters {
+          Button(L10n.t("Reset Filters")) {
+            resetAllFilters()
+          }
+          .font(.system(size: 12, weight: .regular))
+          .foregroundStyle(TheaterTheme.textTertiary)
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.trailing, 40)
+    }
+  }
+  #endif
+
+  // MARK: - iOS Compact Filter Bar
+
+  #if !os(macOS)
+  private var iosFilterBar: some View {
     VStack(alignment: .leading, spacing: 11) {
       HStack(spacing: 12) {
         if let kindBinding {
@@ -398,7 +585,6 @@ struct DiscoverGridView: View {
         }
       }
 
-      // 多维度筛选下拉胶囊行（年代 / 语言 / 流媒体平台 / 评分 / 重置）
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           Menu {
@@ -417,11 +603,7 @@ struct DiscoverGridView: View {
               }
             }
           } label: {
-            filterMenuPill(
-              icon: "calendar",
-              title: selectedEra.title,
-              isActive: selectedEra != .all
-            )
+            filterMenuPill(icon: "calendar", title: selectedEra.title, isActive: selectedEra != .all)
           }
           .buttonStyle(.plain)
 
@@ -438,11 +620,7 @@ struct DiscoverGridView: View {
               }
             }
           } label: {
-            filterMenuPill(
-              icon: "globe",
-              title: selectedLanguage.title,
-              isActive: selectedLanguage != .all
-            )
+            filterMenuPill(icon: "globe", title: selectedLanguage.title, isActive: selectedLanguage != .all)
           }
           .buttonStyle(.plain)
 
@@ -460,11 +638,7 @@ struct DiscoverGridView: View {
                 }
               }
             } label: {
-              filterMenuPill(
-                icon: "tv",
-                title: selectedNetwork.title,
-                isActive: selectedNetwork != .all
-              )
+              filterMenuPill(icon: "tv", title: selectedNetwork.title, isActive: selectedNetwork != .all)
             }
             .buttonStyle(.plain)
           }
@@ -482,11 +656,7 @@ struct DiscoverGridView: View {
               }
             }
           } label: {
-            filterMenuPill(
-              icon: "star.fill",
-              title: selectedRating.title,
-              isActive: selectedRating != .all
-            )
+            filterMenuPill(icon: "star.fill", title: selectedRating.title, isActive: selectedRating != .all)
           }
           .buttonStyle(.plain)
 
@@ -629,6 +799,9 @@ struct DiscoverGridView: View {
     }
     .buttonStyle(.plain)
   }
+  #endif
+
+  // MARK: - Data Loading
 
   private func resetAllFilters() {
     selectedGenreIDs.removeAll()
@@ -678,7 +851,6 @@ struct DiscoverGridView: View {
     }
   }
 
-  /// 开启「仅看可播」时最多连续向后拉取 5 页以填满海报墙，避免筛选后页面稀疏
   private func ensurePlayableItemsLoaded(targetMinimum: Int = 12) async {
     var extraPagesFetched = 0
     while playableOnly && displayedItems.count < targetMinimum && currentPage < totalPages && extraPagesFetched < 5 {

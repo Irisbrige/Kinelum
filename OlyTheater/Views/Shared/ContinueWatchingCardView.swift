@@ -1,18 +1,108 @@
 import OlyPlaybackModel
 import SwiftUI
 
-/// 16:9 影院风继续观看卡片（带剧照、剩余时长与进度条）
+/// 16:9 影院续播卡片（macOS 采用纯净无字剧照 + 底部极细进度丝线 + 下方静谧双行标题）
 struct ContinueWatchingCardView: View {
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let item: WatchProgress
-  var width: CGFloat = 276
+  var width: CGFloat = 310
 
   @State private var isHovering = false
 
   var body: some View {
     let _ = appLanguageRaw
 
+    #if os(macOS)
+    macGalleryContinueCard
+    #else
+    iosContinueCard
+    #endif
+  }
+
+  #if os(macOS)
+  private var macGalleryContinueCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ZStack(alignment: .bottomLeading) {
+        RelayImageView(
+          path: item.backdropPathSnapshot ?? item.posterPathSnapshot,
+          size: .w780,
+          placeholderSymbol: item.canonicalID.kind == .movie ? "film" : "tv"
+        )
+        .frame(width: width, height: width * 9 / 16)
+        .brightness(isHovering ? 0.03 : 0)
+
+        if !item.isUpNextPlaceholder {
+          GeometryReader { geo in
+            ZStack(alignment: .leading) {
+              Rectangle()
+                .fill(Color.white.opacity(0.22))
+              Rectangle()
+                .fill(Color.white.opacity(0.94))
+                .frame(width: max(geo.size.width * item.progressFraction, 4))
+            }
+          }
+          .frame(height: 2.5)
+        }
+      }
+      .frame(width: width, height: width * 9 / 16)
+      .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(
+            colorScheme == .dark
+              ? Color.white.opacity(isHovering ? 0.22 : 0.08)
+              : Color.black.opacity(isHovering ? 0.10 : 0.045),
+            lineWidth: 0.6
+          )
+      )
+      .shadow(
+        color: isHovering ? TheaterTheme.hoverShadowColor : TheaterTheme.shadowColor,
+        radius: isHovering ? 20 : 12,
+        y: isHovering ? 10 : 6
+      )
+      .offset(y: isHovering ? -3 : 0)
+      .animation(.easeOut(duration: 0.24), value: isHovering)
+
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text(displayTitle)
+          .font(.system(size: 13.5, weight: .medium))
+          .foregroundStyle(TheaterTheme.textPrimary)
+          .lineLimit(1)
+
+        Spacer(minLength: 8)
+
+        Text(macSubtitleText)
+          .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textTertiary)
+          .lineLimit(1)
+      }
+      .padding(.horizontal, 2)
+    }
+    .frame(width: width, alignment: .leading)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      isHovering = hovering
+    }
+  }
+
+  private var macSubtitleText: String {
+    var parts: [String] = []
+    if let s = item.seasonNumber, let e = item.episodeNumber {
+      parts.append("S\(s) · E\(e)")
+    }
+    if item.isUpNextPlaceholder {
+      parts.append(L10n.t("UP NEXT"))
+    } else if item.remainingSeconds > 0 {
+      parts.append(L10n.format("%@ left", MediaMetadata.formatTime(item.remainingSeconds)))
+    }
+    return parts.joined(separator: " · ")
+  }
+  #endif
+
+  #if !os(macOS)
+  private var iosContinueCard: some View {
     VStack(alignment: .leading, spacing: 8) {
       ZStack(alignment: .bottomLeading) {
         RelayImageView(
@@ -54,7 +144,6 @@ struct ContinueWatchingCardView: View {
               .background(Color.white.opacity(0.95), in: Circle())
           }
 
-          // 精致细进度条 + 剩余时间（或剧集下一集 Up Next 徽标）
           if item.isUpNextPlaceholder {
             HStack(spacing: 6) {
               CinemaSpecBadge(text: L10n.t("UP NEXT"), tint: theaterAccent)
@@ -96,20 +185,13 @@ struct ContinueWatchingCardView: View {
       .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 14, style: .continuous)
-          .strokeBorder(
-            isHovering ? TheaterTheme.borderStrong : TheaterTheme.borderSubtle,
-            lineWidth: isHovering ? 1.2 : 0.8
-          )
+          .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8)
       )
-      .shadow(color: TheaterTheme.shadowColor, radius: isHovering ? 14 : 8, y: 5)
-      .scaleEffect(isHovering ? 1.02 : 1.0)
-      .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovering)
+      .shadow(color: TheaterTheme.shadowColor, radius: 8, y: 5)
     }
     .frame(width: width)
-    .onHover { hovering in
-      isHovering = hovering
-    }
   }
+  #endif
 
   private var displayTitle: String {
     if let title = item.titleSnapshot, !title.isEmpty {
