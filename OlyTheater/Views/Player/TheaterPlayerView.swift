@@ -23,6 +23,11 @@ struct TheaterPlayerView: View {
   @State private var isMacFullScreen = false
   @State private var isHoveringVolumeControl = false
   @State private var isDraggingVolume = false
+  @State private var isMacTopMenuExpanded = false
+  @State private var isMacSourceListExpanded = false
+  @State private var isHoveringMacTopMenuTrigger = false
+  @State private var isHoveringMacTopMenuPanel = false
+  @State private var macTopMenuCloseTask: Task<Void, Never>?
   #endif
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
@@ -33,7 +38,7 @@ struct TheaterPlayerView: View {
 
   private var shouldShowChrome: Bool {
     #if os(macOS)
-    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume
+    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume || isMacTopMenuExpanded
     #else
     session.isChromeVisible || session.state != .playing || isScrubbing
     #endif
@@ -166,6 +171,14 @@ struct TheaterPlayerView: View {
         videoInfoOverlay
           .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
       }
+
+      #if os(macOS)
+      // macOS 右上角自定义悬停展开菜单（置于最顶层，悬停自动展开、移出平滑收起）
+      macTopRightHoverMenuOverlay
+        .opacity(shouldShowChrome ? 1 : 0)
+        .allowsHitTesting(shouldShowChrome)
+        .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
+      #endif
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showEpisodeSidebar)
     .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showVideoInfo)
@@ -197,6 +210,8 @@ struct TheaterPlayerView: View {
     }
     #else
     .onDisappear {
+      macTopMenuCloseTask?.cancel()
+      macTopMenuCloseTask = nil
       session.close()
     }
     .frame(minWidth: 880, minHeight: 500)
@@ -328,14 +343,254 @@ struct TheaterPlayerView: View {
 
       Spacer(minLength: 8)
 
+      #if os(macOS)
+      // 为最顶层自定义悬停菜单触发器预留同等占位，避免标题与右上角按钮重叠
+      Color.clear
+        .frame(width: 34, height: 34)
+      #else
       topRightMenu
+      #endif
     }
     .onHover { hovering in
       session.setControlsHovering(hovering)
     }
   }
 
-  /// 右上角统一展开菜单：收拢选集、切源、画面填充、水平镜像与视频信息
+  #if os(macOS)
+  /// macOS 右上角自定义玻璃态悬停菜单（非系统默认 NSMenu，光标移入自动展开，移出平滑收起）
+  private var macTopRightHoverMenuOverlay: some View {
+    VStack {
+      HStack {
+        Spacer(minLength: 0)
+        VStack(alignment: .trailing, spacing: 0) {
+          Button {
+            if isMacTopMenuExpanded {
+              collapseMacTopMenuImmediately()
+            } else {
+              expandMacTopMenu()
+            }
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.system(size: 14, weight: .bold))
+              .foregroundStyle(isMacTopMenuExpanded ? theaterAccent : .white)
+              .rotationEffect(.degrees(isMacTopMenuExpanded ? 90 : 0))
+              .frame(width: 34, height: 34)
+              .background {
+                ZStack {
+                  Circle().fill(.ultraThinMaterial)
+                  if isMacTopMenuExpanded {
+                    Circle().fill(Color.white.opacity(0.12))
+                  }
+                }
+              }
+              .overlay(
+                Circle().strokeBorder(
+                  isMacTopMenuExpanded ? theaterAccent.opacity(0.7) : Color.white.opacity(0.22),
+                  lineWidth: 0.9
+                )
+              )
+              .shadow(color: .black.opacity(isMacTopMenuExpanded ? 0.42 : 0.25), radius: 10, y: 4)
+              .animation(.spring(response: 0.26, dampingFraction: 0.8), value: isMacTopMenuExpanded)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(L10n.t("More Options"))
+          .onHover { hovering in
+            isHoveringMacTopMenuTrigger = hovering
+            updateMacTopMenuHoverState()
+          }
+
+          if isMacTopMenuExpanded {
+            VStack(spacing: 0) {
+              // 透明过渡桥接区，避免光标从按钮滑向菜单面板时意外断开悬停
+              Color.clear
+                .frame(width: 232, height: 8)
+                .contentShape(Rectangle())
+
+              macTopMenuPanel
+            }
+            .onHover { hovering in
+              guard isMacTopMenuExpanded || !hovering else { return }
+              isHoveringMacTopMenuPanel = hovering
+              updateMacTopMenuHoverState()
+            }
+            .transition(
+              .asymmetric(
+                insertion: .scale(scale: 0.90, anchor: .topTrailing)
+                  .combined(with: .opacity)
+                  .combined(with: .offset(y: -6)),
+                removal: .scale(scale: 0.93, anchor: .topTrailing)
+                  .combined(with: .opacity)
+                  .combined(with: .offset(y: -4))
+              )
+            )
+          }
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.top, chromeTopPadding)
+    .padding(.trailing, chromeHorizontalPadding + (showEpisodeSidebar ? episodeSidebarWidth + 10 : 0))
+    .ignoresSafeArea(edges: .top)
+  }
+
+  private var macTopMenuPanel: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      if !session.seasonEpisodes.isEmpty {
+        MacHoverMenuRow(
+          title: L10n.t("Episodes"),
+          systemImage: "list.bullet.rectangle",
+          isActive: showEpisodeSidebar,
+          accent: theaterAccent
+        ) {
+          collapseMacTopMenuImmediately()
+          withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            showVideoInfo = false
+            showEpisodeSidebar.toggle()
+          }
+        }
+      }
+
+      if session.availableStreams.count > 1 {
+        MacHoverMenuRow(
+          title: L10n.t("Switch Source"),
+          systemImage: "server.rack",
+          isActive: isMacSourceListExpanded,
+          trailingIcon: "chevron.right",
+          trailingRotation: isMacSourceListExpanded ? 90 : 0,
+          accent: theaterAccent
+        ) {
+          withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            isMacSourceListExpanded.toggle()
+          }
+        }
+
+        if isMacSourceListExpanded {
+          VStack(alignment: .leading, spacing: 2) {
+            ForEach(session.availableStreams) { stream in
+              let isCurrent = stream.id == session.activeStream.id
+              let spec = [stream.resolutionBadge, stream.hdrFormat, stream.videoCodec]
+                .compactMap { $0 }
+                .joined(separator: " · ")
+              MacHoverSourceOptionRow(
+                sourceName: stream.sourceName,
+                specSummary: spec.isEmpty ? nil : spec,
+                isSelected: isCurrent,
+                accent: theaterAccent
+              ) {
+                collapseMacTopMenuImmediately()
+                Task { await session.switchStream(to: stream) }
+              }
+            }
+          }
+          .padding(.leading, 10)
+          .padding(.vertical, 2)
+          .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+      }
+
+      if !session.seasonEpisodes.isEmpty || session.availableStreams.count > 1 {
+        Divider()
+          .overlay(Color.white.opacity(0.12))
+          .padding(.vertical, 3)
+          .padding(.horizontal, 6)
+      }
+
+      MacHoverMenuRow(
+        title: session.fillsContainer ? L10n.t("Fit to Window") : L10n.t("Fill Screen"),
+        systemImage: session.fillsContainer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+        isActive: session.fillsContainer,
+        accent: theaterAccent
+      ) {
+        session.toggleFillMode()
+      }
+
+      MacHoverMenuRow(
+        title: L10n.t("Horizontal Mirror"),
+        systemImage: session.isHorizontallyMirrored
+          ? "arrow.left.and.right.righttriangle.left.righttriangle.right.fill"
+          : "arrow.left.and.right.righttriangle.left.righttriangle.right",
+        isActive: session.isHorizontallyMirrored,
+        accent: theaterAccent
+      ) {
+        session.toggleHorizontalMirror()
+      }
+
+      Divider()
+        .overlay(Color.white.opacity(0.12))
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+
+      MacHoverMenuRow(
+        title: L10n.t("Video Info"),
+        systemImage: "info.circle",
+        isActive: showVideoInfo,
+        accent: theaterAccent
+      ) {
+        session.refreshDecodingInfo()
+        collapseMacTopMenuImmediately()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo.toggle()
+        }
+      }
+    }
+    .padding(6)
+    .frame(width: 232, alignment: .leading)
+    .background {
+      ZStack {
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.48))
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.85)
+    )
+    .shadow(color: .black.opacity(0.5), radius: 22, y: 10)
+  }
+
+  private func expandMacTopMenu() {
+    macTopMenuCloseTask?.cancel()
+    macTopMenuCloseTask = nil
+    session.setControlsHovering(true)
+    guard !isMacTopMenuExpanded else { return }
+    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+      isMacTopMenuExpanded = true
+    }
+  }
+
+  private func collapseMacTopMenuImmediately() {
+    macTopMenuCloseTask?.cancel()
+    macTopMenuCloseTask = nil
+    isHoveringMacTopMenuTrigger = false
+    isHoveringMacTopMenuPanel = false
+    withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
+      isMacTopMenuExpanded = false
+      isMacSourceListExpanded = false
+    }
+    session.setControlsHovering(false)
+  }
+
+  private func updateMacTopMenuHoverState() {
+    if isHoveringMacTopMenuTrigger || isHoveringMacTopMenuPanel {
+      expandMacTopMenu()
+    } else {
+      macTopMenuCloseTask?.cancel()
+      macTopMenuCloseTask = Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        guard !isHoveringMacTopMenuTrigger, !isHoveringMacTopMenuPanel else { return }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
+          isMacTopMenuExpanded = false
+          isMacSourceListExpanded = false
+        }
+        session.setControlsHovering(false)
+      }
+    }
+  }
+  #else
+  /// iOS 右上角统一展开菜单：收拢选集、切源、画面填充、水平镜像与视频信息
   private var topRightMenu: some View {
     Menu {
       if !session.seasonEpisodes.isEmpty {
@@ -423,6 +678,7 @@ struct TheaterPlayerView: View {
     .buttonStyle(.plain)
     .accessibilityLabel(L10n.t("More Options"))
   }
+  #endif
 
   #if os(iOS)
   /// iOS 居中播控区：快退 / 播放暂停 / 快进，避免与底部字幕区域重叠
@@ -1353,6 +1609,12 @@ struct TheaterPlayerView: View {
       return .ignored
       #endif
     case .escape:
+      #if os(macOS)
+      if isMacTopMenuExpanded {
+        collapseMacTopMenuImmediately()
+        return .handled
+      }
+      #endif
       if showVideoInfo {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
           showVideoInfo = false
@@ -1381,6 +1643,115 @@ struct TheaterPlayerView: View {
 }
 
 #if os(macOS)
+/// macOS 悬停展开菜单单行操作项
+private struct MacHoverMenuRow: View {
+  let title: String
+  let systemImage: String
+  var isActive: Bool = false
+  var trailingIcon: String? = nil
+  var trailingRotation: Double = 0
+  let accent: Color
+  let action: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 9) {
+        Image(systemName: systemImage)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(isActive ? accent : .white.opacity(0.88))
+          .frame(width: 18, alignment: .center)
+
+        Text(title)
+          .font(.system(size: 12.5, weight: .medium, design: .rounded))
+          .foregroundStyle(.white.opacity(0.95))
+          .lineLimit(1)
+
+        Spacer(minLength: 8)
+
+        if let trailingIcon {
+          Image(systemName: trailingIcon)
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(.white.opacity(0.6))
+            .rotationEffect(.degrees(trailingRotation))
+        } else if isActive {
+          Image(systemName: "checkmark")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(accent)
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(isHovered ? Color.white.opacity(0.14) : Color.clear)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.12)) {
+        isHovered = hovering
+      }
+    }
+  }
+}
+
+/// macOS 悬停展开菜单内嵌切源选项行
+private struct MacHoverSourceOptionRow: View {
+  let sourceName: String
+  let specSummary: String?
+  let isSelected: Bool
+  let accent: Color
+  let action: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 1.5) {
+          Text(sourceName)
+            .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .rounded))
+            .foregroundStyle(isSelected ? accent : .white.opacity(0.92))
+            .lineLimit(1)
+
+          if let specSummary {
+            Text(specSummary)
+              .font(.system(size: 10, weight: .medium, design: .rounded))
+              .foregroundStyle(.white.opacity(0.55))
+              .lineLimit(1)
+          }
+        }
+
+        Spacer(minLength: 6)
+
+        if isSelected {
+          Image(systemName: "checkmark")
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(accent)
+        }
+      }
+      .padding(.horizontal, 9)
+      .padding(.vertical, 5.5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+          .fill(isHovered ? Color.white.opacity(0.12) : (isSelected ? accent.opacity(0.12) : Color.clear))
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.12)) {
+        isHovered = hovering
+      }
+    }
+  }
+}
+
 /// 监听 macOS 影院播放窗口全屏状态，以便窗口态给左上角三色按钮留位、全屏态贴齐左缘
 private struct MacPlayerWindowObserver: NSViewRepresentable {
   @Binding var isFullScreen: Bool
