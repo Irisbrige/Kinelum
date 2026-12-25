@@ -51,3 +51,14 @@ extension PlaybackDecodingInfo {
     }
   }
 }
+
+extension VideoRotation {
+  nonisolated var localizedLabel: String {
+    switch self {
+    case .degrees0: L10n.t("Rotation 0°")
+    case .degrees90: L10n.t("Rotation 90°")
+    case .degrees180: L10n.t("Rotation 180°")
+    case .degrees270: L10n.t("Rotation 270°")
+    }
+  }
+}

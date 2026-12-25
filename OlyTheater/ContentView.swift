@@ -53,6 +53,7 @@ struct ContentView: View {
 
 #if os(macOS)
 private struct MacRootSplitView: View {
+  @Environment(AppContainer.self) private var container
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @State private var selection: SidebarSection = .home
@@ -123,6 +124,26 @@ private struct MacRootSplitView: View {
     .onChange(of: selection) {
       path = NavigationPath()
     }
+    .focusedSceneValue(
+      \.theaterBrowseActions,
+      TheaterBrowseActions(
+        selectSection: { section in
+          selection = section
+        },
+        focusSearch: {
+          selection = .search
+        },
+        openAddSource: {
+          selection = .sources
+          Task { @MainActor in
+            container.triggerAddSource()
+          }
+        },
+        refreshCurrentView: {
+          container.triggerCatalogRefresh()
+        }
+      )
+    )
   }
 
   private func sidebarGroup(title: String, items: [SidebarSection]) -> some View {

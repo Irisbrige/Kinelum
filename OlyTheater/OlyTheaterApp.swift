@@ -80,6 +80,9 @@ struct OlyTheaterApp: App {
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1260, height: 820)
     .defaultLaunchBehavior(.presented)
+    .commands {
+      TheaterCommands()
+    }
 
     WindowGroup("Player", id: TheaterWindowID.player, for: UUID.self) { $requestID in
       if let requestID, let launchRequest = container.playbackRequest(for: requestID) {

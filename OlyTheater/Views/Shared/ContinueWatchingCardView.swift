@@ -54,27 +54,39 @@ struct ContinueWatchingCardView: View {
               .background(Color.white.opacity(0.95), in: Circle())
           }
 
-          // 精致细进度条 + 剩余时间
-          VStack(alignment: .leading, spacing: 4) {
-            GeometryReader { geo in
-              ZStack(alignment: .leading) {
-                Capsule()
-                  .fill(Color.white.opacity(0.24))
-                Capsule()
-                  .fill(theaterAccent)
-                  .frame(width: max(geo.size.width * item.progressFraction, 4))
+          // 精致细进度条 + 剩余时间（或剧集下一集 Up Next 徽标）
+          if item.isUpNextPlaceholder {
+            HStack(spacing: 6) {
+              CinemaSpecBadge(text: L10n.t("UP NEXT"), tint: theaterAccent)
+              Spacer()
+              if item.durationSeconds > 0 {
+                Text(MediaMetadata.formatTime(item.durationSeconds))
+                  .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                  .foregroundStyle(.white.opacity(0.76))
               }
             }
-            .frame(height: 3.5)
+          } else {
+            VStack(alignment: .leading, spacing: 4) {
+              GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                  Capsule()
+                    .fill(Color.white.opacity(0.24))
+                  Capsule()
+                    .fill(theaterAccent)
+                    .frame(width: max(geo.size.width * item.progressFraction, 4))
+                }
+              }
+              .frame(height: 3.5)
 
-            HStack {
-              Text(L10n.format("%@ left", MediaMetadata.formatTime(item.remainingSeconds)))
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.76))
-              Spacer()
-              Text("\(Int((item.progressFraction * 100).rounded()))%")
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.76))
+              HStack {
+                Text(L10n.format("%@ left", MediaMetadata.formatTime(item.remainingSeconds)))
+                  .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                  .foregroundStyle(.white.opacity(0.76))
+                Spacer()
+                Text("\(Int((item.progressFraction * 100).rounded()))%")
+                  .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                  .foregroundStyle(.white.opacity(0.76))
+              }
             }
           }
         }

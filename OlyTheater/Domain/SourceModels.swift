@@ -74,6 +74,25 @@ nonisolated struct ExternalSubtitleOption: Identifiable, Hashable, Sendable {
   let url: URL
   let httpHeaders: [String: String]
   let format: String
+  let isLocalFile: Bool
+
+  init(
+    id: String,
+    title: String,
+    languageCode: String?,
+    url: URL,
+    httpHeaders: [String: String],
+    format: String,
+    isLocalFile: Bool = false
+  ) {
+    self.id = id
+    self.title = title
+    self.languageCode = languageCode
+    self.url = url
+    self.httpHeaders = httpHeaders
+    self.format = format
+    self.isLocalFile = isLocalFile
+  }
 }
 
 /// 可直接交给 OlyPlaybackCore 起播的票据

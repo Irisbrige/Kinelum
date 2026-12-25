@@ -9,6 +9,8 @@ import UIKit
 nonisolated enum TheaterSettingsKey {
   static let skipIntervalSeconds = "OlyTheater.skipIntervalSeconds"
   static let autoPlayNextEpisode = "OlyTheater.autoPlayNextEpisode"
+  static let subtitleFontSize = "OlyTheater.subtitleFontSize"
+  static let subtitleBackgroundOpacity = "OlyTheater.subtitleBackgroundOpacity"
   static let appearanceMode = "OlyTheater.appearanceMode"
   static let appLanguage = "OlyTheater.appLanguage"
   static let accentPreset = "OlyTheater.accentPreset"
@@ -18,10 +20,43 @@ nonisolated enum TheaterSettingsKey {
 nonisolated enum TheaterSettingsDefaults {
   static let skipIntervalSeconds: Double = 10.0
   static let autoPlayNextEpisode: Bool = true
+  static let subtitleFontSize: String = SubtitleFontSizeOption.medium.rawValue
+  static let subtitleBackgroundOpacity: Double = 0.62
   static let appearanceMode: String = AppearanceMode.auto.rawValue
   static let appLanguage: String = AppLanguage.system.rawValue
   static let accentPreset: String = ThemeAccentPreset.ocean.rawValue
   static let customAccentHex: String = "#3B82F6"
+}
+
+nonisolated enum SubtitleFontSizeOption: String, CaseIterable, Identifiable, Sendable {
+  case small
+  case medium
+  case large
+  case extraLarge
+
+  var id: String { rawValue }
+
+  var titleKey: String {
+    switch self {
+    case .small: "Small"
+    case .medium: "Medium"
+    case .large: "Large"
+    case .extraLarge: "Extra Large"
+    }
+  }
+
+  var displayName: String {
+    L10n.t(titleKey)
+  }
+
+  var pointSize: CGFloat {
+    switch self {
+    case .small: 16
+    case .medium: 20
+    case .large: 25
+    case .extraLarge: 31
+    }
+  }
 }
 
 nonisolated enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {

@@ -174,6 +174,17 @@ struct MediaDetailView: View {
     .task(id: "\(mediaID.storageKey)-\(appLanguageRaw)") {
       await loadDetail()
     }
+    .onChange(of: container.watchDataRevision) { _, _ in
+      refreshLocalProgress()
+      if let loaded = detail {
+        let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
+        isInWatchlist = entry?.isInWatchlist ?? false
+        preferredSourceID = entry?.preferredSourceID
+      }
+    }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      Task { await loadDetail() }
+    }
     .onChange(of: selectedSeasonNumber) { _, newValue in
       guard let season = newValue, mediaID.kind == .tv else { return }
       Task { await loadSeason(tvID: mediaID.tmdbID, seasonNumber: season) }
@@ -845,5 +856,6 @@ struct MediaDetailView: View {
       titleSnapshot: detail.title,
       posterPathSnapshot: detail.posterPath
     )
+    container.notifyWatchDataChanged()
   }
 }

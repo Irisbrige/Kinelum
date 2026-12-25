@@ -149,6 +149,7 @@ final class TheaterStore {
       if reachedEnd {
         existing.isWatched = true
       }
+      existing.isDismissedFromContinueWatching = false
       if let sourceID {
         existing.lastSourceID = sourceID
       }
@@ -191,11 +192,128 @@ final class TheaterStore {
 
   func continueWatchingItems(limit: Int = 30) throws -> [WatchProgress] {
     var descriptor = FetchDescriptor<WatchProgressRecord>(
-      predicate: #Predicate { !$0.isWatched && $0.positionSeconds > 0 },
+      predicate: #Predicate { !$0.isWatched && !$0.isDismissedFromContinueWatching && $0.positionSeconds > 0 },
       sortBy: [SortDescriptor(\WatchProgressRecord.lastPlayedAt, order: .reverse)]
     )
     descriptor.fetchLimit = limit
     return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
+  /// 返回最近播放过的全部进度记录（用于 Continue Watching 推导 Up Next 与过滤已移出项）
+  func recentProgressRecords(limit: Int = 100) throws -> [WatchProgress] {
+    var descriptor = FetchDescriptor<WatchProgressRecord>(
+      sortBy: [SortDescriptor(\WatchProgressRecord.lastPlayedAt, order: .reverse)]
+    )
+    descriptor.fetchLimit = limit
+    return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
+  func dismissedProgressKeys() throws -> Set<String> {
+    let descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.isDismissedFromContinueWatching }
+    )
+    return Set(try modelContext.fetch(descriptor).map(\.progressKey))
+  }
+
+  @discardableResult
+  func markWatched(
+    canonicalID: CanonicalMediaID,
+    season: Int? = nil,
+    episode: Int? = nil,
+    sourceID: UUID? = nil,
+    titleSnapshot: String? = nil,
+    episodeTitleSnapshot: String? = nil,
+    backdropPathSnapshot: String? = nil,
+    posterPathSnapshot: String? = nil,
+    playedAt: Date = .now
+  ) throws -> WatchProgress {
+    let key = canonicalID.progressKey(season: season, episode: episode)
+    var descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.progressKey == key }
+    )
+    descriptor.fetchLimit = 1
+
+    let record: WatchProgressRecord
+    if let existing = try modelContext.fetch(descriptor).first {
+      existing.positionSeconds = 0
+      existing.isWatched = true
+      existing.isDismissedFromContinueWatching = false
+      if let sourceID { existing.lastSourceID = sourceID }
+      if let titleSnapshot, !titleSnapshot.isEmpty { existing.titleSnapshot = titleSnapshot }
+      if let episodeTitleSnapshot, !episodeTitleSnapshot.isEmpty { existing.episodeTitleSnapshot = episodeTitleSnapshot }
+      if let backdropPathSnapshot, !backdropPathSnapshot.isEmpty { existing.backdropPathSnapshot = backdropPathSnapshot }
+      if let posterPathSnapshot, !posterPathSnapshot.isEmpty { existing.posterPathSnapshot = posterPathSnapshot }
+      existing.lastPlayedAt = playedAt
+      existing.updatedAt = .now
+      record = existing
+    } else {
+      let created = WatchProgressRecord(
+        canonicalID: canonicalID,
+        seasonNumber: season,
+        episodeNumber: episode,
+        positionSeconds: 0,
+        durationSeconds: 0,
+        isWatched: true,
+        isDismissedFromContinueWatching: false,
+        lastSourceID: sourceID,
+        titleSnapshot: titleSnapshot,
+        episodeTitleSnapshot: episodeTitleSnapshot,
+        backdropPathSnapshot: backdropPathSnapshot,
+        posterPathSnapshot: posterPathSnapshot,
+        lastPlayedAt: playedAt
+      )
+      modelContext.insert(created)
+      record = created
+    }
+    try modelContext.save()
+    return record.toValue()
+  }
+
+  func dismissFromContinueWatching(
+    canonicalID: CanonicalMediaID,
+    season: Int? = nil,
+    episode: Int? = nil
+  ) throws {
+    let key = canonicalID.progressKey(season: season, episode: episode)
+    var descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.progressKey == key }
+    )
+    descriptor.fetchLimit = 1
+    if let existing = try modelContext.fetch(descriptor).first {
+      existing.isDismissedFromContinueWatching = true
+      existing.updatedAt = .now
+    } else {
+      let created = WatchProgressRecord(
+        canonicalID: canonicalID,
+        seasonNumber: season,
+        episodeNumber: episode,
+        positionSeconds: 0,
+        durationSeconds: 0,
+        isWatched: false,
+        isDismissedFromContinueWatching: true
+      )
+      modelContext.insert(created)
+    }
+
+    // 若为剧集 Up Next 占位卡片，需同时屏蔽其上一集已看记录，避免刷新时再次推入同一集
+    if canonicalID.kind == .tv, let season, let episode {
+      let seriesKey = canonicalID.storageKey
+      let allSeriesDescriptor = FetchDescriptor<WatchProgressRecord>(
+        predicate: #Predicate { $0.canonicalKey == seriesKey }
+      )
+      for item in try modelContext.fetch(allSeriesDescriptor) {
+        let isSameOrPrevious =
+          (item.seasonNumber == season && item.episodeNumber == episode)
+          || (item.isWatched && item.seasonNumber == season && item.episodeNumber == episode - 1)
+          || (item.isWatched && episode == 1 && (item.seasonNumber ?? 0) == season - 1)
+        if isSameOrPrevious {
+          item.isDismissedFromContinueWatching = true
+          item.updatedAt = .now
+        }
+      }
+    }
+
+    try modelContext.save()
   }
 
   // MARK: - Watchlist & Preferred Source
@@ -275,6 +393,45 @@ final class TheaterStore {
         titleSnapshot: titleSnapshot,
         posterPathSnapshot: posterPathSnapshot,
         preferredSourceID: sourceID
+      )
+      modelContext.insert(created)
+      record = created
+    }
+    try modelContext.save()
+    return record.toValue()
+  }
+
+  /// 更新本片/本剧的音轨与字幕语言偏好（传入 nil 表示不修改该项；清空字幕偏好请配合 subtitlesDisabled）
+  @discardableResult
+  func setTrackPreferences(
+    audioLanguage: String?? = nil,
+    subtitleLanguage: String?? = nil,
+    subtitlesDisabled: Bool? = nil,
+    for canonicalID: CanonicalMediaID,
+    titleSnapshot: String,
+    posterPathSnapshot: String? = nil
+  ) throws -> WatchlistEntry {
+    let key = canonicalID.storageKey
+    var descriptor = FetchDescriptor<WatchlistRecord>(
+      predicate: #Predicate { $0.canonicalKey == key }
+    )
+    descriptor.fetchLimit = 1
+
+    let record: WatchlistRecord
+    if let existing = try modelContext.fetch(descriptor).first {
+      if let audioLanguage { existing.preferredAudioLanguage = audioLanguage }
+      if let subtitleLanguage { existing.preferredSubtitleLanguage = subtitleLanguage }
+      if let subtitlesDisabled { existing.prefersSubtitlesDisabled = subtitlesDisabled }
+      existing.updatedAt = .now
+      record = existing
+    } else {
+      let created = WatchlistRecord(
+        canonicalID: canonicalID,
+        titleSnapshot: titleSnapshot,
+        posterPathSnapshot: posterPathSnapshot,
+        preferredAudioLanguage: audioLanguage ?? nil,
+        preferredSubtitleLanguage: subtitleLanguage ?? nil,
+        prefersSubtitlesDisabled: subtitlesDisabled ?? false
       )
       modelContext.insert(created)
       record = created

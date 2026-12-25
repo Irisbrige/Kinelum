@@ -49,6 +49,8 @@ struct SettingsWindowView: View {
   @AppStorage(TheaterSettingsKey.customAccentHex) private var customAccentHex = TheaterSettingsDefaults.customAccentHex
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode = TheaterSettingsDefaults.autoPlayNextEpisode
+  @AppStorage(TheaterSettingsKey.subtitleFontSize) private var subtitleFontSizeRaw = TheaterSettingsDefaults.subtitleFontSize
+  @AppStorage(TheaterSettingsKey.subtitleBackgroundOpacity) private var subtitleBackgroundOpacity = TheaterSettingsDefaults.subtitleBackgroundOpacity
 
   @State private var selectedCategory: SettingsCategory = .appearance
   @State private var relayHealthStatus: String?
@@ -577,55 +579,137 @@ struct SettingsWindowView: View {
     .buttonStyle(.plain)
   }
 
-  private var playbackSection: some View {
-    settingsCard(
-      title: L10n.t("Playback Controls"),
-      subtitle: L10n.t("Configure seek step intervals and episode auto-play behavior.")
-    ) {
-      VStack(alignment: .leading, spacing: 16) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(L10n.t("Skip Step"))
-            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(TheaterTheme.textPrimary)
+  private var selectedSubtitleFontSize: SubtitleFontSizeOption {
+    SubtitleFontSizeOption(rawValue: subtitleFontSizeRaw) ?? .medium
+  }
 
-          HStack(spacing: 8) {
-            ForEach([5.0, 10.0, 15.0, 30.0], id: \.self) { seconds in
-              let active = abs(skipIntervalSeconds - seconds) < 0.1
-              Button {
-                skipIntervalSeconds = seconds
-              } label: {
-                Text(skipStepLabel(for: seconds))
-                  .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                  .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
-                  .padding(.horizontal, 12)
-                  .padding(.vertical, 7)
-                  .background(
-                    Capsule()
-                      .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
-                      .overlay(
-                        Capsule()
-                          .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
-                      )
-                  )
+  private var playbackSection: some View {
+    VStack(spacing: 16) {
+      settingsCard(
+        title: L10n.t("Playback Controls"),
+        subtitle: L10n.t("Configure seek step intervals and episode auto-play behavior.")
+      ) {
+        VStack(alignment: .leading, spacing: 16) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("Skip Step"))
+              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+              .foregroundStyle(TheaterTheme.textPrimary)
+
+            HStack(spacing: 8) {
+              ForEach([5.0, 10.0, 15.0, 30.0], id: \.self) { seconds in
+                let active = abs(skipIntervalSeconds - seconds) < 0.1
+                Button {
+                  skipIntervalSeconds = seconds
+                } label: {
+                  Text(skipStepLabel(for: seconds))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                      Capsule()
+                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
+                        .overlay(
+                          Capsule()
+                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
               }
-              .buttonStyle(.plain)
+            }
+          }
+
+          Divider().overlay(TheaterTheme.borderSubtle)
+
+          Toggle(isOn: $autoPlayNextEpisode) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(L10n.t("Auto-Play Next Episode"))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(TheaterTheme.textPrimary)
+              Text(L10n.t("Automatically count down and play the next episode near the end."))
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+          }
+          .tint(theaterAccent)
+        }
+      }
+
+      settingsCard(
+        title: L10n.t("Subtitle Appearance"),
+        subtitle: L10n.t("Customize text size and backdrop contrast for overlay subtitles.")
+      ) {
+        VStack(alignment: .leading, spacing: 16) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("Font Size"))
+              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+              .foregroundStyle(TheaterTheme.textPrimary)
+
+            HStack(spacing: 8) {
+              ForEach(SubtitleFontSizeOption.allCases) { option in
+                let active = selectedSubtitleFontSize == option
+                Button {
+                  subtitleFontSizeRaw = option.rawValue
+                } label: {
+                  Text(option.displayName)
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                      Capsule()
+                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
+                        .overlay(
+                          Capsule()
+                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+
+          Divider().overlay(TheaterTheme.borderSubtle)
+
+          VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("Subtitle Backdrop"))
+              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+              .foregroundStyle(TheaterTheme.textPrimary)
+
+            HStack(spacing: 8) {
+              ForEach(
+                [
+                  (L10n.t("None"), 0.0),
+                  (L10n.t("Light"), 0.35),
+                  (L10n.t("Standard"), 0.62),
+                ],
+                id: \.1
+              ) { label, opacity in
+                let active = abs(subtitleBackgroundOpacity - opacity) < 0.05
+                Button {
+                  subtitleBackgroundOpacity = opacity
+                } label: {
+                  Text(label)
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                      Capsule()
+                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
+                        .overlay(
+                          Capsule()
+                            .strokeBorder(active ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+              }
             }
           }
         }
-
-        Divider().overlay(TheaterTheme.borderSubtle)
-
-        Toggle(isOn: $autoPlayNextEpisode) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(L10n.t("Auto-Play Next Episode"))
-              .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-              .foregroundStyle(TheaterTheme.textPrimary)
-            Text(L10n.t("Automatically count down and play the next episode near the end."))
-              .font(.caption)
-              .foregroundStyle(TheaterTheme.textSecondary)
-          }
-        }
-        .tint(theaterAccent)
       }
     }
   }

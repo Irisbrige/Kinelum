@@ -3,11 +3,18 @@ import SwiftUI
 
 struct WatchlistView: View {
   @Environment(AppContainer.self) private var container
+  #if os(macOS)
+  @Environment(\.openWindow) private var openWindow
+  #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var continueWatching: [WatchProgress] = []
   @State private var watchlist: [WatchlistEntry] = []
+  @State private var quickPlayAlertMessage: String?
+  #if os(iOS)
+  @State private var activePlayback: PlaybackLaunchRequest?
+  #endif
 
   private var cardWidth: CGFloat {
     #if os(iOS)
@@ -74,6 +81,33 @@ struct WatchlistView: View {
                         ContinueWatchingCardView(item: item, width: continueCardWidth)
                       }
                       .buttonStyle(.plain)
+                      .contextMenu {
+                        Button {
+                          Task { await quickPlayContinueItem(item) }
+                        } label: {
+                          Label(L10n.t("Play Best Source"), systemImage: "play.fill")
+                        }
+
+                        Button {
+                          onSelectMedia(item.canonicalID)
+                        } label: {
+                          Label(L10n.t("View Details"), systemImage: "info.circle")
+                        }
+
+                        Divider()
+
+                        Button {
+                          container.markContinueWatchingItemWatched(item)
+                        } label: {
+                          Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
+                        }
+
+                        Button(role: .destructive) {
+                          container.removeFromContinueWatching(item)
+                        } label: {
+                          Label(L10n.t("Remove from Continue Watching"), systemImage: "eye.slash")
+                        }
+                      }
                     }
                   }
                   .padding(.horizontal, horizontalPadding)
@@ -129,6 +163,29 @@ struct WatchlistView: View {
     .task {
       await reload()
     }
+    .onChange(of: container.watchDataRevision) { _, _ in
+      Task { await reload() }
+    }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      Task { await reload() }
+    }
+    .alert(L10n.t("Unable to Start Playback"), isPresented: Binding(
+      get: { quickPlayAlertMessage != nil },
+      set: { if !$0 { quickPlayAlertMessage = nil } }
+    )) {
+      Button(L10n.t("OK"), role: .cancel) { quickPlayAlertMessage = nil }
+    } message: {
+      if let quickPlayAlertMessage {
+        Text(quickPlayAlertMessage)
+      }
+    }
+    #if os(iOS)
+    .fullScreenCover(item: $activePlayback) { request in
+      TheaterPlayerView(launchRequest: request, container: container)
+        .environment(container)
+        .preferredColorScheme(.dark)
+    }
+    #endif
   }
 
   private var continueCardWidth: CGFloat {
@@ -142,5 +199,22 @@ struct WatchlistView: View {
   private func reload() async {
     continueWatching = await container.loadMergedContinueWatching(limit: 20)
     watchlist = (try? container.store.fetchWatchlistItems()) ?? []
+  }
+
+  private func quickPlayContinueItem(_ item: WatchProgress) async {
+    do {
+      guard let request = try await container.resolveQuickPlayRequest(for: item) else {
+        quickPlayAlertMessage = L10n.t("No matching stream found across enabled sources.")
+        return
+      }
+      #if os(macOS)
+      let id = container.registerPlaybackRequest(request)
+      openWindow(id: TheaterWindowID.player, value: id)
+      #else
+      activePlayback = request
+      #endif
+    } catch {
+      quickPlayAlertMessage = error.localizedDescription
+    }
   }
 }

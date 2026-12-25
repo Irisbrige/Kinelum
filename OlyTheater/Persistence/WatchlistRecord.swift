@@ -12,6 +12,10 @@ final class WatchlistRecord {
   var isInWatchlist: Bool
   /// 本片/本剧手动锁定的偏好播放源
   var preferredSourceID: UUID?
+  /// 本片/本剧记忆的音轨与字幕语言偏好（可选与默认值保障 SwiftData 轻量迁移）
+  var preferredAudioLanguage: String?
+  var preferredSubtitleLanguage: String?
+  var prefersSubtitlesDisabled: Bool = false
   var updatedAt: Date
 
   init(
@@ -21,6 +25,9 @@ final class WatchlistRecord {
     isFavorite: Bool = false,
     isInWatchlist: Bool = false,
     preferredSourceID: UUID? = nil,
+    preferredAudioLanguage: String? = nil,
+    preferredSubtitleLanguage: String? = nil,
+    prefersSubtitlesDisabled: Bool = false,
     updatedAt: Date = .now
   ) {
     self.canonicalKey = canonicalID.storageKey
@@ -31,6 +38,9 @@ final class WatchlistRecord {
     self.isFavorite = isFavorite
     self.isInWatchlist = isInWatchlist
     self.preferredSourceID = preferredSourceID
+    self.preferredAudioLanguage = preferredAudioLanguage
+    self.preferredSubtitleLanguage = preferredSubtitleLanguage
+    self.prefersSubtitlesDisabled = prefersSubtitlesDisabled
     self.updatedAt = updatedAt
   }
 
@@ -46,6 +56,9 @@ final class WatchlistRecord {
       isFavorite: isFavorite,
       isInWatchlist: isInWatchlist,
       preferredSourceID: preferredSourceID,
+      preferredAudioLanguage: preferredAudioLanguage,
+      preferredSubtitleLanguage: preferredSubtitleLanguage,
+      prefersSubtitlesDisabled: prefersSubtitlesDisabled,
       updatedAt: updatedAt
     )
   }

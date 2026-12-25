@@ -10,6 +10,8 @@ nonisolated struct WatchProgress: Identifiable, Hashable, Sendable {
   let positionSeconds: TimeInterval
   let durationSeconds: TimeInterval
   let isWatched: Bool
+  let isDismissedFromContinueWatching: Bool
+  let isUpNextPlaceholder: Bool
   let lastSourceID: UUID?
   let titleSnapshot: String?
   let episodeTitleSnapshot: String?
@@ -26,6 +28,8 @@ nonisolated struct WatchProgress: Identifiable, Hashable, Sendable {
     positionSeconds: TimeInterval,
     durationSeconds: TimeInterval,
     isWatched: Bool,
+    isDismissedFromContinueWatching: Bool = false,
+    isUpNextPlaceholder: Bool = false,
     lastSourceID: UUID? = nil,
     titleSnapshot: String? = nil,
     episodeTitleSnapshot: String? = nil,
@@ -41,6 +45,8 @@ nonisolated struct WatchProgress: Identifiable, Hashable, Sendable {
     self.positionSeconds = positionSeconds
     self.durationSeconds = durationSeconds
     self.isWatched = isWatched
+    self.isDismissedFromContinueWatching = isDismissedFromContinueWatching
+    self.isUpNextPlaceholder = isUpNextPlaceholder
     self.lastSourceID = lastSourceID
     self.titleSnapshot = titleSnapshot
     self.episodeTitleSnapshot = episodeTitleSnapshot
@@ -69,5 +75,32 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
   let isFavorite: Bool
   let isInWatchlist: Bool
   let preferredSourceID: UUID?
+  let preferredAudioLanguage: String?
+  let preferredSubtitleLanguage: String?
+  let prefersSubtitlesDisabled: Bool
   let updatedAt: Date
+
+  init(
+    canonicalID: CanonicalMediaID,
+    titleSnapshot: String,
+    posterPathSnapshot: String? = nil,
+    isFavorite: Bool = false,
+    isInWatchlist: Bool = false,
+    preferredSourceID: UUID? = nil,
+    preferredAudioLanguage: String? = nil,
+    preferredSubtitleLanguage: String? = nil,
+    prefersSubtitlesDisabled: Bool = false,
+    updatedAt: Date
+  ) {
+    self.canonicalID = canonicalID
+    self.titleSnapshot = titleSnapshot
+    self.posterPathSnapshot = posterPathSnapshot
+    self.isFavorite = isFavorite
+    self.isInWatchlist = isInWatchlist
+    self.preferredSourceID = preferredSourceID
+    self.preferredAudioLanguage = preferredAudioLanguage
+    self.preferredSubtitleLanguage = preferredSubtitleLanguage
+    self.prefersSubtitlesDisabled = prefersSubtitlesDisabled
+    self.updatedAt = updatedAt
+  }
 }

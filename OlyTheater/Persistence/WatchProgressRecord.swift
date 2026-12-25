@@ -14,6 +14,7 @@ final class WatchProgressRecord {
   var positionSeconds: TimeInterval
   var durationSeconds: TimeInterval
   var isWatched: Bool
+  var isDismissedFromContinueWatching: Bool = false
   /// 记忆上次成功播放的源，供下次自动优先
   var lastSourceID: UUID?
   var titleSnapshot: String?
@@ -30,6 +31,7 @@ final class WatchProgressRecord {
     positionSeconds: TimeInterval = 0,
     durationSeconds: TimeInterval = 0,
     isWatched: Bool = false,
+    isDismissedFromContinueWatching: Bool = false,
     lastSourceID: UUID? = nil,
     titleSnapshot: String? = nil,
     episodeTitleSnapshot: String? = nil,
@@ -47,6 +49,7 @@ final class WatchProgressRecord {
     self.positionSeconds = positionSeconds
     self.durationSeconds = durationSeconds
     self.isWatched = isWatched
+    self.isDismissedFromContinueWatching = isDismissedFromContinueWatching
     self.lastSourceID = lastSourceID
     self.titleSnapshot = titleSnapshot
     self.episodeTitleSnapshot = episodeTitleSnapshot
@@ -69,6 +72,7 @@ final class WatchProgressRecord {
       positionSeconds: positionSeconds,
       durationSeconds: durationSeconds,
       isWatched: isWatched,
+      isDismissedFromContinueWatching: isDismissedFromContinueWatching,
       lastSourceID: lastSourceID,
       titleSnapshot: titleSnapshot,
       episodeTitleSnapshot: episodeTitleSnapshot,

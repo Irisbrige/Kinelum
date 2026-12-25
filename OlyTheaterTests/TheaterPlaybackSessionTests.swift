@@ -50,7 +50,12 @@ private final class MockTheaterEngine: PlaybackEngine {
 
   var loadedSources: [(PlaybackSource, TimeInterval?)] = []
   var playCount = 0
+  var pauseCount = 0
   var stopCount = 0
+  var stepForwardCount = 0
+  var stepBackwardCount = 0
+  var pipToggleCount = 0
+  var sampleScreenshotImage: CGImage?
 
   func makeVideoHostView() -> PlaybackPlatformView { PlaybackPlatformView(frame: .zero) }
 
@@ -86,6 +91,7 @@ private final class MockTheaterEngine: PlaybackEngine {
   }
 
   func pause() {
+    pauseCount += 1
     state = .paused
     onStateChange?(.paused)
   }
@@ -96,7 +102,9 @@ private final class MockTheaterEngine: PlaybackEngine {
   }
 
   func setRate(_ rate: Float) { playbackRate = rate }
-  func stepFrame(forward: Bool) {}
+  func stepFrame(forward: Bool) {
+    if forward { stepForwardCount += 1 } else { stepBackwardCount += 1 }
+  }
   func setVolume(_ volume: Float) { self.volume = volume }
   func setMuted(_ muted: Bool) { isMuted = muted }
   func setRotation(_ rotation: VideoRotation) { self.rotation = rotation }
@@ -104,9 +112,13 @@ private final class MockTheaterEngine: PlaybackEngine {
   func setVideoFillMode(_ fill: Bool) { fillsContainer = fill }
   func selectAudioTrack(id: String?) { selectedAudioTrackID = id }
   func selectEmbeddedSubtitleTrack(id: String?) { selectedEmbeddedSubtitleTrackID = id }
-  func togglePictureInPicture() {}
+  func togglePictureInPicture() {
+    pipToggleCount += 1
+    isPictureInPictureActive.toggle()
+    onPiPStateChange?(isPictureInPictureActive)
+  }
   func captureCurrentFramePixelBuffer() -> CVReadOnlyPixelBuffer? { nil }
-  func captureCurrentFrameCGImage(rotation: VideoRotation) async -> CGImage? { nil }
+  func captureCurrentFrameCGImage(rotation: VideoRotation) async -> CGImage? { sampleScreenshotImage }
   func makeThumbnailGenerator() -> ThumbnailGenerator? { nil }
   func stopAndUnload() {
     stopCount += 1
@@ -403,6 +415,262 @@ struct TheaterPlaybackSessionTests {
     #expect(session.decodingInfo?.isDolbyVisionPassthrough == true)
     #expect(!PlaybackDecodingInfo(backend: .directSampleBuffer, isHardwareAccelerated: true, isDolbyVisionPassthrough: true).localizedModeLabel.isEmpty)
     #expect(!PlaybackDecodingInfo(backend: .mpv, isHardwareAccelerated: false).localizedModeLabel.isEmpty)
+
+    session.close()
+  }
+
+  @Test func phase1ControlsRotationFrameSteppingPiPMirroredScreenshotSubtitlesAndTrackMemory() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterPhase1Tests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+
+    final class SeasonStubCatalog: CatalogProvider {
+      func fetchTrending(kind: MediaKind?, timeWindow: String, page: Int) async throws -> PagedMediaResult {
+        PagedMediaResult(page: 1, totalPages: 1, totalResults: 0, items: [])
+      }
+      func fetchMovieList(category: String, page: Int) async throws -> PagedMediaResult {
+        PagedMediaResult(page: 1, totalPages: 1, totalResults: 0, items: [])
+      }
+      func fetchTVList(category: String, page: Int) async throws -> PagedMediaResult {
+        PagedMediaResult(page: 1, totalPages: 1, totalResults: 0, items: [])
+      }
+      func discover(_ filter: DiscoverFilter) async throws -> PagedMediaResult {
+        PagedMediaResult(page: 1, totalPages: 1, totalResults: 0, items: [])
+      }
+      func fetchDetail(for id: CanonicalMediaID) async throws -> MediaDetail { throw URLError(.fileDoesNotExist) }
+      func fetchSeasonDetail(tvID: Int, seasonNumber: Int) async throws -> SeasonDetail {
+        SeasonDetail(
+          seasonNumber: seasonNumber,
+          name: "Season \(seasonNumber)",
+          overview: nil,
+          posterPath: nil,
+          episodes: [
+            EpisodeDetail(
+              seasonNumber: seasonNumber,
+              episodeNumber: 1,
+              name: "S\(seasonNumber) Premiere",
+              overview: nil,
+              stillPath: nil,
+              airDate: "2024-01-01",
+              runtimeMinutes: 45,
+              voteAverage: nil
+            ),
+          ]
+        )
+      }
+      func fetchPersonDetail(personID: Int) async throws -> PersonDetail { throw URLError(.fileDoesNotExist) }
+      func fetchGenres(kind: MediaKind) async throws -> [MediaGenre] { [] }
+      func search(query: String, page: Int) async throws -> PagedSearchResult {
+        PagedSearchResult(page: 1, totalPages: 1, totalResults: 0, media: [], people: [])
+      }
+    }
+
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry,
+      catalogProvider: SeasonStubCatalog()
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: false,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let tvID = CanonicalMediaID(kind: .tv, tmdbID: 999)
+    // 预置本剧跨集轨道偏好：日语配音 + 简体中文字幕
+    _ = try container.store.setTrackPreferences(
+      audioLanguage: .some("ja"),
+      subtitleLanguage: .some("zh-hans"),
+      subtitlesDisabled: false,
+      for: tvID,
+      titleSnapshot: "Demo Anime"
+    )
+
+    let stream = ResolvedStream(
+      id: "s1",
+      sourceID: source.id,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "1",
+      mediaSourceID: "ms1",
+      displayLabel: "1080p",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let s1Finale = EpisodeDetail(
+      seasonNumber: 1,
+      episodeNumber: 12,
+      name: "Finale",
+      overview: nil,
+      stillPath: nil,
+      airDate: "2023-12-20",
+      runtimeMinutes: 24,
+      voteAverage: nil
+    )
+    let detail = MediaDetail(
+      canonicalID: tvID,
+      imdbID: nil,
+      title: "Demo Anime",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: "2023-10-01",
+      runtimeMinutes: 24,
+      voteAverage: 8.6,
+      status: nil,
+      genres: [],
+      cast: [],
+      seasons: [
+        SeasonSummary(seasonNumber: 0, name: "Specials", overview: nil, posterPath: nil, airDate: nil, episodeCount: 2),
+        SeasonSummary(seasonNumber: 1, name: "Season 1", overview: nil, posterPath: nil, airDate: nil, episodeCount: 12),
+        SeasonSummary(seasonNumber: 2, name: "Season 2", overview: nil, posterPath: nil, airDate: nil, episodeCount: 12),
+      ],
+      recommendations: []
+    )
+
+    let mockEngine = MockTheaterEngine()
+    mockEngine.isPictureInPictureSupported = true
+    mockEngine.audioTracks = [
+      MediaTrack(id: "a-en", kind: .audio, title: "English", languageCode: "eng", isExternal: false, externalURL: nil),
+      MediaTrack(id: "a-ja", kind: .audio, title: "Japanese", languageCode: "jpn", isExternal: false, externalURL: nil),
+    ]
+    mockEngine.selectedAudioTrackID = "a-en"
+    mockEngine.embeddedSubtitleTracks = [
+      MediaTrack(id: "s-en", kind: .subtitle, title: "English", languageCode: "eng", isExternal: false, externalURL: nil),
+      MediaTrack(id: "s-zh", kind: .subtitle, title: "Chinese (Simplified)", languageCode: "zho", isExternal: false, externalURL: nil),
+    ]
+    mockEngine.selectedEmbeddedSubtitleTrackID = "s-en"
+
+    // 构造 2x1 像素测试图（左红右蓝），验证开启水平镜像后截图输出变为左蓝右红
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    var rawPixels: [UInt8] = [
+      255, 0, 0, 255,   // left = red
+      0, 0, 255, 255,   // right = blue
+    ]
+    let sampleImage = rawPixels.withUnsafeMutableBytes { ptr -> CGImage? in
+      guard let ctx = CGContext(
+        data: ptr.baseAddress,
+        width: 2,
+        height: 1,
+        bitsPerComponent: 8,
+        bytesPerRow: 8,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return nil }
+      return ctx.makeImage()
+    }
+    mockEngine.sampleScreenshotImage = try #require(sampleImage)
+
+    let request = PlaybackLaunchRequest(
+      media: detail,
+      seasonNumber: 1,
+      episodeNumber: 12,
+      episodeTitle: "Finale",
+      seasonEpisodes: [s1Finale],
+      initialStream: stream,
+      availableStreams: [stream]
+    )
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+    await session.start()
+
+    // 1. 跨集音轨与字幕偏好自动恢复
+    #expect(session.selectedAudioTrackID == "a-ja")
+    #expect(session.selectedEmbeddedSubtitleTrackID == "s-zh")
+
+    // 2. 跨季下一集探测（跳过 Season 0，自动解析 S2E1）
+    await session.probeCrossSeasonNextEpisodeIfNeeded()
+    #expect(session.nextEpisode?.seasonNumber == 2)
+    #expect(session.nextEpisode?.episodeNumber == 1)
+
+    // 3. 画面旋转、逐帧（自动暂停）、PiP
+    session.rotateClockwise()
+    #expect(session.rotation == .degrees90)
+    #expect(mockEngine.rotation == .degrees90)
+    session.rotateCounterClockwise()
+    #expect(session.rotation == .degrees0)
+
+    session.stepFrame(forward: true)
+    #expect(mockEngine.pauseCount >= 1)
+    #expect(mockEngine.stepForwardCount == 1)
+
+    session.togglePictureInPicture()
+    #expect(mockEngine.pipToggleCount == 1)
+    #expect(session.isPictureInPictureActive == true)
+
+    // 4. 水平镜像截图像素翻转验证
+    session.toggleHorizontalMirror()
+    let captured = try #require(await session.captureProcessedScreenshotImage())
+    var outPixels = [UInt8](repeating: 0, count: 8)
+    let outCtx = outPixels.withUnsafeMutableBytes { ptr in
+      CGContext(
+        data: ptr.baseAddress,
+        width: 2,
+        height: 1,
+        bitsPerComponent: 8,
+        bytesPerRow: 8,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    }
+    outCtx?.draw(captured, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+    // 镜像后左侧像素应为蓝色 (R<20, B>230)，右侧应为红色 (R>230, B<20)
+    #expect(outPixels[2] > 230 && outPixels[0] < 20)
+    #expect(outPixels[4] > 230 && outPixels[6] < 20)
+
+    // 5. 本地 ASS 字幕导入、时间偏移与开关恢复
+    let tempSub = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString).ass")
+    let assText = """
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:10.00,0:00:15.00,Default,,0,0,0,,{\\b1}Test ASS Cue
+    """
+    try assText.write(to: tempSub, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: tempSub) }
+
+    await session.importLocalSubtitle(from: tempSub)
+    #expect(session.localSubtitles.count == 1)
+    #expect(session.isExternalSubtitleSelected)
+
+    await session.seek(to: 11.0, precise: true)
+    #expect(session.activeSubtitleCues.first?.text == "Test ASS Cue")
+
+    // 延后 2.0s 后 11.0s 不再命中该条字幕
+    session.adjustSubtitleOffset(by: 2.0)
+    #expect(session.activeSubtitleCues.isEmpty)
+
+    session.resetSubtitleOffset()
+    #expect(session.activeSubtitleCues.first?.text == "Test ASS Cue")
+
+    // 关闭再开启字幕应自动恢复刚才的外挂字幕
+    session.toggleSubtitles()
+    #expect(!session.hasAnyActiveSubtitle)
+    #expect(session.activeSubtitleCues.isEmpty)
+
+    session.toggleSubtitles()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(session.hasAnyActiveSubtitle)
 
     session.close()
   }

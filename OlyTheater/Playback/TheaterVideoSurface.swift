@@ -6,6 +6,7 @@ import AppKit
 
 struct TheaterVideoSurface: NSViewRepresentable {
   let session: TheaterPlaybackSession
+  var onToggleFullScreen: (() -> Void)? = nil
 
   func makeNSView(context: Context) -> NSView {
     let view = session.engine.makeVideoHostView()
@@ -23,6 +24,9 @@ struct TheaterVideoSurface: NSViewRepresentable {
     interactive.onSingleClick = { [weak session] in
       session?.togglePlayPause()
     }
+    interactive.onDoubleClick = {
+      onToggleFullScreen?()
+    }
     interactive.onMouseActivity = { [weak session] in
       session?.notifyUserActivity()
     }
@@ -31,7 +35,7 @@ struct TheaterVideoSurface: NSViewRepresentable {
     }
     interactive.onScrollVolume = { [weak session] delta in
       guard let session else { return }
-      session.setVolume(session.volume + delta)
+      session.setVolume(session.volume + delta, showHUD: true)
     }
     interactive.onScrollSeek = { [weak session] delta, isEnded in
       guard let session, isEnded else { return }

@@ -12,13 +12,32 @@ final class AppContainer {
   let sourceAggregator: SourceAggregator
   let embyProvider: EmbySourceProvider
   let sleepAssertionManager: SleepAssertionManager
+  let nowPlayingBridge: NowPlayingBridge
   let relayConfiguration: RelayConfiguration
   let relayClient: RelayCatalogClient
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
 
+  /// 观看进度、继续观看与片单数据版本号（供 macOS 多窗口与跨页实时刷新监听）
+  var watchDataRevision: Int = 0
+  /// 菜单命令触发计数器（添加播放源 / 手动刷新目录与多源）
+  var addSourceTrigger: Int = 0
+  var catalogRefreshRevision: Int = 0
+
   /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
   @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
+
+  func notifyWatchDataChanged() {
+    watchDataRevision &+= 1
+  }
+
+  func triggerAddSource() {
+    addSourceTrigger &+= 1
+  }
+
+  func triggerCatalogRefresh() {
+    catalogRefreshRevision &+= 1
+  }
 
   init(
     modelContainer: ModelContainer,
@@ -36,6 +55,7 @@ final class AppContainer {
     self.sourceRegistry = resolvedRegistry
     self.sourceAggregator = SourceAggregator(registry: resolvedRegistry)
     self.sleepAssertionManager = SleepAssertionManager()
+    self.nowPlayingBridge = NowPlayingBridge()
     self.relayConfiguration = relayConfiguration
     let client = RelayCatalogClient(configuration: relayConfiguration)
     self.relayClient = client
@@ -68,27 +88,111 @@ final class AppContainer {
     return pairs
   }
 
-  /// 并发拉取所有启用 Emby 源的 Continue Watching 并与本地跨源进度合并
+  /// 并发拉取所有启用 Emby 源的 Continue Watching，与本地跨源进度、剧集 Up Next 及目录封面合并
   func loadMergedContinueWatching(limit: Int = 20) async -> [WatchProgress] {
-    let local = (try? store.continueWatchingItems(limit: limit)) ?? []
+    let localRecords = (try? store.recentProgressRecords(limit: 120)) ?? []
+    let dismissedKeys = (try? store.dismissedProgressKeys()) ?? []
     let pairs = await loadEnabledSourceCredentials()
-    guard !pairs.isEmpty else { return local }
 
-    let registry = self.sourceRegistry
-    let remoteItems: [RemoteProgressItem] = await withTaskGroup(of: [RemoteProgressItem].self) { group in
-      for (config, secret) in pairs where config.syncWatchProgress {
-        group.addTask {
-          guard let provider = registry.provider(for: config.kind) else { return [] }
-          return (try? await provider.fetchContinueWatching(config: config, secret: secret)) ?? []
+    let remoteItems: [RemoteProgressItem]
+    if pairs.isEmpty {
+      remoteItems = []
+    } else {
+      let registry = self.sourceRegistry
+      remoteItems = await withTaskGroup(of: [RemoteProgressItem].self) { group in
+        for (config, secret) in pairs where config.syncWatchProgress {
+          group.addTask {
+            guard let provider = registry.provider(for: config.kind) else { return [] }
+            return (try? await provider.fetchContinueWatching(config: config, secret: secret)) ?? []
+          }
         }
+        var all: [RemoteProgressItem] = []
+        for await batch in group {
+          all.append(contentsOf: batch)
+        }
+        return all
       }
-      var all: [RemoteProgressItem] = []
-      for await batch in group {
-        all.append(contentsOf: batch)
-      }
-      return all
     }
 
-    return ContinueWatchingMerger.merge(local: local, remote: remoteItems, limit: limit)
+    return await ContinueWatchingCoordinator.buildItems(
+      localRecords: localRecords,
+      remoteItems: remoteItems,
+      dismissedKeys: dismissedKeys,
+      catalogProvider: catalogProvider,
+      limit: limit
+    )
+  }
+
+  /// 为「继续观看」快捷操作解析最优源并构造播放请求
+  func resolveQuickPlayRequest(for item: WatchProgress) async throws -> PlaybackLaunchRequest? {
+    let detail = try await catalogProvider.fetchDetail(for: item.canonicalID)
+    let pairs = await loadEnabledSourceCredentials()
+    guard !pairs.isEmpty else { return nil }
+
+    let entry = try? store.watchlistEntry(for: item.canonicalID)
+    let preferredSourceID = entry?.preferredSourceID ?? item.lastSourceID
+
+    var seasonEpisodes: [EpisodeDetail] = []
+    var episodeTitle = item.episodeTitleSnapshot
+    if item.canonicalID.kind == .tv, let season = item.seasonNumber {
+      if let seasonDetail = try? await catalogProvider.fetchSeasonDetail(
+        tvID: item.canonicalID.tmdbID,
+        seasonNumber: season
+      ) {
+        seasonEpisodes = seasonDetail.episodes
+        if let epNum = item.episodeNumber,
+           let matched = seasonEpisodes.first(where: { $0.episodeNumber == epNum })
+        {
+          episodeTitle = matched.name
+        }
+      }
+    }
+
+    let seq = await sourceAggregator.resolveStreams(
+      context: detail.lookupContext,
+      season: item.seasonNumber,
+      episode: item.episodeNumber,
+      sources: pairs,
+      preferredSourceID: preferredSourceID
+    )
+    var latestStreams: [ResolvedStream] = []
+    for await snapshot in seq {
+      latestStreams = snapshot.streams
+      if snapshot.isFinished { break }
+    }
+    guard let best = latestStreams.first else { return nil }
+
+    return PlaybackLaunchRequest(
+      media: detail,
+      seasonNumber: item.seasonNumber,
+      episodeNumber: item.episodeNumber,
+      episodeTitle: episodeTitle,
+      seasonEpisodes: seasonEpisodes,
+      initialStream: best,
+      availableStreams: latestStreams
+    )
+  }
+
+  func markContinueWatchingItemWatched(_ item: WatchProgress) {
+    _ = try? store.markWatched(
+      canonicalID: item.canonicalID,
+      season: item.seasonNumber,
+      episode: item.episodeNumber,
+      sourceID: item.lastSourceID,
+      titleSnapshot: item.titleSnapshot,
+      episodeTitleSnapshot: item.episodeTitleSnapshot,
+      backdropPathSnapshot: item.backdropPathSnapshot,
+      posterPathSnapshot: item.posterPathSnapshot
+    )
+    notifyWatchDataChanged()
+  }
+
+  func removeFromContinueWatching(_ item: WatchProgress) {
+    try? store.dismissFromContinueWatching(
+      canonicalID: item.canonicalID,
+      season: item.seasonNumber,
+      episode: item.episodeNumber
+    )
+    notifyWatchDataChanged()
   }
 }

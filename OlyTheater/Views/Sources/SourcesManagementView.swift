@@ -92,6 +92,12 @@ struct SourcesManagementView: View {
     .task {
       reloadSources()
     }
+    .onChange(of: container.addSourceTrigger) { _, _ in
+      showingAddSheet = true
+    }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      reloadSources()
+    }
   }
 
   private var emptyStateCard: some View {

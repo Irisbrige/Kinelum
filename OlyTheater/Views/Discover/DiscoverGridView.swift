@@ -104,6 +104,9 @@ struct DiscoverGridView: View {
     .onChange(of: sortBy) {
       Task { await reload() }
     }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      Task { await reload() }
+    }
   }
 
   private var filterBar: some View {

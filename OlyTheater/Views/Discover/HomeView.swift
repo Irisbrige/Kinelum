@@ -9,7 +9,9 @@ import SwiftUI
 struct HomeView: View {
   @Environment(AppContainer.self) private var container
   @Environment(\.colorScheme) private var colorScheme
-  #if os(iOS)
+  #if os(macOS)
+  @Environment(\.openWindow) private var openWindow
+  #elseif os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
@@ -24,7 +26,11 @@ struct HomeView: View {
   @State private var heroScrollIndex: Int? = 0
   @State private var isLoading = false
   @State private var errorMessage: String?
+  @State private var quickPlayAlertMessage: String?
   @State private var isNavBarOverHero = true
+  #if os(iOS)
+  @State private var activePlayback: PlaybackLaunchRequest?
+  #endif
 
   private var heroCandidates: [MediaSummary] {
     Array(trending.prefix(5))
@@ -172,6 +178,31 @@ struct HomeView: View {
     .task(id: appLanguageRaw) {
       await loadHome(force: true)
     }
+    .onChange(of: container.watchDataRevision) { _, _ in
+      Task {
+        continueWatching = await container.loadMergedContinueWatching(limit: 15)
+      }
+    }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      Task { await loadHome(force: true) }
+    }
+    .alert(L10n.t("Unable to Start Playback"), isPresented: Binding(
+      get: { quickPlayAlertMessage != nil },
+      set: { if !$0 { quickPlayAlertMessage = nil } }
+    )) {
+      Button(L10n.t("OK"), role: .cancel) { quickPlayAlertMessage = nil }
+    } message: {
+      if let quickPlayAlertMessage {
+        Text(quickPlayAlertMessage)
+      }
+    }
+    #if os(iOS)
+    .fullScreenCover(item: $activePlayback) { request in
+      TheaterPlayerView(launchRequest: request, container: container)
+        .environment(container)
+        .preferredColorScheme(.dark)
+    }
+    #endif
   }
 
   private var heroShowcase: some View {
@@ -433,6 +464,33 @@ struct HomeView: View {
               )
             }
             .buttonStyle(.plain)
+            .contextMenu {
+              Button {
+                Task { await quickPlayContinueItem(item) }
+              } label: {
+                Label(L10n.t("Play Best Source"), systemImage: "play.fill")
+              }
+
+              Button {
+                onSelectMedia(item.canonicalID)
+              } label: {
+                Label(L10n.t("View Details"), systemImage: "info.circle")
+              }
+
+              Divider()
+
+              Button {
+                container.markContinueWatchingItemWatched(item)
+              } label: {
+                Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
+              }
+
+              Button(role: .destructive) {
+                container.removeFromContinueWatching(item)
+              } label: {
+                Label(L10n.t("Remove from Continue Watching"), systemImage: "eye.slash")
+              }
+            }
           }
         }
         .padding(.horizontal, horizontalPadding)
@@ -550,6 +608,23 @@ struct HomeView: View {
       errorMessage = error.localizedDescription
     }
     continueWatching = await mergedContinue
+  }
+
+  private func quickPlayContinueItem(_ item: WatchProgress) async {
+    do {
+      guard let request = try await container.resolveQuickPlayRequest(for: item) else {
+        quickPlayAlertMessage = L10n.t("No matching stream found across enabled sources.")
+        return
+      }
+      #if os(macOS)
+      let id = container.registerPlaybackRequest(request)
+      openWindow(id: TheaterWindowID.player, value: id)
+      #else
+      activePlayback = request
+      #endif
+    } catch {
+      quickPlayAlertMessage = error.localizedDescription
+    }
   }
 
   private func copyToPasteboard(_ text: String) {
