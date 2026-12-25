@@ -62,12 +62,15 @@ final class TheaterPlaybackSession {
   var currentTime: TimeInterval = 0
   var duration: TimeInterval = 0
   var bufferedTime: TimeInterval = 0
+  var networkDownloadBytesPerSecond: Double?
   var playbackRate: Float = 1.0
   var volume: Float = 1.0
   var isMuted: Bool = false
   var rotation: VideoRotation = .degrees0
+  var isHorizontallyMirrored: Bool = false
   var fillsContainer: Bool = false
   var metadata: MediaMetadata?
+  var decodingInfo: PlaybackDecodingInfo?
   var audioTracks: [MediaTrack] = []
   var selectedAudioTrackID: String?
   var embeddedSubtitleTracks: [MediaTrack] = []
@@ -281,9 +284,9 @@ final class TheaterPlaybackSession {
     notifyUserActivity()
   }
 
-  func rotateClockwise() {
-    rotation = rotation.rotatedClockwise()
-    engine.setRotation(rotation)
+  func toggleHorizontalMirror() {
+    isHorizontallyMirrored.toggle()
+    engine.setHorizontalMirror(isHorizontallyMirrored)
     notifyUserActivity()
   }
 
@@ -291,6 +294,14 @@ final class TheaterPlaybackSession {
     fillsContainer.toggle()
     engine.setVideoFillMode(fillsContainer)
     notifyUserActivity()
+  }
+
+  func refreshDecodingInfo() {
+    decodingInfo = engine.decodingInfo
+  }
+
+  var activeDecodingInfo: PlaybackDecodingInfo {
+    decodingInfo ?? engine.decodingInfo
   }
 
   func selectAudioTrack(id: String?) {
@@ -327,6 +338,17 @@ final class TheaterPlaybackSession {
   func notifyUserActivity() {
     isChromeVisible = true
     scheduleChromeAutoHide(after: 2.0)
+  }
+
+  /// iOS 单击画面时切换控制层显隐：播放中已显示则立即收起，否则唤出并开启自动隐藏
+  func toggleChromeVisibility() {
+    if state == .playing, isChromeVisible, !isInteractingWithControls, !isEpisodeSidebarOpen {
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+      isChromeVisible = false
+    } else {
+      notifyUserActivity()
+    }
   }
 
   func handlePointerHoverChanged(_ inside: Bool) {
@@ -434,6 +456,7 @@ final class TheaterPlaybackSession {
   ) async {
     errorMessage = nil
     state = .loading
+    networkDownloadBytesPerSecond = 0
 
     do {
       guard let provider = container.sourceRegistry.provider(for: stream.sourceKind) else {
@@ -463,6 +486,7 @@ final class TheaterPlaybackSession {
         startTime: startTime
       )
       metadata = loadedMeta
+      decodingInfo = engine.decodingInfo
       duration = max(loadedMeta.duration, engine.duration)
       audioTracks = engine.audioTracks
       selectedAudioTrackID = engine.selectedAudioTrackID
@@ -496,16 +520,24 @@ final class TheaterPlaybackSession {
       switch newState {
       case let .failed(err):
         self.errorMessage = err.localizedMessage
-      case .loading, .ready:
+      case .loading:
         self.errorMessage = nil
+      case .ready:
+        self.errorMessage = nil
+        self.decodingInfo = self.engine.decodingInfo
       case .playing:
         self.errorMessage = nil
+        self.decodingInfo = self.engine.decodingInfo
         self.scheduleChromeAutoHide(after: self.isPointerInsideWindow ? 2.0 : 0.22)
       case .idle, .paused, .ended:
         self.chromeHideTask?.cancel()
         self.chromeHideTask = nil
         self.isChromeVisible = true
       }
+    }
+    engine.onVideoDisplaySizeUpdate = { [weak self] _ in
+      guard let self else { return }
+      self.decodingInfo = self.engine.decodingInfo
     }
     engine.onTimeUpdate = { [weak self] time in
       guard let self else { return }
@@ -523,6 +555,9 @@ final class TheaterPlaybackSession {
     }
     engine.onBufferedTimeUpdate = { [weak self] buffered in
       self?.bufferedTime = buffered
+    }
+    engine.onNetworkSpeedUpdate = { [weak self] bytesPerSecond in
+      self?.networkDownloadBytesPerSecond = bytesPerSecond
     }
     engine.onEmbeddedSubtitleCuesUpdate = { [weak self] cues in
       guard let self else { return }

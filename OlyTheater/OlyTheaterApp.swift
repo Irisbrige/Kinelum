@@ -3,6 +3,9 @@ import SwiftUI
 
 @main
 struct OlyTheaterApp: App {
+  #if os(iOS)
+  @UIApplicationDelegateAdaptor(TheaterAppDelegate.self) private var appDelegate
+  #endif
   private let container: AppContainer
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage

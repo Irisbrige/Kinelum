@@ -58,7 +58,7 @@ struct TheaterVideoSurface: UIViewRepresentable {
   private func bindCallbacks(on view: UIView) {
     guard let interactive = view as? any PlaybackInteractiveView else { return }
     interactive.onSingleClick = { [weak session] in
-      session?.notifyUserActivity()
+      session?.toggleChromeVisibility()
     }
     interactive.onDoubleClick = { [weak session] in
       session?.togglePlayPause()

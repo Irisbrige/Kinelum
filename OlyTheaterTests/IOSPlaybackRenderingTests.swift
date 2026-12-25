@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import OlyPlaybackCore
 import OlyPlaybackModel
+@testable import OlyTheater
 import QuartzCore
 import Testing
 import UIKit
@@ -55,8 +56,33 @@ struct IOSPlaybackRenderingTests {
     #expect(metalLayer.bounds.size == landscape.size)
     #expect(metalLayer.drawableSize.width >= landscape.width * 2.0 - 1)
     #expect(metalLayer.drawableSize.height >= landscape.height * 2.0 - 1)
+
+    // 水平镜像在 iOS Metal 图层上沿 X 轴翻转
+    #expect(metalLayer.transform.m11 > 0)
+    mpv.setHorizontalMirror(true)
+    mpvHost.layoutIfNeeded()
+    #expect(metalLayer.transform.m11 < 0)
+    mpv.setHorizontalMirror(false)
+    mpvHost.layoutIfNeeded()
+    #expect(metalLayer.transform.m11 > 0)
+
     mpvHost.removeFromSuperview()
     mpv.stopAndUnload()
+  }
+
+  @Test func orientationManagerUnlocksLandscapeOnlyDuringPlaybackOnPhone() {
+    let manager = TheaterOrientationManager()
+    #expect(manager.supportedOrientations(for: .phone) == .portrait)
+    #expect(manager.supportedOrientations(for: .pad) == .all)
+
+    manager.beginPlayback()
+    #expect(manager.isPlaybackOrientationUnlocked)
+    #expect(manager.supportedOrientations(for: .phone) == .allButUpsideDown)
+    #expect(manager.supportedOrientations(for: .pad) == .all)
+
+    manager.endPlayback()
+    #expect(!manager.isPlaybackOrientationUnlocked)
+    #expect(manager.supportedOrientations(for: .phone) == .portrait)
   }
 
   @Test func hybridPlaybackRendersFramesWithValidSwapchainOnIOS() async throws {

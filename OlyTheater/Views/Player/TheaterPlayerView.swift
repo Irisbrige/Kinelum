@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import OlyPlaybackModel
 import SwiftUI
 
@@ -5,15 +8,22 @@ import SwiftUI
 struct TheaterPlayerView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theaterAccent) private var theaterAccent
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  #endif
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
   @State private var isTimelineHovering = false
   @State private var timelineHoverFraction: Double?
   @State private var showEpisodeSidebar = false
-  @State private var showVolumePopover = false
+  @State private var showVideoInfo = false
+  #if os(macOS)
+  @State private var isMacFullScreen = false
   @State private var isHoveringVolumeControl = false
   @State private var isDraggingVolume = false
+  #endif
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
@@ -22,15 +32,21 @@ struct TheaterPlayerView: View {
   }
 
   private var shouldShowChrome: Bool {
-    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume || showVolumePopover
+    #if os(macOS)
+    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume
+    #else
+    session.isChromeVisible || session.state != .playing || isScrubbing
+    #endif
   }
 
+  #if os(macOS)
   private var volumeIconName: String {
     if session.isMuted || session.volume <= 0.001 { return "speaker.slash.fill" }
     if session.volume < 0.34 { return "speaker.wave.1.fill" }
     if session.volume < 0.67 { return "speaker.wave.2.fill" }
     return "speaker.wave.3.fill"
   }
+  #endif
 
   private var displayedTime: TimeInterval {
     isScrubbing ? scrubTime : session.currentTime
@@ -46,6 +62,43 @@ struct TheaterPlayerView: View {
     return min(max(session.bufferedTime / session.duration, 0), 1)
   }
 
+  /// iPhone 竖屏窄宽布局（横屏 iPhone 与 iPad / macOS 均视为宽屏）
+  private var isNarrowPortrait: Bool {
+    #if os(iOS)
+    horizontalSizeClass == .compact && verticalSizeClass != .compact
+    #else
+    false
+    #endif
+  }
+
+  private var isLandscapePhone: Bool {
+    #if os(iOS)
+    verticalSizeClass == .compact
+    #else
+    false
+    #endif
+  }
+
+  private var skipBackwardIconName: String {
+    let sec = Int(skipIntervalSeconds.rounded())
+    let supported: Set<Int> = [5, 10, 15, 30, 45, 60, 75, 90]
+    return supported.contains(sec) ? "gobackward.\(sec)" : "gobackward"
+  }
+
+  private var skipForwardIconName: String {
+    let sec = Int(skipIntervalSeconds.rounded())
+    let supported: Set<Int> = [5, 10, 15, 30, 45, 60, 75, 90]
+    return supported.contains(sec) ? "goforward.\(sec)" : "goforward"
+  }
+
+  private var hasSubtitleOptions: Bool {
+    !session.embeddedSubtitleTracks.isEmpty || !session.externalSubtitles.isEmpty
+  }
+
+  private var isShowingCenterOverlay: Bool {
+    session.state == .loading || session.isSwitchingSource || session.errorMessage != nil
+  }
+
   var body: some View {
     let _ = appLanguageRaw
 
@@ -55,6 +108,12 @@ struct TheaterPlayerView: View {
       TheaterVideoSurface(session: session)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
+
+      #if os(macOS)
+      MacPlayerWindowObserver(isFullScreen: $isMacFullScreen)
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+      #endif
 
       if !session.activeSubtitleCues.isEmpty {
         subtitleOverlay
@@ -101,8 +160,15 @@ struct TheaterPlayerView: View {
         episodeSidebarOverlay
           .transition(.move(edge: .trailing).combined(with: .opacity))
       }
+
+      // 视频信息浮层 HUD（独立于控制栏显隐，便于播放时实时查看解码与流媒体参数）
+      if showVideoInfo {
+        videoInfoOverlay
+          .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+      }
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showEpisodeSidebar)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showVideoInfo)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.activeSkipIntroTarget != nil)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.upNextEpisode?.id)
     .onHover { hovering in
@@ -110,9 +176,6 @@ struct TheaterPlayerView: View {
     }
     .onChange(of: showEpisodeSidebar) { _, isOpen in
       session.setEpisodeSidebarOpen(isOpen)
-    }
-    .onChange(of: showVolumePopover) { _, isOpen in
-      session.setInteractingWithControls(isOpen || isScrubbing || isDraggingVolume)
     }
     .focusable()
     .focusEffectDisabled()
@@ -122,10 +185,20 @@ struct TheaterPlayerView: View {
     .task {
       await session.start()
     }
+    #if os(iOS)
+    .statusBarHidden(!shouldShowChrome)
+    .persistentSystemOverlays(shouldShowChrome ? .automatic : .hidden)
+    .onAppear {
+      TheaterOrientationManager.shared.beginPlayback()
+    }
+    .onDisappear {
+      session.close()
+      TheaterOrientationManager.shared.endPlayback()
+    }
+    #else
     .onDisappear {
       session.close()
     }
-    #if os(macOS)
     .frame(minWidth: 880, minHeight: 500)
     #endif
   }
@@ -134,38 +207,91 @@ struct TheaterPlayerView: View {
 
   private var chromeOverlay: some View {
     ZStack {
-      // 顶部与底部柔和暗角遮罩，让玻璃控件更清晰
+      // 轻量化顶部/底部渐变遮罩，避免遮暗视频与中下部字幕区域
       VStack {
         LinearGradient(
-          colors: [.black.opacity(0.72), .clear],
+          colors: [.black.opacity(0.62), .clear],
           startPoint: .top,
           endPoint: .bottom
         )
-        .frame(height: 120)
+        .frame(height: 86)
         Spacer()
         LinearGradient(
-          colors: [.clear, .black.opacity(0.80)],
+          colors: [.clear, .black.opacity(0.66)],
           startPoint: .top,
           endPoint: .bottom
         )
-        .frame(height: 170)
+        .frame(height: 88)
       }
       .ignoresSafeArea()
       .allowsHitTesting(false)
 
-      VStack {
-        topBar
-        Spacer()
-        bottomControlBar
+      #if os(iOS)
+      if !isShowingCenterOverlay, !(showEpisodeSidebar && isNarrowPortrait) {
+        centerTransportControls
+          .padding(.trailing, showEpisodeSidebar ? episodeSidebarWidth : 0)
       }
-      .padding(.horizontal, 22)
-      .padding(.vertical, 18)
-      .padding(.trailing, showEpisodeSidebar ? episodeSidebarWidth + 12 : 0)
+      #endif
+
+      chromeContentStack
     }
   }
 
+  @ViewBuilder
+  private var chromeContentStack: some View {
+    let stack = VStack(spacing: 0) {
+      topBar
+      Spacer(minLength: 0)
+      bottomActionCorners
+        .padding(.bottom, isLandscapePhone ? 6 : 8)
+      bottomProgressBar
+    }
+    .padding(.horizontal, chromeHorizontalPadding)
+    .padding(.top, chromeTopPadding)
+    .padding(.bottom, chromeBottomPadding)
+    .padding(.trailing, showEpisodeSidebar ? episodeSidebarWidth + 10 : 0)
+
+    #if os(macOS)
+    // macOS 顶栏直接贴合 hiddenTitleBar 区域，紧靠窗口顶部与边缘
+    stack.ignoresSafeArea(edges: .top)
+    #else
+    stack
+    #endif
+  }
+
+  private var chromeHorizontalPadding: CGFloat {
+    #if os(macOS)
+    12
+    #else
+    isNarrowPortrait ? 14 : 16
+    #endif
+  }
+
+  private var chromeTopPadding: CGFloat {
+    #if os(macOS)
+    6
+    #else
+    isLandscapePhone ? 8 : 10
+    #endif
+  }
+
+  private var chromeBottomPadding: CGFloat {
+    #if os(macOS)
+    8
+    #else
+    isLandscapePhone ? 6 : 8
+    #endif
+  }
+
   private var topBar: some View {
-    HStack(spacing: 12) {
+    HStack(alignment: .center, spacing: 8) {
+      #if os(macOS)
+      // 为原生窗口三色交通灯预留空间（全屏时自动贴齐左缘）
+      if !isMacFullScreen {
+        Spacer()
+          .frame(width: 68)
+      }
+      #else
       Button {
         session.close()
         dismiss()
@@ -178,39 +304,54 @@ struct TheaterPlayerView: View {
           .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
       }
       .buttonStyle(.plain)
+      #endif
 
-      VStack(alignment: .leading, spacing: 3) {
+      VStack(alignment: .leading, spacing: 2) {
         Text(session.displayTitle)
-          .font(.system(size: 15, weight: .bold, design: .rounded))
+          .font(.system(size: isNarrowPortrait ? 13.5 : 14.5, weight: .bold, design: .rounded))
           .foregroundStyle(.white)
+          .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
           .lineLimit(1)
 
-        HStack(spacing: 6) {
-          CinemaSpecBadge(text: session.activeStream.sourceName, tint: TheaterTheme.accentBlue)
-          if let res = session.activeStream.resolutionBadge {
-            CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : .white)
+        if let speed = session.networkDownloadBytesPerSecond {
+          HStack(spacing: 3.5) {
+            Image(systemName: "arrow.down")
+              .font(.system(size: 9, weight: .bold))
+            Text(MediaMetadata.formatTransferSpeed(speed))
+              .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
           }
-          if let hdr = session.activeStream.hdrFormat {
-            CinemaSpecBadge(text: hdr, tint: hdr.contains("Dolby") ? TheaterTheme.dolbyPurple : TheaterTheme.hdrAmber)
-          }
+          .foregroundStyle(.white.opacity(0.78))
+          .shadow(color: .black.opacity(0.8), radius: 3, y: 1)
         }
       }
+      .layoutPriority(1)
 
-      Spacer()
+      Spacer(minLength: 8)
 
-      // 右侧选集侧边栏切换按钮
+      topRightMenu
+    }
+    .onHover { hovering in
+      session.setControlsHovering(hovering)
+    }
+  }
+
+  /// 右上角统一展开菜单：收拢选集、切源、画面填充、水平镜像与视频信息
+  private var topRightMenu: some View {
+    Menu {
       if !session.seasonEpisodes.isEmpty {
         Button {
           withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            showVideoInfo = false
             showEpisodeSidebar.toggle()
           }
         } label: {
-          Label(L10n.t("Episodes"), systemImage: showEpisodeSidebar ? "sidebar.right" : "list.bullet.rectangle")
+          Label(
+            L10n.t("Episodes"),
+            systemImage: showEpisodeSidebar ? "checkmark" : "list.bullet.rectangle"
+          )
         }
-        .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: showEpisodeSidebar, onBackdrop: true))
       }
 
-      // 播放内无缝切源菜单
       if session.availableStreams.count > 1 {
         Menu {
           ForEach(session.availableStreams) { stream in
@@ -230,174 +371,288 @@ struct TheaterPlayerView: View {
           }
         } label: {
           Label(L10n.t("Switch Source"), systemImage: "server.rack")
-            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
         }
-        .buttonStyle(.plain)
+      }
+
+      if !session.seasonEpisodes.isEmpty || session.availableStreams.count > 1 {
+        Divider()
+      }
+
+      Button {
+        session.toggleFillMode()
+      } label: {
+        Label(
+          session.fillsContainer ? L10n.t("Fit to Window") : L10n.t("Fill Screen"),
+          systemImage: session.fillsContainer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        )
+      }
+
+      Button {
+        session.toggleHorizontalMirror()
+      } label: {
+        Label(
+          L10n.t("Horizontal Mirror"),
+          systemImage: session.isHorizontallyMirrored
+            ? "checkmark"
+            : "arrow.left.and.right.righttriangle.left.righttriangle.right"
+        )
+      }
+
+      Divider()
+
+      Button {
+        session.refreshDecodingInfo()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo.toggle()
+        }
+      } label: {
+        Label(
+          L10n.t("Video Info"),
+          systemImage: showVideoInfo ? "checkmark" : "info.circle"
+        )
+      }
+    } label: {
+      Image(systemName: "ellipsis")
+        .font(.system(size: 14, weight: .bold))
+        .foregroundStyle(.white)
+        .frame(width: 34, height: 34)
+        .background(.ultraThinMaterial, in: Circle())
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(L10n.t("More Options"))
+  }
+
+  #if os(iOS)
+  /// iOS 居中播控区：快退 / 播放暂停 / 快进，避免与底部字幕区域重叠
+  private var centerTransportControls: some View {
+    HStack(spacing: isNarrowPortrait ? 32 : 42) {
+      Button {
+        Task { await session.skip(by: -skipIntervalSeconds) }
+      } label: {
+        Image(systemName: skipBackwardIconName)
+          .font(.system(size: 22, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: 50, height: 50)
+          .background(.ultraThinMaterial, in: Circle())
+          .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9))
+          .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+      }
+
+      Button {
+        session.togglePlayPause()
+      } label: {
+        Image(systemName: session.state == .playing ? "pause.fill" : "play.fill")
+          .font(.system(size: 26, weight: .bold))
+          .foregroundStyle(.black)
+          .offset(x: session.state == .playing ? 0 : 2)
+          .frame(width: 66, height: 66)
+          .background(Color.white.opacity(0.95), in: Circle())
+          .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+      }
+
+      Button {
+        Task { await session.skip(by: skipIntervalSeconds) }
+      } label: {
+        Image(systemName: skipForwardIconName)
+          .font(.system(size: 22, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: 50, height: 50)
+          .background(.ultraThinMaterial, in: Circle())
+          .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9))
+          .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
       }
     }
+    .buttonStyle(.plain)
+  }
+  #endif
+
+  /// 底部左右分置角标：中下部完全留空给字幕
+  private var bottomActionCorners: some View {
+    HStack(alignment: .bottom, spacing: 12) {
+      #if os(macOS)
+      bottomLeftTransportControls
+      #endif
+
+      Spacer(minLength: 0)
+
+      bottomRightControls
+    }
+  }
+
+  #if os(macOS)
+  /// macOS 左下角紧凑播控胶囊
+  private var bottomLeftTransportControls: some View {
+    HStack(spacing: 10) {
+      Button {
+        Task { await session.skip(by: -skipIntervalSeconds) }
+      } label: {
+        Image(systemName: skipBackwardIconName)
+          .font(.system(size: 15, weight: .semibold))
+          .frame(width: 28, height: 28)
+          .contentShape(Rectangle())
+      }
+
+      Button {
+        session.togglePlayPause()
+      } label: {
+        Image(systemName: session.state == .playing ? "pause.fill" : "play.fill")
+          .font(.system(size: 15, weight: .bold))
+          .foregroundStyle(.black)
+          .offset(x: session.state == .playing ? 0 : 1)
+          .frame(width: 34, height: 34)
+          .background(Color.white.opacity(0.96), in: Circle())
+      }
+
+      Button {
+        Task { await session.skip(by: skipIntervalSeconds) }
+      } label: {
+        Image(systemName: skipForwardIconName)
+          .font(.system(size: 15, weight: .semibold))
+          .frame(width: 28, height: 28)
+          .contentShape(Rectangle())
+      }
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(.white)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 5)
+    .background(.ultraThinMaterial, in: Capsule())
+    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+    .shadow(color: .black.opacity(0.38), radius: 12, y: 4)
+    .onHover { hovering in
+      session.setControlsHovering(hovering)
+    }
+  }
+  #endif
+
+  /// 右下角紧凑胶囊：倍速、音轨、字幕、音量/静音
+  private var bottomRightControls: some View {
+    HStack(spacing: isNarrowPortrait ? 10 : 12) {
+      // 倍速菜单
+      Menu {
+        ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+          Button {
+            session.setRate(rate)
+          } label: {
+            let label = String(format: "%.2gx", rate)
+            if abs(session.playbackRate - rate) < 0.01 {
+              Label(label, systemImage: "checkmark")
+            } else {
+              Text(label)
+            }
+          }
+        }
+      } label: {
+        Text(String(format: "%.2gx", session.playbackRate))
+          .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(Color.white.opacity(0.14), in: Capsule())
+      }
+
+      // 音轨菜单
+      if !session.audioTracks.isEmpty {
+        Menu {
+          ForEach(session.audioTracks) { track in
+            Button {
+              session.selectAudioTrack(id: track.id)
+            } label: {
+              if session.selectedAudioTrackID == track.id {
+                Label(track.title, systemImage: "checkmark")
+              } else {
+                Text(track.title)
+              }
+            }
+          }
+        } label: {
+          Image(systemName: "waveform")
+            .font(.system(size: 14.5, weight: .semibold))
+            .frame(width: 26, height: 26)
+            .contentShape(Rectangle())
+        }
+      }
+
+      // 字幕菜单（内嵌 + Emby 外挂）
+      if hasSubtitleOptions {
+        Menu {
+          Button(L10n.t("Off")) {
+            session.selectEmbeddedSubtitle(id: nil)
+            Task { await session.selectExternalSubtitle(nil) }
+          }
+          if !session.embeddedSubtitleTracks.isEmpty {
+            Section(L10n.t("Embedded")) {
+              ForEach(session.embeddedSubtitleTracks) { track in
+                Button {
+                  session.selectEmbeddedSubtitle(id: track.id)
+                } label: {
+                  if session.selectedEmbeddedSubtitleTrackID == track.id {
+                    Label(track.title, systemImage: "checkmark")
+                  } else {
+                    Text(track.title)
+                  }
+                }
+              }
+            }
+          }
+          if !session.externalSubtitles.isEmpty {
+            Section(L10n.t("Server Subtitles")) {
+              ForEach(session.externalSubtitles) { sub in
+                Button {
+                  Task { await session.selectExternalSubtitle(sub) }
+                } label: {
+                  if session.selectedExternalSubtitleID == sub.id {
+                    Label(sub.title, systemImage: "checkmark")
+                  } else {
+                    Text(sub.title)
+                  }
+                }
+              }
+            }
+          }
+        } label: {
+          let isSubActive = session.selectedEmbeddedSubtitleTrackID != nil || session.selectedExternalSubtitleID != nil
+          Image(systemName: isSubActive ? "captions.bubble.fill" : "captions.bubble")
+            .font(.system(size: 14.5, weight: .semibold))
+            .foregroundStyle(isSubActive ? theaterAccent : .white)
+            .frame(width: 26, height: 26)
+            .contentShape(Rectangle())
+        }
+      }
+
+      volumeControl
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(.white)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+    .background(.ultraThinMaterial, in: Capsule())
+    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+    .shadow(color: .black.opacity(0.38), radius: 12, y: 4)
     .onHover { hovering in
       session.setControlsHovering(hovering)
     }
   }
 
-  private var bottomControlBar: some View {
-    VStack(spacing: 12) {
-      // 纯 SwiftUI 自定义时间轴（彻底避免 macOS NSSlider 隐藏后残留焦点圆点/系统着色）
-      HStack(spacing: 12) {
-        Text(MediaMetadata.formatTime(displayedTime))
-          .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
-          .foregroundStyle(.white.opacity(0.92))
-          .frame(width: 56, alignment: .trailing)
+  /// 底部极简进度条（无厚重卡片背景，最小化垂直遮挡）
+  private var bottomProgressBar: some View {
+    HStack(spacing: 10) {
+      Text(MediaMetadata.formatTime(displayedTime))
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.95))
+        .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+        .frame(width: 50, alignment: .trailing)
 
-        timelineScrubber
+      timelineScrubber
 
-        Text("-\(MediaMetadata.formatTime(max(session.duration - displayedTime, 0)))")
-          .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
-          .foregroundStyle(.white.opacity(0.78))
-          .frame(width: 60, alignment: .leading)
-      }
-
-      HStack(spacing: 18) {
-        Button {
-          Task { await session.skip(by: -skipIntervalSeconds) }
-        } label: {
-          Image(systemName: "gobackward.10")
-            .font(.system(size: 17, weight: .semibold))
-        }
-
-        Button {
-          session.togglePlayPause()
-        } label: {
-          Image(systemName: session.state == .playing ? "pause.fill" : "play.fill")
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(.black)
-            .frame(width: 44, height: 44)
-            .background(Color.white.opacity(0.96), in: Circle())
-        }
-
-        Button {
-          Task { await session.skip(by: skipIntervalSeconds) }
-        } label: {
-          Image(systemName: "goforward.10")
-            .font(.system(size: 17, weight: .semibold))
-        }
-
-        Spacer()
-
-        // 倍速菜单
-        Menu {
-          ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-            Button {
-              session.setRate(rate)
-            } label: {
-              let label = String(format: "%.2gx", rate)
-              if abs(session.playbackRate - rate) < 0.01 {
-                Label(label, systemImage: "checkmark")
-              } else {
-                Text(label)
-              }
-            }
-          }
-        } label: {
-          Text(String(format: "%.2gx", session.playbackRate))
-            .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.white.opacity(0.14), in: Capsule())
-        }
-
-        // 音轨菜单
-        if !session.audioTracks.isEmpty {
-          Menu {
-            ForEach(session.audioTracks) { track in
-              Button {
-                session.selectAudioTrack(id: track.id)
-              } label: {
-                if session.selectedAudioTrackID == track.id {
-                  Label(track.title, systemImage: "checkmark")
-                } else {
-                  Text(track.title)
-                }
-              }
-            }
-          } label: {
-            Image(systemName: "waveform")
-              .font(.system(size: 15, weight: .semibold))
-          }
-        }
-
-        // 字幕菜单（内嵌 + Emby 外挂）
-        if !session.embeddedSubtitleTracks.isEmpty || !session.externalSubtitles.isEmpty {
-          Menu {
-            Button(L10n.t("Off")) {
-              session.selectEmbeddedSubtitle(id: nil)
-              Task { await session.selectExternalSubtitle(nil) }
-            }
-            if !session.embeddedSubtitleTracks.isEmpty {
-              Section(L10n.t("Embedded")) {
-                ForEach(session.embeddedSubtitleTracks) { track in
-                  Button {
-                    session.selectEmbeddedSubtitle(id: track.id)
-                  } label: {
-                    if session.selectedEmbeddedSubtitleTrackID == track.id {
-                      Label(track.title, systemImage: "checkmark")
-                    } else {
-                      Text(track.title)
-                    }
-                  }
-                }
-              }
-            }
-            if !session.externalSubtitles.isEmpty {
-              Section(L10n.t("Server Subtitles")) {
-                ForEach(session.externalSubtitles) { sub in
-                  Button {
-                    Task { await session.selectExternalSubtitle(sub) }
-                  } label: {
-                    if session.selectedExternalSubtitleID == sub.id {
-                      Label(sub.title, systemImage: "checkmark")
-                    } else {
-                      Text(sub.title)
-                    }
-                  }
-                }
-              }
-            }
-          } label: {
-            Image(systemName: "captions.bubble")
-              .font(.system(size: 15, weight: .semibold))
-          }
-        }
-
-        Button {
-          session.toggleFillMode()
-        } label: {
-          Image(systemName: session.fillsContainer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-            .font(.system(size: 14.5, weight: .semibold))
-        }
-
-        Button {
-          session.rotateClockwise()
-        } label: {
-          Image(systemName: "rotate.right")
-            .font(.system(size: 15, weight: .semibold))
-        }
-
-        volumeControl
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(.white)
+      Text("-\(MediaMetadata.formatTime(max(session.duration - displayedTime, 0)))")
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.84))
+        .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+        .frame(width: 54, alignment: .leading)
     }
-    .padding(.horizontal, 20)
-    .padding(.vertical, 14)
-    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
-    .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+    .padding(.vertical, 2)
     .onHover { hovering in
       session.setControlsHovering(hovering)
     }
@@ -499,7 +754,7 @@ struct TheaterPlayerView: View {
     .frame(height: 22)
   }
 
-  // MARK: - Volume Control (Mute + Drag Slider)
+  // MARK: - Volume / Mute Control
 
   @ViewBuilder
   private var volumeControl: some View {
@@ -514,7 +769,7 @@ struct TheaterPlayerView: View {
       }
       .help(session.isMuted ? L10n.t("Unmute (M)") : L10n.t("Mute (M)"))
 
-      customVolumeSlider(width: 82)
+      customVolumeSlider(width: 72)
 
       Text("\(Int(((session.isMuted ? 0 : session.volume) * 100).rounded()))%")
         .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
@@ -532,39 +787,21 @@ struct TheaterPlayerView: View {
       session.setControlsHovering(hovering)
     }
     #else
+    // iOS 音量交由系统硬件键控制，页面内仅提供静音开关
     Button {
-      showVolumePopover.toggle()
+      session.toggleMute()
     } label: {
-      Image(systemName: volumeIconName)
-        .font(.system(size: 15, weight: .semibold))
+      Image(systemName: session.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        .font(.system(size: 14.5, weight: .semibold))
+        .foregroundStyle(session.isMuted ? TheaterTheme.hdrAmber : .white)
         .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
     }
-    .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
-      HStack(spacing: 12) {
-        Button {
-          session.toggleMute()
-        } label: {
-          Image(systemName: volumeIconName)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-
-        customVolumeSlider(width: 132)
-
-        Text("\(Int(((session.isMuted ? 0 : session.volume) * 100).rounded()))%")
-          .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-          .foregroundStyle(.white.opacity(0.85))
-          .frame(width: 34, alignment: .trailing)
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
-      .background(TheaterTheme.surfaceElevated)
-      .presentationCompactAdaptation(.popover)
-    }
+    .accessibilityLabel(session.isMuted ? L10n.t("Unmute") : L10n.t("Mute"))
     #endif
   }
 
+  #if os(macOS)
   private func customVolumeSlider(width: CGFloat) -> some View {
     let effectiveVolume = Double(session.isMuted ? 0 : session.volume)
     return GeometryReader { geo in
@@ -609,6 +846,7 @@ struct TheaterPlayerView: View {
     }
     .frame(width: width, height: 20)
   }
+  #endif
 
   // MARK: - Overlays
 
@@ -627,8 +865,8 @@ struct TheaterPlayerView: View {
         }
         .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
       }
-      .padding(.trailing, 24)
-      .padding(.bottom, shouldShowChrome ? 136 : 36)
+      .padding(.trailing, chromeHorizontalPadding)
+      .padding(.bottom, shouldShowChrome ? (isLandscapePhone ? 84 : 92) : (isLandscapePhone ? 18 : 26))
     }
   }
 
@@ -646,7 +884,9 @@ struct TheaterPlayerView: View {
             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
       }
-      .padding(.bottom, shouldShowChrome ? 132 : 40)
+      .padding(.horizontal, 28)
+      .padding(.bottom, shouldShowChrome ? (isLandscapePhone ? 42 : 48) : (isLandscapePhone ? 16 : 24))
+      .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
     }
     .allowsHitTesting(false)
   }
@@ -735,9 +975,196 @@ struct TheaterPlayerView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9))
         .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
       }
-      .padding(.trailing, 24)
-      .padding(.bottom, 136)
+      .padding(.trailing, chromeHorizontalPadding)
+      .padding(.bottom, shouldShowChrome ? (isLandscapePhone ? 84 : 92) : (isLandscapePhone ? 18 : 26))
     }
+  }
+
+  // MARK: - Floating Video Info HUD
+
+  private var videoInfoOverlay: some View {
+    let card = VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Image(systemName: "info.circle.fill")
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(theaterAccent)
+
+        Text(L10n.t("Video Info"))
+          .font(.system(size: 13.5, weight: .bold, design: .rounded))
+          .foregroundStyle(.white)
+
+        Spacer(minLength: 8)
+
+        Button {
+          withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            showVideoInfo = false
+          }
+        } label: {
+          Image(systemName: "xmark")
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(.white.opacity(0.85))
+            .frame(width: 24, height: 24)
+            .background(Color.white.opacity(0.14), in: Circle())
+        }
+        .buttonStyle(.plain)
+      }
+
+      Divider()
+        .overlay(Color.white.opacity(0.14))
+
+      ScrollView(.vertical, showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 7) {
+          videoInfoRow(label: L10n.t("Source"), value: resolvedSourceValue)
+          videoInfoRow(label: L10n.t("Resolution"), value: resolvedResolutionValue)
+          videoInfoRow(label: L10n.t("Video Codec"), value: resolvedVideoCodecValue)
+          videoInfoRow(label: L10n.t("Dynamic Range"), value: resolvedDynamicRangeValue)
+          if let audio = resolvedAudioValue {
+            videoInfoRow(label: L10n.t("Audio"), value: audio)
+          }
+          videoInfoRow(
+            label: L10n.t("Decoding Mode"),
+            value: session.activeDecodingInfo.localizedModeLabel,
+            accent: session.activeDecodingInfo.isHardwareAccelerated ? theaterAccent : TheaterTheme.hdrAmber
+          )
+          if let container = resolvedContainerValue {
+            videoInfoRow(label: L10n.t("Container"), value: container)
+          }
+          if let fps = session.metadata?.frameRate, fps > 0 {
+            videoInfoRow(label: L10n.t("Frame Rate"), value: MediaMetadata.formatFrameRate(fps))
+          }
+          if let bitRate = resolvedBitRateValue {
+            videoInfoRow(label: L10n.t("Bitrate"), value: MediaMetadata.formatBitRate(bitRate))
+          }
+          if let speed = session.networkDownloadBytesPerSecond {
+            videoInfoRow(label: L10n.t("Download Speed"), value: MediaMetadata.formatTransferSpeed(speed))
+          }
+        }
+      }
+      .frame(maxHeight: isLandscapePhone ? 220 : 340)
+    }
+    .padding(14)
+    .frame(width: isNarrowPortrait ? 286 : 316, alignment: .leading)
+    .background {
+      ZStack {
+        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial)
+        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.46))
+      }
+    }
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.85)
+    )
+    .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+    .onHover { hovering in
+      session.setControlsHovering(hovering)
+    }
+
+    let container = VStack {
+      HStack {
+        Spacer(minLength: 0)
+        card
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.trailing, chromeHorizontalPadding)
+    .padding(.top, chromeTopPadding + 44)
+    .padding(.bottom, chromeBottomPadding + 36)
+
+    #if os(macOS)
+    return container.ignoresSafeArea(edges: .top)
+    #else
+    return container
+    #endif
+  }
+
+  private func videoInfoRow(label: String, value: String, accent: Color? = nil) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      Text(label)
+        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+        .foregroundStyle(.white.opacity(0.58))
+        .lineLimit(1)
+
+      Spacer(minLength: 8)
+
+      Text(value)
+        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+        .foregroundStyle(accent ?? .white.opacity(0.95))
+        .multilineTextAlignment(.trailing)
+        .lineLimit(2)
+    }
+  }
+
+  private var resolvedSourceValue: String {
+    let sourceName = session.activeStream.sourceName
+    let label = session.activeStream.displayLabel
+    if !label.isEmpty, label != session.launchRequest.media.title, label != sourceName {
+      return "\(sourceName) · \(label)"
+    }
+    return sourceName
+  }
+
+  private var resolvedResolutionValue: String {
+    if let formatted = session.metadata?.formattedResolution {
+      if let badge = session.metadata?.resolutionBadge ?? session.activeStream.resolutionBadge {
+        return "\(formatted) (\(badge))"
+      }
+      return formatted
+    }
+    if let w = session.activeStream.width, let h = session.activeStream.height, w > 0, h > 0 {
+      if let badge = session.activeStream.resolutionBadge {
+        return "\(w)×\(h) (\(badge))"
+      }
+      return "\(w)×\(h)"
+    }
+    return session.activeStream.resolutionBadge ?? "—"
+  }
+
+  private var resolvedVideoCodecValue: String {
+    session.metadata?.videoCodec ?? session.activeStream.videoCodec ?? "—"
+  }
+
+  private var resolvedDynamicRangeValue: String {
+    let info = session.activeDecodingInfo
+    let rangeLabel: String
+    if info.isDolbyVisionPassthrough {
+      rangeLabel = "Dolby Vision"
+    } else if let hdr = session.activeStream.hdrFormat {
+      rangeLabel = hdr
+    } else if session.metadata?.isHDR == true {
+      rangeLabel = "HDR"
+    } else {
+      rangeLabel = "SDR"
+    }
+    if let colorSpace = session.metadata?.colorSpaceName,
+       !colorSpace.isEmpty,
+       colorSpace.caseInsensitiveCompare(rangeLabel) != .orderedSame
+    {
+      return "\(rangeLabel) · \(colorSpace)"
+    }
+    return rangeLabel
+  }
+
+  private var resolvedAudioValue: String? {
+    if let summary = session.activeStream.audioSummary, !summary.isEmpty {
+      return summary
+    }
+    return session.metadata?.audioCodec
+  }
+
+  private var resolvedContainerValue: String? {
+    let raw = session.metadata?.containerFormat ?? session.activeStream.container
+    guard let raw, !raw.isEmpty else { return nil }
+    return raw.uppercased()
+  }
+
+  private var resolvedBitRateValue: Double? {
+    if let bitRate = session.metadata?.bitRate, bitRate > 0 {
+      return bitRate
+    }
+    if let bitRate = session.activeStream.bitRate, bitRate > 0 {
+      return Double(bitRate)
+    }
+    return nil
   }
 
   // MARK: - Right Episode Sidebar (Non-Modal)
@@ -912,12 +1339,26 @@ struct TheaterPlayerView: View {
       Task { await session.skip(by: skipIntervalSeconds) }
       return .handled
     case .upArrow:
+      #if os(macOS)
       session.setVolume(session.volume + 0.05)
       return .handled
+      #else
+      return .ignored
+      #endif
     case .downArrow:
+      #if os(macOS)
       session.setVolume(session.volume - 0.05)
       return .handled
+      #else
+      return .ignored
+      #endif
     case .escape:
+      if showVideoInfo {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+          showVideoInfo = false
+        }
+        return .handled
+      }
       if showEpisodeSidebar {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
           showEpisodeSidebar = false
@@ -932,12 +1373,79 @@ struct TheaterPlayerView: View {
       case "m":
         session.toggleMute()
         return .handled
-      case "r":
-        session.rotateClockwise()
-        return .handled
       default:
         return .ignored
       }
     }
   }
 }
+
+#if os(macOS)
+/// 监听 macOS 影院播放窗口全屏状态，以便窗口态给左上角三色按钮留位、全屏态贴齐左缘
+private struct MacPlayerWindowObserver: NSViewRepresentable {
+  @Binding var isFullScreen: Bool
+
+  func makeNSView(context: Context) -> ObserverView {
+    let view = ObserverView()
+    view.onFullScreenChange = { fullScreen in
+      if isFullScreen != fullScreen {
+        isFullScreen = fullScreen
+      }
+    }
+    return view
+  }
+
+  func updateNSView(_ nsView: ObserverView, context: Context) {
+    nsView.onFullScreenChange = { fullScreen in
+      if isFullScreen != fullScreen {
+        isFullScreen = fullScreen
+      }
+    }
+  }
+
+  final class ObserverView: NSView {
+    var onFullScreenChange: ((Bool) -> Void)?
+    private var tokens: [NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      clearObservers()
+      guard let window else { return }
+      onFullScreenChange?(window.styleMask.contains(.fullScreen))
+
+      let center = NotificationCenter.default
+      tokens.append(
+        center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onFullScreenChange?(true) }
+        }
+      )
+      tokens.append(
+        center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onFullScreenChange?(true) }
+        }
+      )
+      tokens.append(
+        center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onFullScreenChange?(false) }
+        }
+      )
+      tokens.append(
+        center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onFullScreenChange?(false) }
+        }
+      )
+    }
+
+    private func clearObservers() {
+      for token in tokens {
+        NotificationCenter.default.removeObserver(token)
+      }
+      tokens.removeAll()
+    }
+
+    isolated deinit {
+      clearObservers()
+    }
+  }
+}
+#endif

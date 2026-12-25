@@ -31,3 +31,23 @@ extension SubtitleParserError {
     }
   }
 }
+
+extension PlaybackDecodingInfo {
+  nonisolated var localizedModeLabel: String {
+    switch backend {
+    case .avFoundation:
+      return L10n.t("Native Hardware (AVFoundation)")
+    case .directSampleBuffer:
+      if isDolbyVisionPassthrough {
+        return L10n.t("Hardware Direct Play · Dolby Vision")
+      }
+      return L10n.t("Hardware Direct Play (VideoToolbox)")
+    case .mpv:
+      if isHardwareAccelerated {
+        let suffix = decoderName?.isEmpty == false ? " · \(decoderName!)" : ""
+        return L10n.format("Hardware (libmpv%@)", suffix)
+      }
+      return L10n.t("Software (libmpv)")
+    }
+  }
+}

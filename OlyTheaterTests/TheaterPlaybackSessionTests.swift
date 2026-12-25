@@ -22,7 +22,15 @@ private final class MockTheaterEngine: PlaybackEngine {
   var volume: Float = 1.0
   var isMuted: Bool = false
   var rotation: VideoRotation = .degrees0
+  var isHorizontallyMirrored: Bool = false
   var fillsContainer: Bool = false
+  var networkDownloadBytesPerSecond: Double?
+  var decodingInfo: PlaybackDecodingInfo = PlaybackDecodingInfo(
+    backend: .directSampleBuffer,
+    isHardwareAccelerated: true,
+    decoderName: "VideoToolbox",
+    isDolbyVisionPassthrough: true
+  )
   var isPictureInPictureActive: Bool = false
   var isPictureInPictureSupported: Bool = false
   var audioTracks: [MediaTrack] = []
@@ -35,6 +43,7 @@ private final class MockTheaterEngine: PlaybackEngine {
   var onTimeUpdate: ((TimeInterval) -> Void)?
   var onDurationUpdate: ((TimeInterval) -> Void)?
   var onBufferedTimeUpdate: ((TimeInterval) -> Void)?
+  var onNetworkSpeedUpdate: ((Double?) -> Void)?
   var onEnded: (() -> Void)?
   var onPiPStateChange: ((Bool) -> Void)?
   var onVideoRectChange: ((CGRect) -> Void)?
@@ -91,6 +100,7 @@ private final class MockTheaterEngine: PlaybackEngine {
   func setVolume(_ volume: Float) { self.volume = volume }
   func setMuted(_ muted: Bool) { isMuted = muted }
   func setRotation(_ rotation: VideoRotation) { self.rotation = rotation }
+  func setHorizontalMirror(_ mirrored: Bool) { isHorizontallyMirrored = mirrored }
   func setVideoFillMode(_ fill: Bool) { fillsContainer = fill }
   func selectAudioTrack(id: String?) { selectedAudioTrackID = id }
   func selectEmbeddedSubtitleTrack(id: String?) { selectedEmbeddedSubtitleTrackID = id }
@@ -379,6 +389,21 @@ struct TheaterPlaybackSessionTests {
     // 指针移回窗口立即恢复显示
     session.handlePointerHoverChanged(true)
     #expect(session.isChromeVisible)
+
+    // 水平镜像开关同步至底层播放引擎
+    #expect(!session.isHorizontallyMirrored)
+    session.toggleHorizontalMirror()
+    #expect(session.isHorizontallyMirrored)
+    #expect(mockEngine.isHorizontallyMirrored)
+
+    // 实时下载速率与解码模式透传至会话状态
+    mockEngine.onNetworkSpeedUpdate?(4_500_000)
+    #expect(session.networkDownloadBytesPerSecond == 4_500_000)
+    #expect(session.decodingInfo?.backend == .directSampleBuffer)
+    #expect(session.decodingInfo?.isDolbyVisionPassthrough == true)
+    #expect(!PlaybackDecodingInfo(backend: .directSampleBuffer, isHardwareAccelerated: true, isDolbyVisionPassthrough: true).localizedModeLabel.isEmpty)
+    #expect(!PlaybackDecodingInfo(backend: .mpv, isHardwareAccelerated: false).localizedModeLabel.isEmpty)
+
     session.close()
   }
 }
