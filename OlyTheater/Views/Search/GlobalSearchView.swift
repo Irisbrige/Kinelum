@@ -47,6 +47,10 @@ struct GlobalSearchView: View {
   @State private var scope: SearchScope = .all
   @State private var mediaResults: [MediaSummary] = []
   @State private var peopleResults: [PersonSummary] = []
+  @State private var currentPage = 1
+  @State private var totalPages = 1
+  @State private var isLoadingMore = false
+  @State private var recentSearches: [String] = []
   @State private var directSnapshot: DirectSourceSearchSnapshot?
   @State private var sourceConfigsByID: [UUID: MediaSourceConfig] = [:]
   @State private var reauthMode: EmbySourceEditorSheet.Mode?
@@ -122,11 +126,20 @@ struct GlobalSearchView: View {
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .searchable(text: $query, prompt: L10n.t("Search movies, TV shows, people..."))
+    .onSubmit(of: .search) {
+      recordSearchQuery(query)
+    }
+    .onAppear {
+      recentSearches = SearchHistoryStore.shared.load()
+    }
     .task(id: "\(query)-\(searchMode.rawValue)-\(appLanguageRaw)") {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else {
         mediaResults = []
         peopleResults = []
+        currentPage = 1
+        totalPages = 1
+        isLoadingMore = false
         directSnapshot = nil
         errorMessage = nil
         scope = .all
@@ -187,28 +200,85 @@ struct GlobalSearchView: View {
   }
 
   private var emptyPromptView: some View {
-    VStack(spacing: 14) {
-      Image(systemName: searchMode == .catalog ? "magnifyingglass.circle.fill" : "server.rack")
-        .font(.system(size: 52))
-        .foregroundStyle(theaterAccent.opacity(0.85))
-      Text(
-        searchMode == .catalog
-          ? L10n.t("Explore the Global Catalog")
-          : L10n.t("Search Connected Sources Directly")
-      )
-      .font(.title3.weight(.bold))
-      .foregroundStyle(TheaterTheme.textPrimary)
-      Text(
-        searchMode == .catalog
-          ? L10n.t("Search movies, TV shows, and people across TMDB, then stream from any of your Emby servers.")
-          : L10n.t("Find unscraped videos, concerts, documentaries, or niche titles directly inside your enabled Emby servers.")
-      )
-      .font(.callout)
-      .foregroundStyle(TheaterTheme.textSecondary)
-      .multilineTextAlignment(.center)
-      .frame(maxWidth: 420)
+    VStack(alignment: .leading, spacing: 24) {
+      if !recentSearches.isEmpty {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack {
+            CinemaSectionHeader(title: L10n.t("Recent Searches"))
+            Spacer()
+            Button(L10n.t("Clear History")) {
+              withAnimation(.easeInOut(duration: 0.16)) {
+                recentSearches = SearchHistoryStore.shared.clear()
+              }
+            }
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .buttonStyle(.plain)
+          }
+
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+              ForEach(recentSearches, id: \.self) { term in
+                HStack(spacing: 6) {
+                  Button {
+                    query = term
+                  } label: {
+                    HStack(spacing: 5) {
+                      Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(TheaterTheme.textTertiary)
+                      Text(term)
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(TheaterTheme.textPrimary)
+                        .lineLimit(1)
+                    }
+                  }
+                  .buttonStyle(.plain)
+
+                  Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                      recentSearches = SearchHistoryStore.shared.remove(term)
+                    }
+                  } label: {
+                    Image(systemName: "xmark")
+                      .font(.system(size: 9.5, weight: .bold))
+                      .foregroundStyle(TheaterTheme.textTertiary)
+                  }
+                  .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(TheaterTheme.surfaceCard, in: Capsule())
+                .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+              }
+            }
+          }
+        }
+      }
+
+      VStack(spacing: 14) {
+        Image(systemName: searchMode == .catalog ? "magnifyingglass.circle.fill" : "server.rack")
+          .font(.system(size: 52))
+          .foregroundStyle(theaterAccent.opacity(0.85))
+        Text(
+          searchMode == .catalog
+            ? L10n.t("Explore the Global Catalog")
+            : L10n.t("Search Connected Sources Directly")
+        )
+        .font(.title3.weight(.bold))
+        .foregroundStyle(TheaterTheme.textPrimary)
+        Text(
+          searchMode == .catalog
+            ? L10n.t("Search movies, TV shows, and people across TMDB, then stream from any of your Emby servers.")
+            : L10n.t("Find unscraped videos, concerts, documentaries, or niche titles directly inside your enabled Emby servers.")
+        )
+        .font(.callout)
+        .foregroundStyle(TheaterTheme.textSecondary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 420)
+      }
+      .frame(maxWidth: .infinity, minHeight: recentSearches.isEmpty ? 340 : 250)
     }
-    .frame(maxWidth: .infinity, minHeight: 340)
   }
 
   @ViewBuilder
@@ -246,6 +316,11 @@ struct GlobalSearchView: View {
             LazyVGrid(columns: personGridColumns, spacing: 14) {
               ForEach(peopleResults) { person in
                 personCard(person)
+                  .onAppear {
+                    if person.id == peopleResults.last?.id, currentPage < totalPages, !isLoadingMore {
+                      Task { await loadNextCatalogPage() }
+                    }
+                  }
               }
             }
           } else {
@@ -271,6 +346,7 @@ struct GlobalSearchView: View {
           LazyVGrid(columns: columns, spacing: 22) {
             ForEach(mediaResults) { item in
               Button {
+                recordSearchQuery(query)
                 onSelectMedia(item.canonicalID)
               } label: {
                 PosterCardView(
@@ -280,9 +356,20 @@ struct GlobalSearchView: View {
                 )
               }
               .buttonStyle(.plain)
+              .onAppear {
+                if item.id == mediaResults.last?.id, currentPage < totalPages, !isLoadingMore {
+                  Task { await loadNextCatalogPage() }
+                }
+              }
             }
           }
         }
+      }
+
+      if isLoadingMore {
+        ProgressView()
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 16)
       }
     }
   }
@@ -463,6 +550,7 @@ struct GlobalSearchView: View {
 
   private func personCard(_ person: PersonSummary) -> some View {
     Button {
+      recordSearchQuery(query)
       onSelectPerson(person.id)
     } label: {
       HStack(spacing: 12) {
@@ -507,6 +595,7 @@ struct GlobalSearchView: View {
   }
 
   private func handleDirectItemTap(_ item: SourceBrowseItem) {
+    recordSearchQuery(query)
     if let canonicalID = item.canonicalID {
       onSelectMedia(canonicalID)
       return
@@ -549,13 +638,24 @@ struct GlobalSearchView: View {
     }
   }
 
+  private func recordSearchQuery(_ raw: String) {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    recentSearches = SearchHistoryStore.shared.record(trimmed)
+  }
+
   private func performCatalogSearch(_ text: String) async {
     isSearching = true
     errorMessage = nil
+    currentPage = 1
+    totalPages = 1
+    isLoadingMore = false
     defer { isSearching = false }
     do {
       let paged = try await container.catalogProvider.search(query: text, page: 1)
       guard !Task.isCancelled else { return }
+      currentPage = paged.page
+      totalPages = paged.totalPages
       mediaResults = paged.media
       peopleResults = paged.people
       if peopleResults.isEmpty && scope == .people {
@@ -566,6 +666,31 @@ struct GlobalSearchView: View {
     } catch {
       guard !Task.isCancelled else { return }
       errorMessage = error.localizedDescription
+    }
+  }
+
+  private func loadNextCatalogPage() async {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, searchMode == .catalog, !isLoadingMore, currentPage < totalPages else {
+      return
+    }
+    isLoadingMore = true
+    defer { isLoadingMore = false }
+    do {
+      let nextPage = currentPage + 1
+      let paged = try await container.catalogProvider.search(query: trimmed, page: nextPage)
+      guard !Task.isCancelled else { return }
+      currentPage = paged.page
+      totalPages = paged.totalPages
+      var existingMedia = Set(mediaResults.map(\.id))
+      let freshMedia = paged.media.filter { existingMedia.insert($0.id).inserted }
+      mediaResults.append(contentsOf: freshMedia)
+
+      var existingPeople = Set(peopleResults.map(\.id))
+      let freshPeople = paged.people.filter { existingPeople.insert($0.id).inserted }
+      peopleResults.append(contentsOf: freshPeople)
+    } catch {
+      // 分页加载失败静默保留当前已展示结果，避免覆盖首屏内容
     }
   }
 

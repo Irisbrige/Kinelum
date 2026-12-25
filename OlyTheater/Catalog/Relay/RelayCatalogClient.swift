@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import OSLog
 
@@ -40,6 +41,17 @@ nonisolated enum RelayClientError: Error, LocalizedError, Equatable, Sendable {
       "Network request failed: \(detail)"
     }
   }
+
+  var isTransientOrOffline: Bool {
+    switch self {
+    case .networkFailure:
+      true
+    case let .upstreamUnavailable(statusCode, _):
+      statusCode >= 500 || statusCode == 0
+    default:
+      false
+    }
+  }
 }
 
 private nonisolated struct RelayErrorEnvelope: Decodable {
@@ -51,10 +63,16 @@ private nonisolated struct RelayErrorEnvelope: Decodable {
   let error: Body?
 }
 
+private nonisolated struct CatalogDiskCacheEnvelope: Codable {
+  let storedAt: Date
+  let ttlSeconds: TimeInterval
+  let payload: Data
+}
+
 /// 并发安全的 OlyTheaterRelay HTTP 客户端：
 /// - 统一注入 HMAC-SHA256 防重放签名头
 /// - 遇到 401 ERR_TIMESTAMP_EXPIRED 自动校准本地时钟偏移并以全新 Nonce 静默重试 1 次
-/// - 提供轻量内存 TTL 响应缓存，避免短时间重复请求
+/// - 维护内存 + 磁盘二级 JSON 缓存，并在 Relay 暂时不可达时优雅降级返回本地 stale 磁盘缓存
 actor RelayCatalogClient {
   private struct CacheEntry {
     let data: Data
@@ -64,20 +82,58 @@ actor RelayCatalogClient {
   let configuration: RelayConfiguration
   private let session: URLSession
   private let clientIDProvider: any ClientIDProvider
+  private let diskCacheDirectory: URL?
+  private let maxDiskCacheBytes: Int64
+  private let staleFallbackMaxAgeSeconds: TimeInterval
+  private var onOfflineStateChange: (@Sendable (Bool) -> Void)?
+  private var isServingOfflineStaleCache = false
   private var cachedClientID: String?
   private var clockOffsetSeconds: TimeInterval = 0
   private var memoryCache: [String: CacheEntry] = [:]
-  private let decoder: JSONDecoder
+  private var diskWritesSincePrune = 0
+  private let encoder = JSONEncoder()
+  private let decoder = JSONDecoder()
 
   init(
     configuration: RelayConfiguration = .fromBundle(),
     session: URLSession = .shared,
-    clientIDProvider: any ClientIDProvider = LocalClientIDStore()
+    clientIDProvider: any ClientIDProvider = LocalClientIDStore(),
+    diskCacheDirectory: URL? = nil,
+    enableDiskCache: Bool = true,
+    maxDiskCacheBytes: Int64 = 50 * 1024 * 1024,
+    staleFallbackMaxAgeSeconds: TimeInterval = 7 * 86_400
   ) {
     self.configuration = configuration
     self.session = session
     self.clientIDProvider = clientIDProvider
-    self.decoder = JSONDecoder()
+    self.maxDiskCacheBytes = maxDiskCacheBytes
+    self.staleFallbackMaxAgeSeconds = staleFallbackMaxAgeSeconds
+
+    if enableDiskCache {
+      if let diskCacheDirectory {
+        self.diskCacheDirectory = diskCacheDirectory
+      } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        // 单元测试环境默认禁用共享全局目录，避免跨用例污染；专项磁盘缓存测试可显式传入 diskCacheDirectory
+        self.diskCacheDirectory = nil
+      } else {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+          ?? FileManager.default.temporaryDirectory
+        self.diskCacheDirectory = base.appendingPathComponent("OlyTheater/CatalogCache", isDirectory: true)
+      }
+      if let dir = self.diskCacheDirectory {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      }
+    } else {
+      self.diskCacheDirectory = nil
+    }
+  }
+
+  func setOfflineStateHandler(_ handler: (@Sendable (Bool) -> Void)?) {
+    onOfflineStateChange = handler
+  }
+
+  func currentOfflineFallbackState() -> Bool {
+    isServingOfflineStaleCache
   }
 
   /// 构造带签名的图片 URLRequest（供 PosterImageLoader 使用）
@@ -103,7 +159,7 @@ actor RelayCatalogClient {
     return request
   }
 
-  /// 执行 `/v1/tmdb/*` JSON GET 请求并解码
+  /// 执行 `/v1/tmdb/*` JSON GET 请求并解码（内存缓存 → 磁盘新鲜缓存 → 签名网络请求 → 弱网 Stale 磁盘回退）
   func getJSON<T: Decodable & Sendable>(
     tmdbPath: String,
     queryItems: [URLQueryItem] = [],
@@ -131,14 +187,44 @@ actor RelayCatalogClient {
       return try decode(T.self, from: entry.data)
     }
 
-    let data = try await performSignedRequest(url: url, allowClockRetry: true)
-    let decoded = try decode(T.self, from: data)
-
-    if cacheTTL > 0 {
-      memoryCache[cacheKey] = CacheEntry(data: data, expiresAt: Date.now.addingTimeInterval(cacheTTL))
-      pruneCacheIfNeeded()
+    let diskEnvelope = cacheTTL > 0 ? readDiskEnvelope(for: cacheKey) : nil
+    if let diskEnvelope,
+       diskEnvelope.storedAt.addingTimeInterval(diskEnvelope.ttlSeconds) > .now,
+       let decoded = try? decode(T.self, from: diskEnvelope.payload)
+    {
+      memoryCache[cacheKey] = CacheEntry(
+        data: diskEnvelope.payload,
+        expiresAt: diskEnvelope.storedAt.addingTimeInterval(diskEnvelope.ttlSeconds)
+      )
+      return decoded
     }
-    return decoded
+
+    do {
+      let data = try await performSignedRequest(url: url, allowClockRetry: true)
+      let decoded = try decode(T.self, from: data)
+      updateOfflineState(false)
+
+      if cacheTTL > 0 {
+        memoryCache[cacheKey] = CacheEntry(data: data, expiresAt: Date.now.addingTimeInterval(cacheTTL))
+        pruneMemoryCacheIfNeeded()
+        writeDiskEnvelope(
+          CatalogDiskCacheEnvelope(storedAt: .now, ttlSeconds: cacheTTL, payload: data),
+          for: cacheKey
+        )
+      }
+      return decoded
+    } catch let error as RelayClientError where error.isTransientOrOffline {
+      // 弱网或 Relay 暂时不可达时，优先回退至 7 天内的本地磁盘缓存
+      if let diskEnvelope,
+         Date.now.timeIntervalSince(diskEnvelope.storedAt) <= staleFallbackMaxAgeSeconds,
+         let fallbackDecoded = try? decode(T.self, from: diskEnvelope.payload)
+      {
+        updateOfflineState(true)
+        relayClientLogger.notice("Serving stale disk cache for \(fullPath, privacy: .public)")
+        return fallbackDecoded
+      }
+      throw error
+    }
   }
 
   /// 检查 Relay 健康状态并返回服务端 Unix 时间戳
@@ -156,10 +242,10 @@ actor RelayCatalogClient {
     struct HealthPayload: Decodable { let status: String; let ts: TimeInterval }
     let payload = try decode(HealthPayload.self, from: data)
     clockOffsetSeconds = payload.ts - Date.now.timeIntervalSince1970
+    updateOfflineState(false)
     return payload.ts
   }
 
-  /// 更新本地时钟偏移（例如图片请求遇到 401 ERR_TIMESTAMP_EXPIRED 时同步）
   func updateClockOffset(serverTime: TimeInterval) {
     clockOffsetSeconds = serverTime - Date.now.timeIntervalSince1970
   }
@@ -168,7 +254,98 @@ actor RelayCatalogClient {
     clockOffsetSeconds
   }
 
+  func diskCacheSizeBytes() -> Int64 {
+    guard let dir = diskCacheDirectory else { return 0 }
+    let fm = FileManager.default
+    guard let urls = try? fm.contentsOfDirectory(
+      at: dir,
+      includingPropertiesForKeys: [.fileSizeKey],
+      options: [.skipsHiddenFiles]
+    ) else { return 0 }
+    var total: Int64 = 0
+    for url in urls {
+      if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        total += Int64(size)
+      }
+    }
+    return total
+  }
+
+  func clearDiskCache() {
+    memoryCache.removeAll()
+    guard let dir = diskCacheDirectory else { return }
+    try? FileManager.default.removeItem(at: dir)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  }
+
   // MARK: - Private
+
+  private func updateOfflineState(_ offline: Bool) {
+    guard isServingOfflineStaleCache != offline else { return }
+    isServingOfflineStaleCache = offline
+    onOfflineStateChange?(offline)
+  }
+
+  private func diskFileURL(for cacheKey: String) -> URL? {
+    guard let dir = diskCacheDirectory else { return nil }
+    let digest = SHA256.hash(data: Data(cacheKey.utf8))
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return dir.appendingPathComponent("\(hex).cache")
+  }
+
+  private func readDiskEnvelope(for cacheKey: String) -> CatalogDiskCacheEnvelope? {
+    guard let url = diskFileURL(for: cacheKey),
+          let raw = try? Data(contentsOf: url),
+          let envelope = try? decoder.decode(CatalogDiskCacheEnvelope.self, from: raw)
+    else { return nil }
+    try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path)
+    return envelope
+  }
+
+  private func writeDiskEnvelope(_ envelope: CatalogDiskCacheEnvelope, for cacheKey: String) {
+    guard let url = diskFileURL(for: cacheKey),
+          let encoded = try? encoder.encode(envelope)
+    else { return }
+    try? encoded.write(to: url, options: .atomic)
+    diskWritesSincePrune += 1
+    if diskWritesSincePrune >= 25 {
+      diskWritesSincePrune = 0
+      pruneDiskCacheIfNeeded()
+    }
+  }
+
+  private func pruneDiskCacheIfNeeded() {
+    guard let dir = diskCacheDirectory else { return }
+    let fm = FileManager.default
+    guard let urls = try? fm.contentsOfDirectory(
+      at: dir,
+      includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+      options: [.skipsHiddenFiles]
+    ) else { return }
+
+    var entries: [(url: URL, size: Int64, modified: Date)] = []
+    var totalBytes: Int64 = 0
+    for url in urls {
+      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let size = Int64(values?.fileSize ?? 0)
+      let mod = values?.contentModificationDate ?? .distantPast
+      totalBytes += size
+      entries.append((url, size, mod))
+    }
+
+    guard totalBytes > maxDiskCacheBytes || entries.count > 500 else { return }
+    let targetBytes = Int64(Double(maxDiskCacheBytes) * 0.8)
+    let sortedOldestFirst = entries.sorted { $0.modified < $1.modified }
+    var remainingCount = entries.count
+    for entry in sortedOldestFirst {
+      if totalBytes <= targetBytes && remainingCount <= 400 {
+        break
+      }
+      try? fm.removeItem(at: entry.url)
+      totalBytes -= entry.size
+      remainingCount -= 1
+    }
+  }
 
   private func performSignedRequest(url: URL, allowClockRetry: Bool) async throws -> Data {
     var request = URLRequest(url: url)
@@ -250,7 +427,7 @@ actor RelayCatalogClient {
     return loaded
   }
 
-  private func pruneCacheIfNeeded() {
+  private func pruneMemoryCacheIfNeeded() {
     guard memoryCache.count > 200 else { return }
     let now = Date.now
     memoryCache = memoryCache.filter { $0.value.expiresAt > now }

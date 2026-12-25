@@ -5,6 +5,7 @@ struct PosterCardView: View {
   let item: MediaSummary
   var width: CGFloat = 158
   var isPlayable: Bool = false
+  var isWatched: Bool = false
 
   @State private var isHovering = false
 
@@ -81,7 +82,7 @@ struct PosterCardView: View {
         }
         #endif
 
-        // 左下角类型小徽标
+        // 底部角标行：左下角类型小徽标 + 右下角已看标记
         HStack(spacing: 4) {
           Text(item.canonicalID.kind == .movie ? L10n.t("MOVIE") : L10n.t("SERIES"))
             .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -91,6 +92,16 @@ struct PosterCardView: View {
             .padding(.vertical, 2.5)
             .background(.black.opacity(0.58), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
+
+          Spacer(minLength: 4)
+
+          if isWatched {
+            Image(systemName: "checkmark.circle.fill")
+              .font(.system(size: 13, weight: .bold))
+              .foregroundStyle(TheaterTheme.successGreen)
+              .padding(2)
+              .background(.black.opacity(0.62), in: Circle())
+          }
         }
         .padding(7)
       }

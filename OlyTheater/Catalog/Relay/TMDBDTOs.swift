@@ -122,8 +122,142 @@ nonisolated struct TMDBCastDTO: Decodable, Sendable {
   }
 }
 
+nonisolated struct TMDBCrewDTO: Decodable, Sendable {
+  let id: Int
+  let name: String
+  let job: String?
+  let profilePath: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case job
+    case profilePath = "profile_path"
+  }
+
+  func toDomain() -> CrewMember {
+    CrewMember(id: id, name: name, job: job ?? "Crew", profilePath: profilePath)
+  }
+}
+
+nonisolated struct TMDBCreatorDTO: Decodable, Sendable {
+  let id: Int
+  let name: String
+  let profilePath: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case profilePath = "profile_path"
+  }
+
+  func toDomain() -> CrewMember {
+    CrewMember(id: id, name: name, job: "Creator", profilePath: profilePath)
+  }
+}
+
+nonisolated struct TMDBCollectionSummaryDTO: Decodable, Sendable {
+  let id: Int
+  let name: String
+  let posterPath: String?
+  let backdropPath: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case posterPath = "poster_path"
+    case backdropPath = "backdrop_path"
+  }
+
+  func toDomain() -> CollectionSummary {
+    CollectionSummary(id: id, name: name, posterPath: posterPath, backdropPath: backdropPath)
+  }
+}
+
+nonisolated struct TMDBCollectionDetailDTO: Decodable, Sendable {
+  let id: Int
+  let name: String
+  let overview: String?
+  let posterPath: String?
+  let backdropPath: String?
+  let parts: [TMDBMediaSummaryDTO]?
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case overview
+    case posterPath = "poster_path"
+    case backdropPath = "backdrop_path"
+    case parts
+  }
+
+  func toDomain() -> CollectionDetail {
+    let items = (parts ?? [])
+      .compactMap { $0.toDomain(defaultKind: .movie) }
+      .sorted { lhs, rhs in
+        let l = lhs.releaseDate ?? "9999-99-99"
+        let r = rhs.releaseDate ?? "9999-99-99"
+        if l != r { return l < r }
+        return lhs.title < rhs.title
+      }
+    return CollectionDetail(
+      id: id,
+      name: name,
+      overview: overview?.isEmpty == true ? nil : overview,
+      posterPath: posterPath,
+      backdropPath: backdropPath,
+      parts: items
+    )
+  }
+}
+
+nonisolated struct TMDBVideoDTO: Decodable, Sendable {
+  let id: String
+  let name: String
+  let site: String
+  let key: String
+  let type: String
+  let official: Bool?
+
+  func toDomain() -> MediaVideo? {
+    let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedKey.isEmpty else { return nil }
+    let lowerSite = site.lowercased()
+    guard lowerSite == "youtube" || lowerSite == "vimeo" else { return nil }
+    return MediaVideo(
+      id: id,
+      name: name,
+      site: site,
+      key: trimmedKey,
+      type: type,
+      isOfficial: official ?? false
+    )
+  }
+}
+
+nonisolated struct TMDBVideosDTO: Decodable, Sendable {
+  let results: [TMDBVideoDTO]?
+
+  func sortedTrailers() -> [MediaVideo] {
+    let all = (results ?? []).compactMap { $0.toDomain() }
+    let preferred = all.filter {
+      let t = $0.type.lowercased()
+      return t == "trailer" || t == "teaser"
+    }
+    let source = preferred.isEmpty ? all : preferred
+    return source.sorted { lhs, rhs in
+      let lhsTrailer = lhs.type.lowercased() == "trailer"
+      let rhsTrailer = rhs.type.lowercased() == "trailer"
+      if lhsTrailer != rhsTrailer { return lhsTrailer }
+      if lhs.isOfficial != rhs.isOfficial { return lhs.isOfficial }
+      return lhs.name < rhs.name
+    }
+  }
+}
+
 nonisolated struct TMDBCreditsDTO: Decodable, Sendable {
   let cast: [TMDBCastDTO]?
+  let crew: [TMDBCrewDTO]?
 }
 
 nonisolated struct TMDBExternalIDsDTO: Decodable, Sendable {
@@ -196,6 +330,8 @@ nonisolated struct TMDBMovieDetailDTO: Decodable, Sendable {
   let credits: TMDBCreditsDTO?
   let externalIds: TMDBExternalIDsDTO?
   let images: TMDBImagesDTO?
+  let videos: TMDBVideosDTO?
+  let belongsToCollection: TMDBCollectionSummaryDTO?
   let recommendations: TMDBPagedResponseDTO<TMDBMediaSummaryDTO>?
 
   private enum CodingKeys: String, CodingKey {
@@ -215,11 +351,20 @@ nonisolated struct TMDBMovieDetailDTO: Decodable, Sendable {
     case credits
     case externalIds = "external_ids"
     case images
+    case videos
+    case belongsToCollection = "belongs_to_collection"
     case recommendations
   }
 
   func toDomain(preferredLanguage: String) -> MediaDetail {
-    MediaDetail(
+    var seenDirectorIDs = Set<Int>()
+    let directors = (credits?.crew ?? [])
+      .filter { $0.job?.caseInsensitiveCompare("Director") == .orderedSame }
+      .filter { seenDirectorIDs.insert($0.id).inserted }
+      .prefix(4)
+      .map { $0.toDomain() }
+
+    return MediaDetail(
       canonicalID: CanonicalMediaID(kind: .movie, tmdbID: id),
       imdbID: externalIds?.imdbId ?? imdbId,
       title: title,
@@ -235,6 +380,9 @@ nonisolated struct TMDBMovieDetailDTO: Decodable, Sendable {
       status: status,
       genres: (genres ?? []).map { $0.toDomain() },
       cast: Array((credits?.cast ?? []).prefix(20)).map { $0.toDomain() },
+      directorsOrCreators: Array(directors),
+      collection: belongsToCollection?.toDomain(),
+      trailers: Array((videos?.sortedTrailers() ?? []).prefix(5)),
       seasons: [],
       recommendations: (recommendations?.results ?? []).compactMap { $0.toDomain(defaultKind: .movie) }
     )
@@ -267,8 +415,10 @@ nonisolated struct TMDBTVDetailDTO: Decodable, Sendable {
   let status: String?
   let genres: [TMDBGenreDTO]?
   let credits: TMDBCreditsDTO?
+  let createdBy: [TMDBCreatorDTO]?
   let externalIds: TMDBExternalIDsDTO?
   let images: TMDBImagesDTO?
+  let videos: TMDBVideosDTO?
   let seasons: [TMDBSeasonSummaryDTO]?
   let recommendations: TMDBPagedResponseDTO<TMDBMediaSummaryDTO>?
 
@@ -286,14 +436,22 @@ nonisolated struct TMDBTVDetailDTO: Decodable, Sendable {
     case status
     case genres
     case credits
+    case createdBy = "created_by"
     case externalIds = "external_ids"
     case images
+    case videos
     case seasons
     case recommendations
   }
 
   func toDomain(preferredLanguage: String) -> MediaDetail {
-    MediaDetail(
+    var seenCreatorIDs = Set<Int>()
+    let creators = (createdBy ?? [])
+      .filter { seenCreatorIDs.insert($0.id).inserted }
+      .prefix(4)
+      .map { $0.toDomain() }
+
+    return MediaDetail(
       canonicalID: CanonicalMediaID(kind: .tv, tmdbID: id),
       imdbID: externalIds?.imdbId,
       title: name,
@@ -309,6 +467,9 @@ nonisolated struct TMDBTVDetailDTO: Decodable, Sendable {
       status: status,
       genres: (genres ?? []).map { $0.toDomain() },
       cast: Array((credits?.cast ?? []).prefix(20)).map { $0.toDomain() },
+      directorsOrCreators: Array(creators),
+      collection: nil,
+      trailers: Array((videos?.sortedTrailers() ?? []).prefix(5)),
       seasons: (seasons ?? []).map { $0.toDomain() },
       recommendations: (recommendations?.results ?? []).compactMap { $0.toDomain(defaultKind: .tv) }
     )

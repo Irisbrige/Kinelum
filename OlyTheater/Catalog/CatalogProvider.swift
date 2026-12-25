@@ -8,7 +8,14 @@ nonisolated protocol CatalogProvider: Sendable {
   func discover(_ filter: DiscoverFilter) async throws -> PagedMediaResult
   func fetchDetail(for id: CanonicalMediaID) async throws -> MediaDetail
   func fetchSeasonDetail(tvID: Int, seasonNumber: Int) async throws -> SeasonDetail
+  func fetchCollectionDetail(collectionID: Int) async throws -> CollectionDetail
   func fetchPersonDetail(personID: Int) async throws -> PersonDetail
   func fetchGenres(kind: MediaKind) async throws -> [MediaGenre]
   func search(query: String, page: Int) async throws -> PagedSearchResult
+}
+
+extension CatalogProvider {
+  nonisolated func fetchCollectionDetail(collectionID: Int) async throws -> CollectionDetail {
+    throw URLError(.unsupportedURL)
+  }
 }

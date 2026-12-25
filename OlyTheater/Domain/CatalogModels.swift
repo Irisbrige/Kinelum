@@ -39,6 +39,49 @@ nonisolated struct CastMember: Identifiable, Hashable, Codable, Sendable {
   let profilePath: String?
 }
 
+nonisolated struct CrewMember: Identifiable, Hashable, Codable, Sendable {
+  let id: Int
+  let name: String
+  let job: String
+  let profilePath: String?
+}
+
+nonisolated struct CollectionSummary: Identifiable, Hashable, Codable, Sendable {
+  let id: Int
+  let name: String
+  let posterPath: String?
+  let backdropPath: String?
+}
+
+nonisolated struct CollectionDetail: Identifiable, Hashable, Codable, Sendable {
+  let id: Int
+  let name: String
+  let overview: String?
+  let posterPath: String?
+  let backdropPath: String?
+  let parts: [MediaSummary]
+}
+
+nonisolated struct MediaVideo: Identifiable, Hashable, Codable, Sendable {
+  let id: String
+  let name: String
+  let site: String
+  let key: String
+  let type: String
+  let isOfficial: Bool
+
+  var watchURL: URL? {
+    switch site.lowercased() {
+    case "youtube":
+      URL(string: "https://www.youtube.com/watch?v=\(key)")
+    case "vimeo":
+      URL(string: "https://vimeo.com/\(key)")
+    default:
+      nil
+    }
+  }
+}
+
 nonisolated struct SeasonSummary: Identifiable, Hashable, Codable, Sendable {
   var id: Int { seasonNumber }
   let seasonNumber: Int
@@ -87,8 +130,55 @@ nonisolated struct MediaDetail: Identifiable, Hashable, Codable, Sendable {
   let status: String?
   let genres: [MediaGenre]
   let cast: [CastMember]
+  let directorsOrCreators: [CrewMember]
+  let collection: CollectionSummary?
+  let trailers: [MediaVideo]
   let seasons: [SeasonSummary]
   let recommendations: [MediaSummary]
+
+  init(
+    canonicalID: CanonicalMediaID,
+    imdbID: String?,
+    title: String,
+    originalTitle: String?,
+    tagline: String?,
+    overview: String?,
+    posterPath: String?,
+    backdropPath: String?,
+    logoPath: String?,
+    releaseDate: String?,
+    runtimeMinutes: Int?,
+    voteAverage: Double?,
+    status: String?,
+    genres: [MediaGenre],
+    cast: [CastMember],
+    directorsOrCreators: [CrewMember] = [],
+    collection: CollectionSummary? = nil,
+    trailers: [MediaVideo] = [],
+    seasons: [SeasonSummary],
+    recommendations: [MediaSummary]
+  ) {
+    self.canonicalID = canonicalID
+    self.imdbID = imdbID
+    self.title = title
+    self.originalTitle = originalTitle
+    self.tagline = tagline
+    self.overview = overview
+    self.posterPath = posterPath
+    self.backdropPath = backdropPath
+    self.logoPath = logoPath
+    self.releaseDate = releaseDate
+    self.runtimeMinutes = runtimeMinutes
+    self.voteAverage = voteAverage
+    self.status = status
+    self.genres = genres
+    self.cast = cast
+    self.directorsOrCreators = directorsOrCreators
+    self.collection = collection
+    self.trailers = trailers
+    self.seasons = seasons
+    self.recommendations = recommendations
+  }
 
   var releaseYear: Int? {
     guard let releaseDate, releaseDate.count >= 4 else { return nil }
@@ -201,7 +291,6 @@ nonisolated struct PersonDetail: Identifiable, Hashable, Codable, Sendable {
       return filtered.sorted { lhs, rhs in
         let lDate = lhs.media.releaseDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rDate = rhs.media.releaseDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // 无发行日期的作品始终排在末尾
         if lDate.isEmpty != rDate.isEmpty {
           return !lDate.isEmpty
         }
@@ -215,7 +304,6 @@ nonisolated struct PersonDetail: Identifiable, Hashable, Codable, Sendable {
       return filtered.sorted { lhs, rhs in
         let lRating = (lhs.media.voteAverage ?? 0) > 0 ? (lhs.media.voteAverage ?? 0) : nil
         let rRating = (rhs.media.voteAverage ?? 0) > 0 ? (rhs.media.voteAverage ?? 0) : nil
-        // 无评分作品始终排在末尾
         if (lRating == nil) != (rRating == nil) {
           return lRating != nil
         }
@@ -252,6 +340,10 @@ nonisolated struct DiscoverFilter: Hashable, Sendable {
   var sortBy: String
   var genreIDs: [Int]
   var year: Int?
+  var releaseDateGte: String?
+  var releaseDateLte: String?
+  var originalLanguage: String?
+  var networkIDs: [Int]
   var minVoteAverage: Double?
   var page: Int
 
@@ -260,6 +352,10 @@ nonisolated struct DiscoverFilter: Hashable, Sendable {
     sortBy: String = "popularity.desc",
     genreIDs: [Int] = [],
     year: Int? = nil,
+    releaseDateGte: String? = nil,
+    releaseDateLte: String? = nil,
+    originalLanguage: String? = nil,
+    networkIDs: [Int] = [],
     minVoteAverage: Double? = nil,
     page: Int = 1
   ) {
@@ -267,6 +363,10 @@ nonisolated struct DiscoverFilter: Hashable, Sendable {
     self.sortBy = sortBy
     self.genreIDs = genreIDs
     self.year = year
+    self.releaseDateGte = releaseDateGte
+    self.releaseDateLte = releaseDateLte
+    self.originalLanguage = originalLanguage
+    self.networkIDs = networkIDs
     self.minVoteAverage = minVoteAverage
     self.page = page
   }

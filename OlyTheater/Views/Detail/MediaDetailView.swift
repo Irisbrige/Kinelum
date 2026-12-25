@@ -5,6 +5,7 @@ struct MediaDetailView: View {
   @Environment(AppContainer.self) private var container
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
+  @Environment(\.openURL) private var openURL
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   #endif
@@ -17,6 +18,7 @@ struct MediaDetailView: View {
   let mediaID: CanonicalMediaID
   let onSelectMedia: (CanonicalMediaID) -> Void
   let onSelectPerson: (Int) -> Void
+  var onSelectCollection: ((Int) -> Void)? = nil
 
   @State private var detail: MediaDetail?
   @State private var selectedSeasonNumber: Int?
@@ -35,6 +37,7 @@ struct MediaDetailView: View {
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
   @State private var isInWatchlist = false
+  @State private var isFavorite = false
   @State private var isLoading = false
   @State private var isLoadingSeason = false
   @State private var errorMessage: String?
@@ -109,6 +112,10 @@ struct MediaDetailView: View {
                 )
               }
 
+              if !detail.directorsOrCreators.isEmpty {
+                directorsOrCreatorsSection(detail)
+              }
+
               if let overview = detail.overview {
                 VStack(alignment: .leading, spacing: 10) {
                   CinemaSectionHeader(title: L10n.t("Synopsis"))
@@ -117,6 +124,10 @@ struct MediaDetailView: View {
                     .lineSpacing(4)
                     .foregroundStyle(TheaterTheme.textSecondary)
                 }
+              }
+
+              if let collection = detail.collection, onSelectCollection != nil {
+                collectionBannerCard(collection)
               }
 
               if detail.canonicalID.kind == .tv, !detail.seasons.isEmpty {
@@ -182,6 +193,7 @@ struct MediaDetailView: View {
       if let loaded = detail {
         let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
         isInWatchlist = entry?.isInWatchlist ?? false
+        isFavorite = entry?.isFavorite ?? false
         preferredSourceID = entry?.preferredSourceID
       }
     }
@@ -389,18 +401,52 @@ struct MediaDetailView: View {
           }
 
           // 主操作按钮行
-          HStack(spacing: 12) {
-            primaryActionButton(for: detail)
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+              primaryActionButton(for: detail)
 
-            Button {
-              toggleWatchlist(detail: detail)
-            } label: {
-              Label(
-                isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"),
-                systemImage: isInWatchlist ? "bookmark.fill" : "bookmark"
-              )
+              Button {
+                toggleWatchlist(detail: detail)
+              } label: {
+                Label(
+                  isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"),
+                  systemImage: isInWatchlist ? "bookmark.fill" : "bookmark"
+                )
+              }
+              .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
+
+              Button {
+                toggleFavorite(detail: detail)
+              } label: {
+                Label(
+                  isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"),
+                  systemImage: isFavorite ? "heart.fill" : "heart"
+                )
+              }
+              .buttonStyle(CinemaGlassButtonStyle(isActive: isFavorite, onBackdrop: true))
+
+              if detail.canonicalID.kind == .movie {
+                let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
+                Button {
+                  toggleMovieWatched(detail: detail)
+                } label: {
+                  Label(
+                    movieWatched ? L10n.t("Watched") : L10n.t("Mark as Watched"),
+                    systemImage: movieWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                  )
+                }
+                .buttonStyle(CinemaGlassButtonStyle(isActive: movieWatched, onBackdrop: true))
+              }
+
+              if let trailerURL = detail.trailers.first(where: { $0.watchURL != nil })?.watchURL {
+                Button {
+                  openURL(trailerURL)
+                } label: {
+                  Label(L10n.t("Trailer"), systemImage: "play.rectangle")
+                }
+                .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
+              }
             }
-            .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
           }
           .padding(.top, 4)
         }
@@ -688,6 +734,46 @@ struct MediaDetailView: View {
     .padding(12)
     .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+    .contextMenu {
+      Button {
+        Task { await quickPlayEpisode(episode, detail: detail) }
+      } label: {
+        Label(L10n.t("Play"), systemImage: "play.fill")
+      }
+
+      Button {
+        activeEpisodeForPicker = episode
+        if let snap = seasonSourceSnapshot, snap.isFinished,
+           let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
+        {
+          episodeSourceSnapshot = SourceResolutionSnapshot(
+            streams: cachedStreams,
+            sourceStates: snap.sourceStates,
+            isFinished: true
+          )
+        } else {
+          Task { await resolveEpisodeSources(for: detail, episode: episode) }
+        }
+      } label: {
+        Label(L10n.t("Sources"), systemImage: "server.rack")
+      }
+
+      Divider()
+
+      if progress?.isWatched == true {
+        Button {
+          markEpisodeWatched(episode, detail: detail, watched: false)
+        } label: {
+          Label(L10n.t("Mark as Unwatched"), systemImage: "eye.slash")
+        }
+      } else {
+        Button {
+          markEpisodeWatched(episode, detail: detail, watched: true)
+        } label: {
+          Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
+        }
+      }
+    }
   }
 
   @ViewBuilder
@@ -709,7 +795,107 @@ struct MediaDetailView: View {
     }
   }
 
-  // MARK: - Cast & Recommendations
+  // MARK: - Directors / Creators, Collection, Cast & Recommendations
+
+  private func directorsOrCreatorsSection(_ detail: MediaDetail) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(detail.canonicalID.kind == .movie ? L10n.t("Directed by") : L10n.t("Created by"))
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .foregroundStyle(TheaterTheme.textTertiary)
+        .textCase(.uppercase)
+
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 10) {
+          ForEach(detail.directorsOrCreators) { member in
+            Button {
+              onSelectPerson(member.id)
+            } label: {
+              HStack(spacing: 8) {
+                RelayImageView(path: member.profilePath, size: .w185, placeholderSymbol: "person.fill")
+                  .frame(width: 28, height: 28)
+                  .clipShape(Circle())
+                  .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+
+                Text(member.name)
+                  .font(.system(size: 13, weight: .semibold, design: .rounded))
+                  .foregroundStyle(TheaterTheme.textPrimary)
+
+                Image(systemName: "chevron.right")
+                  .font(.system(size: 10, weight: .semibold))
+                  .foregroundStyle(TheaterTheme.textTertiary)
+              }
+              .padding(.leading, 6)
+              .padding(.trailing, 11)
+              .padding(.vertical, 5)
+              .background(TheaterTheme.surfaceCard, in: Capsule())
+              .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+      }
+    }
+  }
+
+  private func collectionBannerCard(_ collection: CollectionSummary) -> some View {
+    Button {
+      onSelectCollection?(collection.id)
+    } label: {
+      ZStack(alignment: .leading) {
+        RelayImageView(
+          path: collection.backdropPath ?? collection.posterPath,
+          size: .w780,
+          placeholderSymbol: "film.stack"
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: 112)
+        .clipped()
+
+        LinearGradient(
+          colors: [.black.opacity(0.84), .black.opacity(0.45), .black.opacity(0.25)],
+          startPoint: .leading,
+          endPoint: .trailing
+        )
+
+        HStack(spacing: 14) {
+          if let poster = collection.posterPath {
+            RelayImageView(path: poster, size: .w185, placeholderSymbol: "film.stack")
+              .frame(width: 54, height: 80)
+              .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
+          }
+
+          VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("Part of Collection"))
+              .font(.system(size: 11, weight: .bold, design: .rounded))
+              .foregroundStyle(TheaterTheme.cinemaGold)
+              .textCase(.uppercase)
+            Text(collection.name)
+              .font(.system(size: 17, weight: .bold, design: .rounded))
+              .foregroundStyle(.white)
+              .lineLimit(2)
+          }
+
+          Spacer()
+
+          Image(systemName: "chevron.right")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(9)
+            .background(.white.opacity(0.16), in: Circle())
+        }
+        .padding(.horizontal, 16)
+      }
+      .frame(height: 112)
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.9)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    .buttonStyle(.plain)
+  }
 
   private func castSection(_ cast: [CastMember]) -> some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -786,6 +972,7 @@ struct MediaDetailView: View {
       let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
       preferredSourceID = entry?.preferredSourceID
       isInWatchlist = entry?.isInWatchlist ?? false
+      isFavorite = entry?.isFavorite ?? false
       refreshLocalProgress()
 
       if loaded.canonicalID.kind == .movie {
@@ -1012,6 +1199,56 @@ struct MediaDetailView: View {
       titleSnapshot: detail.title,
       posterPathSnapshot: detail.posterPath
     )
+    container.notifyWatchDataChanged()
+  }
+
+  private func toggleFavorite(detail: MediaDetail) {
+    let next = !isFavorite
+    isFavorite = next
+    _ = try? container.store.setFavorite(
+      next,
+      for: detail.canonicalID,
+      titleSnapshot: detail.title,
+      posterPathSnapshot: detail.posterPath
+    )
+    container.notifyWatchDataChanged()
+  }
+
+  private func toggleMovieWatched(detail: MediaDetail) {
+    let isCurrentlyWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
+    if isCurrentlyWatched {
+      try? container.store.markUnwatched(canonicalID: detail.canonicalID)
+    } else {
+      _ = try? container.store.markWatched(
+        canonicalID: detail.canonicalID,
+        titleSnapshot: detail.title,
+        backdropPathSnapshot: detail.backdropPath,
+        posterPathSnapshot: detail.posterPath
+      )
+    }
+    refreshLocalProgress()
+    container.notifyWatchDataChanged()
+  }
+
+  private func markEpisodeWatched(_ episode: EpisodeDetail, detail: MediaDetail, watched: Bool) {
+    if watched {
+      _ = try? container.store.markWatched(
+        canonicalID: detail.canonicalID,
+        season: episode.seasonNumber,
+        episode: episode.episodeNumber,
+        titleSnapshot: detail.title,
+        episodeTitleSnapshot: episode.name,
+        backdropPathSnapshot: episode.stillPath ?? detail.backdropPath,
+        posterPathSnapshot: detail.posterPath
+      )
+    } else {
+      try? container.store.markUnwatched(
+        canonicalID: detail.canonicalID,
+        season: episode.seasonNumber,
+        episode: episode.episodeNumber
+      )
+    }
+    refreshLocalProgress()
     container.notifyWatchDataChanged()
   }
 }

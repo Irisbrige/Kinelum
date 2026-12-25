@@ -13,22 +13,29 @@ typealias PlatformImage = UIImage
 
 /// 海报/剧照多级缓存加载器：
 /// - 严格仅请求 OlyTheaterRelay 白名单尺寸（w185/w342/w500/w780/w1280）
-/// - 内存 LRU (NSCache) + 磁盘缓存 + ImageIO 下采样解码
+/// - 内存 LRU (NSCache) + 磁盘 LRU 缓存（默认上限 2GB）+ ImageIO 下采样解码
 /// - 合并并发相同图片请求，避免海报墙快速滚动产生重复下载
 actor PosterImageLoader {
   private let client: RelayCatalogClient
   private let session: URLSession
   private let cacheDirectory: URL
+  private let maxDiskCacheBytes: Int64
+  private let pruneCheckInterval: Int
   private let memoryCache = NSCache<NSString, CGImage>()
   private var inFlightTasks: [String: Task<CGImage?, Never>] = [:]
+  private var writesSinceLastPrune = 0
 
   init(
     client: RelayCatalogClient,
     session: URLSession = .shared,
-    cacheDirectory: URL? = nil
+    cacheDirectory: URL? = nil,
+    maxDiskCacheBytes: Int64 = 2 * 1024 * 1024 * 1024,
+    pruneCheckInterval: Int = 25
   ) {
     self.client = client
     self.session = session
+    self.maxDiskCacheBytes = maxDiskCacheBytes
+    self.pruneCheckInterval = max(pruneCheckInterval, 1)
     if let cacheDirectory {
       self.cacheDirectory = cacheDirectory
     } else {
@@ -62,6 +69,50 @@ actor PosterImageLoader {
     return result
   }
 
+  func diskCacheSizeBytes() -> Int64 {
+    let fm = FileManager.default
+    guard let urls = try? fm.contentsOfDirectory(
+      at: cacheDirectory,
+      includingPropertiesForKeys: [.fileSizeKey],
+      options: [.skipsHiddenFiles]
+    ) else { return 0 }
+    var total: Int64 = 0
+    for url in urls {
+      if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        total += Int64(size)
+      }
+    }
+    return total
+  }
+
+  /// 按最近访问时间（文件修改时间）执行 LRU 淘汰，确保磁盘缓存不超过 maxDiskCacheBytes
+  func enforceDiskCacheLimit() {
+    let fm = FileManager.default
+    guard let urls = try? fm.contentsOfDirectory(
+      at: cacheDirectory,
+      includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+      options: [.skipsHiddenFiles]
+    ) else { return }
+
+    var entries: [(url: URL, size: Int64, modified: Date)] = []
+    var totalBytes: Int64 = 0
+    for url in urls {
+      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let size = Int64(values?.fileSize ?? 0)
+      let mod = values?.contentModificationDate ?? .distantPast
+      totalBytes += size
+      entries.append((url, size, mod))
+    }
+
+    guard totalBytes > maxDiskCacheBytes else { return }
+    let targetBytes = Int64(Double(maxDiskCacheBytes) * 0.8)
+    for entry in entries.sorted(by: { $0.modified < $1.modified }) {
+      guard totalBytes > targetBytes else { break }
+      try? fm.removeItem(at: entry.url)
+      totalBytes -= entry.size
+    }
+  }
+
   func clearDiskCache() {
     memoryCache.removeAllObjects()
     try? FileManager.default.removeItem(at: cacheDirectory)
@@ -75,6 +126,8 @@ actor PosterImageLoader {
     if let diskData = try? Data(contentsOf: diskURL),
        let decoded = Self.decodeImage(from: diskData, maxPixelSize: Self.maxPixelDimension(for: size))
     {
+      // 刷新文件修改时间以维护 LRU 顺序
+      try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: diskURL.path)
       memoryCache.setObject(decoded, forKey: cacheKey as NSString)
       return decoded
     }
@@ -86,7 +139,13 @@ actor PosterImageLoader {
     }
 
     memoryCache.setObject(decoded, forKey: cacheKey as NSString)
-    try? data.write(to: diskURL, options: .atomic)
+    if (try? data.write(to: diskURL, options: .atomic)) != nil {
+      writesSinceLastPrune += 1
+      if writesSinceLastPrune >= pruneCheckInterval {
+        writesSinceLastPrune = 0
+        enforceDiskCacheLimit()
+      }
+    }
     return decoded
   }
 

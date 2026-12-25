@@ -28,6 +28,8 @@ final class AppContainer {
   var playableCanonicalKeys: Set<String> = []
   var playableIndexCounts: [UUID: Int] = [:]
   var indexingSourceIDs: Set<UUID> = []
+  /// Relay 服务暂时不可达、当前正展示本地过期磁盘缓存时为 true
+  var isCatalogOffline: Bool = false
 
   /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
   @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
@@ -68,6 +70,98 @@ final class AppContainer {
     self.imageLoader = PosterImageLoader(client: client)
     self.sourceImageLoader = SourceImageLoader()
     reloadPlayableIndexCache()
+    Task { [weak self] in
+      await client.setOfflineStateHandler { [weak self] offline in
+        Task { @MainActor [weak self] in
+          self?.isCatalogOffline = offline
+        }
+      }
+    }
+  }
+
+  func totalDiskCacheBytes() async -> Int64 {
+    async let imgBytes = imageLoader.diskCacheSizeBytes()
+    async let jsonBytes = relayClient.diskCacheSizeBytes()
+    return await (imgBytes + jsonBytes)
+  }
+
+  func clearAllDiskCaches() async {
+    await imageLoader.clearDiskCache()
+    await relayClient.clearDiskCache()
+  }
+
+  /// 为首页 Hero 或任意标准影视 ID 快速解析最优播放源（电影直接解析，剧集自动定位首集/续播集）
+  func resolveQuickPlayRequest(for canonicalID: CanonicalMediaID) async throws -> PlaybackLaunchRequest? {
+    let pairs = await loadEnabledSourceCredentials()
+    guard !pairs.isEmpty else { return nil }
+
+    let detail = try await catalogProvider.fetchDetail(for: canonicalID)
+    let entry = try? store.watchlistEntry(for: canonicalID)
+    let preferredSourceID = entry?.preferredSourceID
+
+    if canonicalID.kind == .movie {
+      let seq = await sourceAggregator.resolveStreams(
+        context: detail.lookupContext,
+        sources: pairs,
+        preferredSourceID: preferredSourceID
+      )
+      var latest: [ResolvedStream] = []
+      for await snap in seq {
+        latest = snap.streams
+        if snap.isFinished { break }
+      }
+      guard let best = latest.first else { return nil }
+      return PlaybackLaunchRequest(
+        media: detail,
+        seasonNumber: nil,
+        episodeNumber: nil,
+        episodeTitle: nil,
+        initialStream: best,
+        availableStreams: latest
+      )
+    }
+
+    let progressList = (try? store.allProgress(for: canonicalID)) ?? []
+    let latestSeason = progressList.first?.seasonNumber
+      ?? detail.seasons.first(where: { $0.seasonNumber > 0 })?.seasonNumber
+      ?? detail.seasons.first?.seasonNumber
+    guard let seasonNum = latestSeason,
+          let seasonDetail = try? await catalogProvider.fetchSeasonDetail(tvID: canonicalID.tmdbID, seasonNumber: seasonNum)
+    else { return nil }
+
+    let progressByKey = Dictionary(uniqueKeysWithValues: progressList.map { ($0.progressKey, $0) })
+    let targetEp = seasonDetail.episodes.first(where: { ep in
+      let k = canonicalID.progressKey(season: ep.seasonNumber, episode: ep.episodeNumber)
+      if let p = progressByKey[k] { return !p.isWatched && p.positionSeconds > 5 }
+      return false
+    }) ?? seasonDetail.episodes.first(where: { ep in
+      let k = canonicalID.progressKey(season: ep.seasonNumber, episode: ep.episodeNumber)
+      return progressByKey[k]?.isWatched != true
+    }) ?? seasonDetail.episodes.first
+
+    guard let targetEp else { return nil }
+    let seq = await sourceAggregator.resolveStreams(
+      context: detail.lookupContext,
+      season: targetEp.seasonNumber,
+      episode: targetEp.episodeNumber,
+      sources: pairs,
+      preferredSourceID: preferredSourceID
+    )
+    var latest: [ResolvedStream] = []
+    for await snap in seq {
+      latest = snap.streams
+      if snap.isFinished { break }
+    }
+    guard let best = latest.first else { return nil }
+    return PlaybackLaunchRequest(
+      media: detail,
+      seasonNumber: targetEp.seasonNumber,
+      episodeNumber: targetEp.episodeNumber,
+      episodeTitle: targetEp.name,
+      seasonEpisodes: seasonDetail.episodes,
+      initialStream: best,
+      availableStreams: latest
+    )
   }
 
   func isMediaPlayable(_ id: CanonicalMediaID) -> Bool {

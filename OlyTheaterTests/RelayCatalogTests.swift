@@ -342,4 +342,275 @@ struct RelayCatalogTests {
     let ratingAsc = person.filteredAndSortedCredits(filter: .all, sortField: .rating, direction: .ascending).map(\.media.title)
     #expect(ratingAsc == ["Late Show", "New Film", "Old Film", "Breaking Bad", "Undated Unrated"])
   }
+
+  @Test func diskCacheServesColdStartWithoutNetworkAndFallsBackWhenRelayOffline() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("OlyCatalogDiskCacheTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-disk"
+    )
+
+    nonisolated(unsafe) var networkCalls = 0
+    nonisolated(unsafe) var failNetwork = false
+    RelayMockURLProtocol.handler = { request in
+      networkCalls += 1
+      if failNetwork {
+        let resp = HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!
+        return (resp, Data(#"{"error":{"code":"ERR_UPSTREAM","message":"Service unavailable"}}"#.utf8))
+      }
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      let body = """
+      {"page":1,"total_pages":1,"total_results":1,"results":[{"id":157336,"media_type":"movie","title":"Interstellar","release_date":"2014-11-05","vote_average":8.4}]}
+      """
+      return (resp, Data(body.utf8))
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    // 1. 首次请求写入磁盘缓存
+    let clientA = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "disk-client"),
+      diskCacheDirectory: tempDir
+    )
+    let first: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await clientA.getJSON(
+      tmdbPath: "/movie/popular",
+      queryItems: [URLQueryItem(name: "language", value: "en-US")],
+      cacheTTL: 600
+    )
+    #expect(first.results.first?.id == 157336)
+    #expect(networkCalls == 1)
+    #expect(await clientA.diskCacheSizeBytes() > 0)
+
+    // 2. 冷启动新客户端命中磁盘新鲜缓存，0 次网络请求
+    let clientB = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "disk-client"),
+      diskCacheDirectory: tempDir
+    )
+    let coldHit: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await clientB.getJSON(
+      tmdbPath: "/movie/popular",
+      queryItems: [URLQueryItem(name: "language", value: "en-US")],
+      cacheTTL: 600
+    )
+    #expect(coldHit.results.first?.id == 157336)
+    #expect(networkCalls == 1)
+
+    // 3. 写入短 TTL 缓存并令其过期，随后 Relay 返回 503，验证优雅降级读取过期磁盘缓存并触发离线状态
+    let clientC = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "disk-client"),
+      diskCacheDirectory: tempDir
+    )
+    let _: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await clientC.getJSON(
+      tmdbPath: "/movie/now_playing",
+      queryItems: [URLQueryItem(name: "language", value: "en-US")],
+      cacheTTL: 0.05
+    )
+    #expect(networkCalls == 2)
+
+    try await Task.sleep(for: .milliseconds(90))
+    failNetwork = true
+
+    let clientD = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "disk-client"),
+      diskCacheDirectory: tempDir
+    )
+    nonisolated(unsafe) var offlineEvents: [Bool] = []
+    await clientD.setOfflineStateHandler { offlineEvents.append($0) }
+
+    let staleFallback: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await clientD.getJSON(
+      tmdbPath: "/movie/now_playing",
+      queryItems: [URLQueryItem(name: "language", value: "en-US")],
+      cacheTTL: 600
+    )
+    #expect(staleFallback.results.first?.id == 157336)
+    #expect(networkCalls == 3)
+    #expect(await clientD.currentOfflineFallbackState() == true)
+    #expect(offlineEvents.last == true)
+
+    await clientD.clearDiskCache()
+    #expect(await clientD.diskCacheSizeBytes() == 0)
+  }
+
+  @Test func posterImageLoaderEnforcesDiskLRULimitByModificationDate() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("OlyImageLRUTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-img"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "img-client"),
+      enableDiskCache: false
+    )
+    let loader = PosterImageLoader(
+      client: client,
+      session: makeMockSession(),
+      cacheDirectory: tempDir,
+      maxDiskCacheBytes: 1000,
+      pruneCheckInterval: 1
+    )
+
+    // 预置 3 个缓存文件，总计 1200 字节（超 1000 字节上限），其中 oldest.bin 最旧
+    let oldest = tempDir.appendingPathComponent("oldest")
+    let middle = tempDir.appendingPathComponent("middle")
+    let newest = tempDir.appendingPathComponent("newest")
+    try Data(repeating: 0xAA, count: 400).write(to: oldest)
+    try Data(repeating: 0xBB, count: 400).write(to: middle)
+    try Data(repeating: 0xCC, count: 400).write(to: newest)
+
+    let now = Date.now
+    try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-300)], ofItemAtPath: oldest.path)
+    try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-100)], ofItemAtPath: middle.path)
+    try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newest.path)
+
+    #expect(await loader.diskCacheSizeBytes() == 1200)
+    await loader.enforceDiskCacheLimit()
+
+    // 淘汰到 <= 80% (800 字节)：oldest 应被删除，middle 与 newest 保留
+    #expect(await loader.diskCacheSizeBytes() == 800)
+    #expect(!FileManager.default.fileExists(atPath: oldest.path))
+    #expect(FileManager.default.fileExists(atPath: middle.path))
+    #expect(FileManager.default.fileExists(atPath: newest.path))
+  }
+
+  @Test func discoverPassesExtendedMultiDimensionalFilterQueryParams() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-discover"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "discover-client")
+    )
+
+    nonisolated(unsafe) var capturedItems: [String: String] = [:]
+    RelayMockURLProtocol.handler = { request in
+      if let url = request.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+        for item in comps.queryItems ?? [] {
+          capturedItems[item.name] = item.value ?? ""
+        }
+      }
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      return (resp, Data(#"{"page":1,"total_pages":2,"total_results":25,"results":[]}"#.utf8))
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    let provider = RelayCatalogProvider(client: client, languageCode: "zh-CN")
+    let filter = DiscoverFilter(
+      kind: .tv,
+      sortBy: "vote_average.desc",
+      genreIDs: [18, 16],
+      releaseDateGte: "2020-01-01",
+      releaseDateLte: "2029-12-31",
+      originalLanguage: "ja",
+      networkIDs: [213, 49],
+      minVoteAverage: 8.0,
+      page: 2
+    )
+    let page = try await provider.discover(filter)
+    #expect(page.totalPages == 2)
+    #expect(capturedItems["with_genres"] == "16,18")
+    #expect(capturedItems["first_air_date.gte"] == "2020-01-01")
+    #expect(capturedItems["first_air_date.lte"] == "2029-12-31")
+    #expect(capturedItems["with_original_language"] == "ja")
+    #expect(capturedItems["with_networks"] == "49,213")
+    #expect(capturedItems["vote_average.gte"] == "8.0")
+    #expect(capturedItems["vote_count.gte"] == "50")
+    #expect(capturedItems["page"] == "2")
+  }
+
+  @Test func movieDetailDecodesDirectorCollectionTrailersAndFetchesCollectionDetail() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-col"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "col-client")
+    )
+
+    RelayMockURLProtocol.handler = { request in
+      let path = request.url?.path ?? ""
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      if path == "/v1/tmdb/movie/438631" {
+        let json = """
+        {
+          "id": 438631,
+          "title": "Dune",
+          "release_date": "2021-09-15",
+          "vote_average": 7.8,
+          "belongs_to_collection": {
+            "id": 726871,
+            "name": "Dune Collection",
+            "poster_path": "/dune-col.jpg",
+            "backdrop_path": "/dune-col-bg.jpg"
+          },
+          "credits": {
+            "cast": [{"id": 1190668, "name": "Timothée Chalamet", "character": "Paul Atreides"}],
+            "crew": [
+              {"id": 137427, "name": "Denis Villeneuve", "job": "Director", "profile_path": "/denis.jpg"},
+              {"id": 999, "name": "Hans Zimmer", "job": "Original Music Composer"}
+            ]
+          },
+          "videos": {
+            "results": [
+              {"id": "v1", "name": "Clip", "site": "YouTube", "key": "clip123", "type": "Clip", "official": true},
+              {"id": "v2", "name": "Official Trailer", "site": "YouTube", "key": "n9xhJrPXop4", "type": "Trailer", "official": true}
+            ]
+          }
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+      if path == "/v1/tmdb/collection/726871" {
+        let json = """
+        {
+          "id": 726871,
+          "name": "Dune Collection",
+          "overview": "Epic sci-fi saga.",
+          "poster_path": "/dune-col.jpg",
+          "backdrop_path": "/dune-col-bg.jpg",
+          "parts": [
+            {"id": 693134, "title": "Dune: Part Two", "release_date": "2024-02-27", "vote_average": 8.3},
+            {"id": 438631, "title": "Dune", "release_date": "2021-09-15", "vote_average": 7.8}
+          ]
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+      return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    let provider = RelayCatalogProvider(client: client, languageCode: "en-US")
+    let detail = try await provider.fetchDetail(for: CanonicalMediaID(kind: .movie, tmdbID: 438631))
+    #expect(detail.directorsOrCreators.map(\.name) == ["Denis Villeneuve"])
+    #expect(detail.collection?.id == 726871)
+    #expect(detail.collection?.name == "Dune Collection")
+    #expect(detail.trailers.count == 1)
+    #expect(detail.trailers.first?.watchURL?.absoluteString == "https://www.youtube.com/watch?v=n9xhJrPXop4")
+
+    let col = try await provider.fetchCollectionDetail(collectionID: 726871)
+    #expect(col.name == "Dune Collection")
+    #expect(col.parts.map(\.canonicalID.tmdbID) == [438631, 693134])
+  }
 }

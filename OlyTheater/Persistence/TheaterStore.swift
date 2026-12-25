@@ -279,6 +279,34 @@ final class TheaterStore {
     return record.toValue()
   }
 
+  func markUnwatched(
+    canonicalID: CanonicalMediaID,
+    season: Int? = nil,
+    episode: Int? = nil
+  ) throws {
+    let key = canonicalID.progressKey(season: season, episode: episode)
+    var descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.progressKey == key }
+    )
+    descriptor.fetchLimit = 1
+    if let existing = try modelContext.fetch(descriptor).first {
+      existing.isWatched = false
+      existing.positionSeconds = 0
+      existing.isDismissedFromContinueWatching = false
+      existing.updatedAt = .now
+      try modelContext.save()
+    }
+  }
+
+  func fetchWatchHistory(limit: Int = 60) throws -> [WatchProgress] {
+    var descriptor = FetchDescriptor<WatchProgressRecord>(
+      predicate: #Predicate { $0.isWatched || $0.positionSeconds > 5 },
+      sortBy: [SortDescriptor(\WatchProgressRecord.lastPlayedAt, order: .reverse)]
+    )
+    descriptor.fetchLimit = limit
+    return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
   func dismissFromContinueWatching(
     canonicalID: CanonicalMediaID,
     season: Int? = nil,
@@ -377,6 +405,56 @@ final class TheaterStore {
       sortBy: [SortDescriptor(\WatchlistRecord.updatedAt, order: .reverse)]
     )
     return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
+  func fetchWatchlistOnly() throws -> [WatchlistEntry] {
+    let descriptor = FetchDescriptor<WatchlistRecord>(
+      predicate: #Predicate { $0.isInWatchlist },
+      sortBy: [SortDescriptor(\WatchlistRecord.updatedAt, order: .reverse)]
+    )
+    return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
+  func fetchFavorites() throws -> [WatchlistEntry] {
+    let descriptor = FetchDescriptor<WatchlistRecord>(
+      predicate: #Predicate { $0.isFavorite },
+      sortBy: [SortDescriptor(\WatchlistRecord.updatedAt, order: .reverse)]
+    )
+    return try modelContext.fetch(descriptor).map { $0.toValue() }
+  }
+
+  @discardableResult
+  func setFavorite(
+    _ isFavorite: Bool,
+    for canonicalID: CanonicalMediaID,
+    titleSnapshot: String,
+    posterPathSnapshot: String? = nil
+  ) throws -> WatchlistEntry {
+    let key = canonicalID.storageKey
+    var descriptor = FetchDescriptor<WatchlistRecord>(
+      predicate: #Predicate { $0.canonicalKey == key }
+    )
+    descriptor.fetchLimit = 1
+
+    let record: WatchlistRecord
+    if let existing = try modelContext.fetch(descriptor).first {
+      existing.isFavorite = isFavorite
+      existing.titleSnapshot = titleSnapshot
+      existing.posterPathSnapshot = posterPathSnapshot
+      existing.updatedAt = .now
+      record = existing
+    } else {
+      let created = WatchlistRecord(
+        canonicalID: canonicalID,
+        titleSnapshot: titleSnapshot,
+        posterPathSnapshot: posterPathSnapshot,
+        isFavorite: isFavorite
+      )
+      modelContext.insert(created)
+      record = created
+    }
+    try modelContext.save()
+    return record.toValue()
   }
 
   @discardableResult

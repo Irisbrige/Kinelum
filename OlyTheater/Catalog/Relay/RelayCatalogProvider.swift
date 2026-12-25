@@ -93,6 +93,21 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
       let key = filter.kind == .movie ? "primary_release_year" : "first_air_date_year"
       items.append(URLQueryItem(name: key, value: String(year)))
     }
+    if let gte = filter.releaseDateGte, !gte.isEmpty {
+      let key = filter.kind == .movie ? "primary_release_date.gte" : "first_air_date.gte"
+      items.append(URLQueryItem(name: key, value: gte))
+    }
+    if let lte = filter.releaseDateLte, !lte.isEmpty {
+      let key = filter.kind == .movie ? "primary_release_date.lte" : "first_air_date.lte"
+      items.append(URLQueryItem(name: key, value: lte))
+    }
+    if let origLang = filter.originalLanguage, !origLang.isEmpty {
+      items.append(URLQueryItem(name: "with_original_language", value: origLang))
+    }
+    if !filter.networkIDs.isEmpty {
+      let sortedNetworks = filter.networkIDs.sorted().map(String.init).joined(separator: ",")
+      items.append(URLQueryItem(name: "with_networks", value: sortedNetworks))
+    }
     if let minVote = filter.minVoteAverage, minVote > 0 {
       items.append(URLQueryItem(name: "vote_average.gte", value: String(format: "%.1f", minVote)))
       items.append(URLQueryItem(name: "vote_count.gte", value: "50"))
@@ -115,7 +130,7 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     let lang = currentLanguageCode
     let queryItems = [
       URLQueryItem(name: "language", value: lang),
-      URLQueryItem(name: "append_to_response", value: "credits,external_ids,images,recommendations"),
+      URLQueryItem(name: "append_to_response", value: "credits,external_ids,images,recommendations,videos"),
       URLQueryItem(name: "include_image_language", value: "\(String(lang.prefix(2))),en,null"),
     ]
     switch id.kind {
@@ -141,6 +156,15 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
       tmdbPath: "/tv/\(tvID)/season/\(seasonNumber)",
       queryItems: [URLQueryItem(name: "language", value: currentLanguageCode)],
       cacheTTL: 1800
+    )
+    return dto.toDomain()
+  }
+
+  func fetchCollectionDetail(collectionID: Int) async throws -> CollectionDetail {
+    let dto: TMDBCollectionDetailDTO = try await client.getJSON(
+      tmdbPath: "/collection/\(collectionID)",
+      queryItems: [URLQueryItem(name: "language", value: currentLanguageCode)],
+      cacheTTL: 3600
     )
     return dto.toDomain()
   }

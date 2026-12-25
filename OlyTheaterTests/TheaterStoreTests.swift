@@ -176,4 +176,79 @@ struct TheaterStoreTests {
     #expect(afterEdit[0].includedLibraryIDs == ["lib-1", "lib-2"])
     #expect(afterEdit[0].enablePlayableIndex == true)
   }
+
+  @Test func favoritesWatchlistHistoryAndMarkUnwatchedWorkIndependently() throws {
+    let harness = try makeStore()
+    let store = harness.store
+    let dune = CanonicalMediaID(kind: .movie, tmdbID: 693134)
+    let got = CanonicalMediaID(kind: .tv, tmdbID: 1399)
+
+    // Watchlist 与 Favorite 独立维护
+    _ = try store.setWatchlist(true, for: dune, titleSnapshot: "Dune: Part Two")
+    _ = try store.setFavorite(true, for: got, titleSnapshot: "Game of Thrones")
+    _ = try store.setFavorite(true, for: dune, titleSnapshot: "Dune: Part Two")
+
+    #expect(try store.fetchWatchlistOnly().map(\.canonicalID) == [dune])
+    #expect(Set(try store.fetchFavorites().map(\.canonicalID)) == Set([dune, got]))
+
+    // 取消 Watchlist 不影响 Favorite
+    _ = try store.setWatchlist(false, for: dune, titleSnapshot: "Dune: Part Two")
+    #expect(try store.fetchWatchlistOnly().isEmpty)
+    #expect(Set(try store.fetchFavorites().map(\.canonicalID)) == Set([dune, got]))
+
+    // 观看历史按 lastPlayedAt 倒序返回，且 markUnwatched 清除已看与断点
+    let t1 = Date(timeIntervalSince1970: 1_750_000_000)
+    let t2 = Date(timeIntervalSince1970: 1_750_010_000)
+    _ = try store.markWatched(canonicalID: dune, titleSnapshot: "Dune: Part Two", playedAt: t1)
+    _ = try store.upsertProgress(
+      canonicalID: got,
+      season: 1,
+      episode: 1,
+      positionSeconds: 1200,
+      durationSeconds: 3600,
+      sourceID: nil,
+      titleSnapshot: "Game of Thrones",
+      playedAt: t2
+    )
+
+    let history = try store.fetchWatchHistory(limit: 20)
+    #expect(history.count == 2)
+    #expect(history[0].canonicalID == got)
+    #expect(history[1].canonicalID == dune)
+
+    try store.markUnwatched(canonicalID: dune)
+    let duneProgress = try store.progress(for: dune)
+    #expect(duneProgress?.isWatched == false)
+    #expect(duneProgress?.positionSeconds == 0)
+    #expect(try store.fetchWatchHistory(limit: 20).map(\.canonicalID) == [got])
+  }
+
+  @Test func searchHistoryStoreDeduplicatesReordersAndCapsAtMaxItems() throws {
+    let suiteName = "com.irisbrige.OlyTheater.SearchHistoryTest.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let history = SearchHistoryStore(defaults: defaults, storageKey: "test-history", maxItems: 3)
+    #expect(history.load().isEmpty)
+
+    _ = history.record("Dune")
+    _ = history.record("Inception")
+    _ = history.record("Interstellar")
+    #expect(history.load() == ["Interstellar", "Inception", "Dune"])
+
+    // 忽略大小写去重并置顶
+    _ = history.record("  dune ")
+    #expect(history.load() == ["dune", "Interstellar", "Inception"])
+
+    // 超出上限淘汰最旧项
+    _ = history.record("Arrival")
+    #expect(history.load() == ["Arrival", "dune", "Interstellar"])
+
+    // 单条删除与全部清空
+    _ = history.remove("DUNE")
+    #expect(history.load() == ["Arrival", "Interstellar"])
+
+    _ = history.clear()
+    #expect(history.load().isEmpty)
+  }
 }

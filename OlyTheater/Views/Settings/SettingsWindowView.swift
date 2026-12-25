@@ -57,6 +57,7 @@ struct SettingsWindowView: View {
   @State private var relayHealthOK = false
   @State private var isCheckingHealth = false
   @State private var cacheClearedNotice = false
+  @State private var diskCacheSizeBytes: Int64?
 
   private var appearanceMode: AppearanceMode {
     AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
@@ -752,23 +753,34 @@ struct SettingsWindowView: View {
       }
 
       settingsCard(
-        title: L10n.t("Poster Image Cache"),
-        subtitle: L10n.t("Clear cached posters and backdrops stored on disk.")
+        title: L10n.t("Catalog & Image Cache"),
+        subtitle: L10n.t("Posters and catalog JSON cached locally on disk (auto-managed up to 2 GB LRU).")
       ) {
-        HStack(spacing: 12) {
-          Button(L10n.t("Clear Poster Image Cache")) {
-            Task {
-              await container.imageLoader.clearDiskCache()
-              cacheClearedNotice = true
+        VStack(alignment: .leading, spacing: 12) {
+          infoRow(
+            label: L10n.t("Disk Cache Usage"),
+            value: diskCacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+          )
+
+          HStack(spacing: 12) {
+            Button(L10n.t("Clear Cache")) {
+              Task {
+                await container.clearAllDiskCaches()
+                diskCacheSizeBytes = await container.totalDiskCacheBytes()
+                cacheClearedNotice = true
+              }
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+
+            if cacheClearedNotice {
+              Label(L10n.t("Cache cleared"), systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(TheaterTheme.successGreen)
             }
           }
-          .buttonStyle(CinemaGlassButtonStyle(compact: true))
-
-          if cacheClearedNotice {
-            Label(L10n.t("Cache cleared"), systemImage: "checkmark.circle.fill")
-              .font(.caption.weight(.medium))
-              .foregroundStyle(TheaterTheme.successGreen)
-          }
+        }
+        .task {
+          diskCacheSizeBytes = await container.totalDiskCacheBytes()
         }
       }
     }

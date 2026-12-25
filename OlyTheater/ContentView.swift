@@ -39,6 +39,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 enum CatalogRoute: Hashable {
   case media(CanonicalMediaID)
   case person(Int)
+  case collection(Int)
   case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String)
 }
 
@@ -231,11 +232,17 @@ private struct MacRootSplitView: View {
       MediaDetailView(
         mediaID: mediaID,
         onSelectMedia: { path.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.append(CatalogRoute.person($0)) }
+        onSelectPerson: { path.append(CatalogRoute.person($0)) },
+        onSelectCollection: { path.append(CatalogRoute.collection($0)) }
       )
     case let .person(personID):
       PersonDetailView(
         personID: personID,
+        onSelectMedia: { path.append(CatalogRoute.media($0)) }
+      )
+    case let .collection(collectionID):
+      CollectionDetailView(
+        collectionID: collectionID,
         onSelectMedia: { path.append(CatalogRoute.media($0)) }
       )
     case let .sourceBrowse(source, parentID, title):
@@ -379,11 +386,17 @@ private struct IOSRootTabView: View {
       MediaDetailView(
         mediaID: mediaID,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.wrappedValue.append(CatalogRoute.person($0)) }
+        onSelectPerson: { path.wrappedValue.append(CatalogRoute.person($0)) },
+        onSelectCollection: { path.wrappedValue.append(CatalogRoute.collection($0)) }
       )
     case let .person(personID):
       PersonDetailView(
         personID: personID,
+        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+      )
+    case let .collection(collectionID):
+      CollectionDetailView(
+        collectionID: collectionID,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
       )
     case let .sourceBrowse(source, parentID, title):
