@@ -184,7 +184,10 @@ private struct MacRootSplitView: View {
     case .tvShows:
       DiscoverGridView(kind: .tv, onSelectMedia: { path.append(CatalogRoute.media($0)) })
     case .search:
-      GlobalSearchView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+      GlobalSearchView(
+        onSelectMedia: { path.append(CatalogRoute.media($0)) },
+        onSelectPerson: { path.append(CatalogRoute.person($0)) }
+      )
     case .lists:
       WatchlistView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
     case .sources:
@@ -278,10 +281,13 @@ private struct IOSRootTabView: View {
 
       Tab(L10n.t("Search"), systemImage: "magnifyingglass", value: IOSTab.search) {
         NavigationStack(path: $searchPath) {
-          GlobalSearchView(onSelectMedia: { searchPath.append(CatalogRoute.media($0)) })
-            .navigationDestination(for: CatalogRoute.self) { route in
-              routeDestination(route, path: $searchPath)
-            }
+          GlobalSearchView(
+            onSelectMedia: { searchPath.append(CatalogRoute.media($0)) },
+            onSelectPerson: { searchPath.append(CatalogRoute.person($0)) }
+          )
+          .navigationDestination(for: CatalogRoute.self) { route in
+            routeDestination(route, path: $searchPath)
+          }
         }
       }
 

@@ -2,18 +2,24 @@ import SwiftUI
 
 struct PersonDetailView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let personID: Int
   let onSelectMedia: (CanonicalMediaID) -> Void
 
   @State private var person: PersonDetail?
+  @State private var creditFilter: PersonCreditFilter = .all
+  @State private var sortField: PersonCreditSortField = .relevance
+  @State private var sortDirection: SortDirection = .descending
+  @State private var isBioExpanded = false
   @State private var isLoading = false
+  @State private var errorMessage: String?
 
   private var cardWidth: CGFloat {
     #if os(iOS)
     112
     #else
-    152
+    158
     #endif
   }
 
@@ -21,8 +27,24 @@ struct PersonDetailView: View {
     #if os(iOS)
     [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 14)]
     #else
-    [GridItem(.adaptive(minimum: 150, maximum: 176), spacing: 18)]
+    [GridItem(.adaptive(minimum: 156, maximum: 182), spacing: 20)]
     #endif
+  }
+
+  private var horizontalPadding: CGFloat {
+    #if os(iOS)
+    16
+    #else
+    28
+    #endif
+  }
+
+  private var displayedCredits: [PersonCreditItem] {
+    person?.filteredAndSortedCredits(
+      filter: creditFilter,
+      sortField: sortField,
+      direction: sortDirection
+    ) ?? []
   }
 
   var body: some View {
@@ -33,60 +55,36 @@ struct PersonDetailView: View {
 
       ScrollView {
         if let person {
-          VStack(alignment: .leading, spacing: 26) {
-            HStack(alignment: .top, spacing: 20) {
-              RelayImageView(path: person.profilePath, size: .w342, placeholderSymbol: "person.fill")
-                .frame(width: 128, height: 192)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
-                .shadow(color: TheaterTheme.shadowColor, radius: 14, y: 6)
+          VStack(alignment: .leading, spacing: 22) {
+            profileHeader(person)
 
-              VStack(alignment: .leading, spacing: 8) {
-                Text(person.name)
-                  .font(.system(size: 28, weight: .heavy, design: .rounded))
-                  .foregroundStyle(TheaterTheme.textPrimary)
-                if let birthday = person.birthday {
-                  Text(birthday + (person.placeOfBirth.map { " · \($0)" } ?? ""))
-                    .font(.callout)
-                    .foregroundStyle(TheaterTheme.textSecondary)
-                }
-                if let bio = person.biography {
-                  Text(bio)
-                    .font(.system(size: 13.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(TheaterTheme.textPrimary.opacity(0.82))
-                    .lineLimit(6)
-                }
-              }
-            }
-            .padding(18)
-            .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
-
-            if !person.credits.isEmpty {
-              VStack(alignment: .leading, spacing: 14) {
-                CinemaSectionHeader(
-                  title: L10n.t("Known For"),
-                  subtitle: L10n.format("%lld titles", person.credits.count)
-                )
-                LazyVGrid(columns: columns, spacing: 22) {
-                  ForEach(person.credits) { item in
-                    Button {
-                      onSelectMedia(item.canonicalID)
-                    } label: {
-                      PosterCardView(item: item, width: cardWidth)
-                    }
-                    .buttonStyle(.plain)
-                  }
-                }
-              }
+            if !person.creditItems.isEmpty {
+              filmographySection(person)
             }
           }
-          .padding(20)
+          .padding(.horizontal, horizontalPadding)
+          .padding(.vertical, 20)
         } else if isLoading {
           ProgressView(L10n.t("Loading profile..."))
             .foregroundStyle(TheaterTheme.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 300)
+        } else if let errorMessage {
+          VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+              .font(.largeTitle)
+              .foregroundStyle(TheaterTheme.hdrAmber)
+            Text(errorMessage)
+              .font(.callout)
+              .foregroundStyle(TheaterTheme.textSecondary)
+              .multilineTextAlignment(.center)
+              .textSelection(.enabled)
+            Button(L10n.t("Retry")) {
+              Task { await loadPerson() }
+            }
+            .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+          }
+          .frame(maxWidth: .infinity, minHeight: 280)
+          .padding(24)
         }
       }
     }
@@ -95,9 +93,207 @@ struct PersonDetailView: View {
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .task(id: "\(personID)-\(appLanguageRaw)") {
-      isLoading = true
-      defer { isLoading = false }
-      person = try? await container.catalogProvider.fetchPersonDetail(personID: personID)
+      await loadPerson()
+    }
+  }
+
+  private func profileHeader(_ person: PersonDetail) -> some View {
+    HStack(alignment: .top, spacing: 18) {
+      RelayImageView(path: person.profilePath, size: .w342, placeholderSymbol: "person.fill")
+        .frame(width: 96, height: 144)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1))
+        .shadow(color: TheaterTheme.shadowColor, radius: 12, y: 5)
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text(person.name)
+          .font(.system(size: 24, weight: .heavy, design: .rounded))
+          .foregroundStyle(TheaterTheme.textPrimary)
+
+        if let birthday = person.birthday {
+          Text(birthday + (person.placeOfBirth.map { " · \($0)" } ?? ""))
+            .font(.caption)
+            .foregroundStyle(TheaterTheme.textTertiary)
+        }
+
+        if let bio = person.biography {
+          Text(bio)
+            .font(.system(size: 13))
+            .lineSpacing(3)
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .lineLimit(isBioExpanded ? nil : 3)
+            .onTapGesture {
+              withAnimation(.easeInOut(duration: 0.2)) {
+                isBioExpanded.toggle()
+              }
+            }
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(16)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+  }
+
+  private func filmographySection(_ person: PersonDetail) -> some View {
+    let credits = displayedCredits
+
+    return VStack(alignment: .leading, spacing: 14) {
+      CinemaSectionHeader(
+        title: L10n.t("Movies & TV Shows"),
+        subtitle: L10n.format("%lld titles", credits.count)
+      )
+
+      // 筛选栏（全部 / 电影 / 剧集 / 其他）+ 排序栏（默认 / 时间正反 / 评分正反）
+      VStack(alignment: .leading, spacing: 10) {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(PersonCreditFilter.allCases) { option in
+              let isSelected = creditFilter == option
+              let count = countForFilter(option, in: person)
+              Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                  creditFilter = option
+                }
+              } label: {
+                HStack(spacing: 5) {
+                  Text(filterTitle(for: option))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                  Text("\(count)")
+                    .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                    .opacity(isSelected ? 0.9 : 0.65)
+                }
+                .foregroundStyle(isSelected ? .white : TheaterTheme.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                  Capsule()
+                    .fill(isSelected ? theaterAccent : TheaterTheme.surfaceCard)
+                    .overlay(
+                      Capsule()
+                        .strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                    )
+                )
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            sortPill(for: .relevance)
+            sortPill(for: .releaseDate)
+            sortPill(for: .rating)
+          }
+        }
+      }
+
+      if credits.isEmpty {
+        Text(L10n.t("No matching titles in this category."))
+          .font(.callout)
+          .foregroundStyle(TheaterTheme.textSecondary)
+          .frame(maxWidth: .infinity, minHeight: 140)
+      } else {
+        LazyVGrid(columns: columns, spacing: 22) {
+          ForEach(credits) { credit in
+            Button {
+              onSelectMedia(credit.media.canonicalID)
+            } label: {
+              PosterCardView(item: credit.media, width: cardWidth)
+            }
+            .buttonStyle(.plain)
+          }
+        }
+      }
+    }
+  }
+
+  private func sortPill(for field: PersonCreditSortField) -> some View {
+    let isActive = sortField == field
+    return Button {
+      withAnimation(.easeInOut(duration: 0.16)) {
+        if sortField == field {
+          if field != .relevance {
+            sortDirection.toggle()
+          }
+        } else {
+          sortField = field
+          sortDirection = .descending
+        }
+      }
+    } label: {
+      HStack(spacing: 5) {
+        Image(systemName: sortIcon(for: field))
+          .font(.system(size: 11, weight: .semibold))
+        Text(sortTitle(for: field))
+          .font(.system(size: 12, weight: .semibold, design: .rounded))
+        if isActive, field != .relevance {
+          Image(systemName: sortDirection == .descending ? "arrow.down" : "arrow.up")
+            .font(.system(size: 10, weight: .bold))
+        }
+      }
+      .foregroundStyle(isActive ? TheaterTheme.canvasTop : TheaterTheme.textPrimary.opacity(0.84))
+      .padding(.horizontal, 11)
+      .padding(.vertical, 5.5)
+      .background(
+        Capsule()
+          .fill(isActive ? TheaterTheme.textPrimary : TheaterTheme.surfaceCard)
+          .overlay(
+            Capsule()
+              .strokeBorder(isActive ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+          )
+      )
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func countForFilter(_ filter: PersonCreditFilter, in person: PersonDetail) -> Int {
+    switch filter {
+    case .all: person.creditItems.count
+    case .movie: person.creditItems.filter { $0.category == .movie }.count
+    case .tv: person.creditItems.filter { $0.category == .tv }.count
+    case .other: person.creditItems.filter { $0.category == .other }.count
+    }
+  }
+
+  private func filterTitle(for filter: PersonCreditFilter) -> String {
+    switch filter {
+    case .all: L10n.t("All")
+    case .movie: L10n.t("Movies")
+    case .tv: L10n.t("TV Shows")
+    case .other: L10n.t("Other")
+    }
+  }
+
+  private func sortTitle(for field: PersonCreditSortField) -> String {
+    switch field {
+    case .relevance: L10n.t("Default")
+    case .releaseDate: L10n.t("Release Date")
+    case .rating: L10n.t("Rating")
+    }
+  }
+
+  private func sortIcon(for field: PersonCreditSortField) -> String {
+    switch field {
+    case .relevance: "sparkles"
+    case .releaseDate: "calendar"
+    case .rating: "star.fill"
+    }
+  }
+
+  private func loadPerson() async {
+    isLoading = true
+    errorMessage = nil
+    creditFilter = .all
+    sortField = .relevance
+    sortDirection = .descending
+    defer { isLoading = false }
+    do {
+      person = try await container.catalogProvider.fetchPersonDetail(personID: personID)
+    } catch {
+      errorMessage = error.localizedDescription
     }
   }
 }

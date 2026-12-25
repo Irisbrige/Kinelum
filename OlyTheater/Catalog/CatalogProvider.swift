@@ -10,5 +10,5 @@ nonisolated protocol CatalogProvider: Sendable {
   func fetchSeasonDetail(tvID: Int, seasonNumber: Int) async throws -> SeasonDetail
   func fetchPersonDetail(personID: Int) async throws -> PersonDetail
   func fetchGenres(kind: MediaKind) async throws -> [MediaGenre]
-  func search(query: String, page: Int) async throws -> PagedMediaResult
+  func search(query: String, page: Int) async throws -> PagedSearchResult
 }

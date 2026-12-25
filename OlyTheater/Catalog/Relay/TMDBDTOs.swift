@@ -27,7 +27,12 @@ nonisolated struct TMDBMediaSummaryDTO: Decodable, Sendable {
   let releaseDate: String?
   let firstAirDate: String?
   let voteAverage: Double?
+  let voteCount: Int?
+  let popularity: Double?
   let genreIds: [Int]?
+  let character: String?
+  let job: String?
+  let episodeCount: Int?
 
   private enum CodingKeys: String, CodingKey {
     case id
@@ -42,7 +47,12 @@ nonisolated struct TMDBMediaSummaryDTO: Decodable, Sendable {
     case releaseDate = "release_date"
     case firstAirDate = "first_air_date"
     case voteAverage = "vote_average"
+    case voteCount = "vote_count"
+    case popularity
     case genreIds = "genre_ids"
+    case character
+    case job
+    case episodeCount = "episode_count"
   }
 
   func toDomain(defaultKind: MediaKind?) -> MediaSummary? {
@@ -366,8 +376,81 @@ nonisolated struct TMDBSeasonDetailDTO: Decodable, Sendable {
   }
 }
 
+nonisolated struct TMDBSearchMultiItemDTO: Decodable, Sendable {
+  let id: Int
+  let mediaType: String?
+  let title: String?
+  let name: String?
+  let originalTitle: String?
+  let originalName: String?
+  let overview: String?
+  let posterPath: String?
+  let backdropPath: String?
+  let profilePath: String?
+  let releaseDate: String?
+  let firstAirDate: String?
+  let voteAverage: Double?
+  let genreIds: [Int]?
+  let knownForDepartment: String?
+  let knownFor: [TMDBMediaSummaryDTO]?
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case mediaType = "media_type"
+    case title
+    case name
+    case originalTitle = "original_title"
+    case originalName = "original_name"
+    case overview
+    case posterPath = "poster_path"
+    case backdropPath = "backdrop_path"
+    case profilePath = "profile_path"
+    case releaseDate = "release_date"
+    case firstAirDate = "first_air_date"
+    case voteAverage = "vote_average"
+    case genreIds = "genre_ids"
+    case knownForDepartment = "known_for_department"
+    case knownFor = "known_for"
+  }
+
+  func toMediaSummary() -> MediaSummary? {
+    guard mediaType == "movie" || mediaType == "tv" else { return nil }
+    let kind: MediaKind = (mediaType == "movie") ? .movie : .tv
+    let resolvedTitle = title ?? name ?? originalTitle ?? originalName ?? ""
+    guard !resolvedTitle.isEmpty else { return nil }
+    return MediaSummary(
+      canonicalID: CanonicalMediaID(kind: kind, tmdbID: id),
+      title: resolvedTitle,
+      originalTitle: originalTitle ?? originalName,
+      overview: overview?.isEmpty == true ? nil : overview,
+      posterPath: posterPath,
+      backdropPath: backdropPath,
+      releaseDate: releaseDate ?? firstAirDate,
+      voteAverage: voteAverage,
+      genreIDs: genreIds ?? []
+    )
+  }
+
+  func toPersonSummary() -> PersonSummary? {
+    guard mediaType == "person" else { return nil }
+    let resolvedName = name ?? originalName ?? ""
+    guard !resolvedName.isEmpty else { return nil }
+    let titles = (knownFor ?? [])
+      .compactMap { $0.title ?? $0.name ?? $0.originalTitle ?? $0.originalName }
+      .filter { !$0.isEmpty }
+    return PersonSummary(
+      id: id,
+      name: resolvedName,
+      knownForDepartment: knownForDepartment?.isEmpty == true ? nil : knownForDepartment,
+      profilePath: profilePath,
+      knownForTitles: Array(titles.prefix(3))
+    )
+  }
+}
+
 nonisolated struct TMDBPersonCreditsDTO: Decodable, Sendable {
   let cast: [TMDBMediaSummaryDTO]?
+  let crew: [TMDBMediaSummaryDTO]?
 }
 
 nonisolated struct TMDBPersonDetailDTO: Decodable, Sendable {
@@ -377,6 +460,7 @@ nonisolated struct TMDBPersonDetailDTO: Decodable, Sendable {
   let birthday: String?
   let placeOfBirth: String?
   let profilePath: String?
+  let credits: TMDBPersonCreditsDTO?
   let combinedCredits: TMDBPersonCreditsDTO?
 
   private enum CodingKeys: String, CodingKey {
@@ -386,14 +470,98 @@ nonisolated struct TMDBPersonDetailDTO: Decodable, Sendable {
     case birthday
     case placeOfBirth = "place_of_birth"
     case profilePath = "profile_path"
+    case credits
     case combinedCredits = "combined_credits"
   }
 
   func toDomain() -> PersonDetail {
-    var seen = Set<String>()
-    let credits = (combinedCredits?.cast ?? [])
-      .compactMap { $0.toDomain(defaultKind: nil) }
-      .filter { seen.insert($0.id).inserted }
+    var itemsByID: [String: PersonCreditItem] = [:]
+
+    func classifyCategory(raw: TMDBMediaSummaryDTO, kind: MediaKind) -> (category: PersonCreditCategory, isTalkOrNews: Bool, isSelf: Bool) {
+      let genres = Set(raw.genreIds ?? [])
+      // TMDB 10767=Talk, 10763=News, 10764=Reality
+      let isTalkOrNews = genres.contains(10767) || genres.contains(10763)
+      let isReality = genres.contains(10764)
+      let role = (raw.character ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let isSelf = role == "self"
+        || role.hasPrefix("self ")
+        || role.hasPrefix("self -")
+        || role.hasPrefix("self(")
+        || role.hasPrefix("himself")
+        || role.hasPrefix("herself")
+        || role.contains("archive footage")
+
+      if isTalkOrNews || isReality || isSelf {
+        return (.other, isTalkOrNews, isSelf)
+      }
+      return (kind == .movie ? .movie : .tv, false, false)
+    }
+
+    func ingest(_ items: [TMDBMediaSummaryDTO], defaultKind: MediaKind?) {
+      for raw in items {
+        guard let summary = raw.toDomain(defaultKind: defaultKind) else { continue }
+        let (category, isTalkOrNews, isSelfAppearance) = classifyCategory(raw: raw, kind: summary.canonicalID.kind)
+
+        let pop = min(raw.popularity ?? 0, 120.0)
+        let votes = max(raw.voteCount ?? 0, 0)
+        var score = log10(Double(votes + 1)) * 30.0
+          + (pop * 0.4)
+          + ((votes >= 50 ? (raw.voteAverage ?? 0) : 0) * 2.5)
+          + ((raw.posterPath?.isEmpty == false) ? 20 : 0)
+
+        if summary.canonicalID.kind == .tv, let epCount = raw.episodeCount {
+          if epCount >= 5 {
+            score += 18
+          } else if epCount == 1 {
+            score -= 12
+          }
+        }
+        if isTalkOrNews { score -= 120 }
+        if isSelfAppearance { score -= 90 }
+
+        let roleOrJob = (raw.character?.isEmpty == false ? raw.character : nil)
+          ?? (raw.job?.isEmpty == false ? raw.job : nil)
+
+        let candidate = PersonCreditItem(
+          media: summary,
+          category: category,
+          voteCount: votes,
+          popularity: raw.popularity ?? 0,
+          relevanceScore: score,
+          roleOrJob: roleOrJob
+        )
+
+        if let existing = itemsByID[candidate.id] {
+          // 若同一作品在 cast/crew 同时出现，优先保留非 other 分类或更高相关性分
+          let prefersCandidate: Bool
+          if existing.category == .other && candidate.category != .other {
+            prefersCandidate = true
+          } else if existing.category != .other && candidate.category == .other {
+            prefersCandidate = false
+          } else {
+            prefersCandidate = candidate.relevanceScore > existing.relevanceScore
+          }
+          if prefersCandidate {
+            itemsByID[candidate.id] = candidate
+          }
+        } else {
+          itemsByID[candidate.id] = candidate
+        }
+      }
+    }
+
+    if let combinedCredits {
+      ingest(combinedCredits.cast ?? [], defaultKind: nil)
+      ingest(combinedCredits.crew ?? [], defaultKind: nil)
+    } else if let credits {
+      ingest(credits.cast ?? [], defaultKind: .movie)
+      ingest(credits.crew ?? [], defaultKind: .movie)
+    }
+
+    let sortedItems = itemsByID.values.sorted { lhs, rhs in
+      if lhs.relevanceScore != rhs.relevanceScore { return lhs.relevanceScore > rhs.relevanceScore }
+      return (lhs.media.releaseDate ?? "") > (rhs.media.releaseDate ?? "")
+    }
 
     return PersonDetail(
       id: id,
@@ -402,7 +570,7 @@ nonisolated struct TMDBPersonDetailDTO: Decodable, Sendable {
       birthday: birthday,
       placeOfBirth: placeOfBirth,
       profilePath: profilePath,
-      credits: credits
+      creditItems: sortedItems
     )
   }
 }

@@ -166,12 +166,12 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
     return dto.genres.map { $0.toDomain() }
   }
 
-  func search(query: String, page: Int = 1) async throws -> PagedMediaResult {
+  func search(query: String, page: Int = 1) async throws -> PagedSearchResult {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      return PagedMediaResult(page: 1, totalPages: 0, totalResults: 0, items: [])
+      return PagedSearchResult(page: 1, totalPages: 0, totalResults: 0, media: [], people: [])
     }
-    let dto: TMDBPagedResponseDTO<TMDBMediaSummaryDTO> = try await client.getJSON(
+    let dto: TMDBPagedResponseDTO<TMDBSearchMultiItemDTO> = try await client.getJSON(
       tmdbPath: "/search/multi",
       queryItems: [
         URLQueryItem(name: "language", value: currentLanguageCode),
@@ -180,11 +180,21 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
       ],
       cacheTTL: 300
     )
-    return PagedMediaResult(
+    var seenMedia = Set<String>()
+    let media = dto.results
+      .compactMap { $0.toMediaSummary() }
+      .filter { seenMedia.insert($0.id).inserted }
+    var seenPeople = Set<Int>()
+    let people = dto.results
+      .compactMap { $0.toPersonSummary() }
+      .filter { seenPeople.insert($0.id).inserted }
+
+    return PagedSearchResult(
       page: dto.page,
       totalPages: dto.totalPages,
       totalResults: dto.totalResults,
-      items: dto.results.compactMap { $0.toDomain(defaultKind: nil) }
+      media: media,
+      people: people
     )
   }
 }

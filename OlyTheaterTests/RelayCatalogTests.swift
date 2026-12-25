@@ -215,4 +215,131 @@ struct RelayCatalogTests {
     #expect(season.episodes.count == 1)
     #expect(season.episodes.first?.name == "Winter Is Coming")
   }
+
+  @Test func multiSearchReturnsMoviesTVShowsAndPeopleAndPersonDetailIncludesCrew() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-search"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "test-client")
+    )
+
+    RelayMockURLProtocol.handler = { request in
+      let path = request.url?.path ?? ""
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      if path == "/v1/tmdb/search/multi" {
+        let json = """
+        {
+          "page": 1,
+          "total_pages": 1,
+          "total_results": 3,
+          "results": [
+            {
+              "id": 525,
+              "media_type": "person",
+              "name": "Christopher Nolan",
+              "known_for_department": "Directing",
+              "profile_path": "/nolan.jpg",
+              "known_for": [
+                {"id": 27205, "media_type": "movie", "title": "Inception"},
+                {"id": 157336, "media_type": "movie", "title": "Interstellar"}
+              ]
+            },
+            {
+              "id": 27205,
+              "media_type": "movie",
+              "title": "Inception",
+              "release_date": "2010-07-16",
+              "vote_average": 8.4
+            },
+            {
+              "id": 1399,
+              "media_type": "tv",
+              "name": "Game of Thrones",
+              "first_air_date": "2011-04-17",
+              "vote_average": 8.4
+            }
+          ]
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+      if path == "/v1/tmdb/person/525" {
+        let json = """
+        {
+          "id": 525,
+          "name": "Christopher Nolan",
+          "biography": "British-American filmmaker.",
+          "combined_credits": {
+            "cast": [
+              {"id": 99999, "media_type": "tv", "name": "Documentary Series", "first_air_date": "2020-01-01", "popularity": 12.0, "vote_count": 40, "vote_average": 7.5, "poster_path": "/doc.jpg"}
+            ],
+            "crew": [
+              {"id": 27205, "media_type": "movie", "title": "Inception", "release_date": "2010-07-16", "popularity": 95.0, "vote_count": 35000, "vote_average": 8.4, "poster_path": "/inc.jpg"}
+            ]
+          }
+        }
+        """
+        return (resp, Data(json.utf8))
+      }
+      return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    let provider = RelayCatalogProvider(client: client, languageCode: "en-US")
+    let searchResult = try await provider.search(query: "Nolan", page: 1)
+    #expect(searchResult.people.count == 1)
+    #expect(searchResult.people.first?.id == 525)
+    #expect(searchResult.people.first?.name == "Christopher Nolan")
+    #expect(searchResult.people.first?.knownForDepartment == "Directing")
+    #expect(searchResult.people.first?.knownForTitles == ["Inception", "Interstellar"])
+    #expect(searchResult.media.count == 2)
+
+    let personDetail = try await provider.fetchPersonDetail(personID: 525)
+    #expect(personDetail.credits.count == 2)
+    #expect(personDetail.credits.first?.canonicalID == CanonicalMediaID(kind: .movie, tmdbID: 27205))
+    #expect(personDetail.credits.contains(where: { $0.canonicalID == CanonicalMediaID(kind: .tv, tmdbID: 99999) }))
+  }
+
+  @Test func personCreditsFilterByCategoryAndSortByDateAndRatingAscendingDescending() throws {
+    let json = """
+    {
+      "id": 17419,
+      "name": "Bryan Cranston",
+      "combined_credits": {
+        "cast": [
+          {"id": 1, "media_type": "movie", "title": "Old Film", "release_date": "1998-07-24", "vote_average": 8.2, "vote_count": 15000, "popularity": 40, "poster_path": "/a.jpg"},
+          {"id": 2, "media_type": "movie", "title": "New Film", "release_date": "2024-03-02", "vote_average": 7.1, "vote_count": 2000, "popularity": 30, "poster_path": "/b.jpg"},
+          {"id": 3, "media_type": "tv", "name": "Breaking Bad", "first_air_date": "2008-01-20", "vote_average": 8.9, "vote_count": 14000, "popularity": 90, "episode_count": 62, "poster_path": "/c.jpg"},
+          {"id": 4, "media_type": "tv", "name": "Late Show", "first_air_date": "2015-09-08", "vote_average": 6.4, "vote_count": 300, "popularity": 120, "genre_ids": [10767], "character": "Self", "poster_path": "/d.jpg"},
+          {"id": 5, "media_type": "movie", "title": "Undated Unrated", "release_date": "", "vote_average": 0, "vote_count": 0, "popularity": 1}
+        ],
+        "crew": []
+      }
+    }
+    """
+    let dto = try JSONDecoder().decode(TMDBPersonDetailDTO.self, from: Data(json.utf8))
+    let person = dto.toDomain()
+
+    #expect(person.filteredAndSortedCredits(filter: .all, sortField: .relevance, direction: .descending).count == 5)
+    #expect(person.filteredAndSortedCredits(filter: .movie, sortField: .relevance, direction: .descending).count == 3)
+    #expect(person.filteredAndSortedCredits(filter: .tv, sortField: .relevance, direction: .descending).map(\.media.title) == ["Breaking Bad"])
+    #expect(person.filteredAndSortedCredits(filter: .other, sortField: .relevance, direction: .descending).map(\.media.title) == ["Late Show"])
+
+    let dateDesc = person.filteredAndSortedCredits(filter: .all, sortField: .releaseDate, direction: .descending).map(\.media.title)
+    #expect(dateDesc == ["New Film", "Late Show", "Breaking Bad", "Old Film", "Undated Unrated"])
+
+    let dateAsc = person.filteredAndSortedCredits(filter: .all, sortField: .releaseDate, direction: .ascending).map(\.media.title)
+    #expect(dateAsc == ["Old Film", "Breaking Bad", "Late Show", "New Film", "Undated Unrated"])
+
+    let ratingDesc = person.filteredAndSortedCredits(filter: .all, sortField: .rating, direction: .descending).map(\.media.title)
+    #expect(ratingDesc == ["Breaking Bad", "Old Film", "New Film", "Late Show", "Undated Unrated"])
+
+    let ratingAsc = person.filteredAndSortedCredits(filter: .all, sortField: .rating, direction: .ascending).map(\.media.title)
+    #expect(ratingAsc == ["Late Show", "New Film", "Old Film", "Breaking Bad", "Undated Unrated"])
+  }
 }
