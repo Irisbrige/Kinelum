@@ -3,7 +3,11 @@ import SwiftUI
 
 struct MediaDetailView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   #if os(macOS)
@@ -32,9 +36,30 @@ struct MediaDetailView: View {
   @State private var isLoading = false
   @State private var isLoadingSeason = false
   @State private var errorMessage: String?
+  @State private var isNavBarOverHero = true
 
   private var appearanceMode: AppearanceMode {
     AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
+  }
+
+  private var isOverImmersiveHero: Bool {
+    detail != nil && isNavBarOverHero
+  }
+
+  private var heroHeight: CGFloat {
+    #if os(iOS)
+    horizontalSizeClass == .compact ? 540 : 520
+    #else
+    520
+    #endif
+  }
+
+  private var topFallbackPadding: CGFloat {
+    #if os(iOS)
+    104
+    #else
+    72
+    #endif
   }
 
   private var horizontalPadding: CGFloat {
@@ -114,19 +139,37 @@ struct MediaDetailView: View {
               .foregroundStyle(TheaterTheme.textSecondary)
           }
           .frame(maxWidth: .infinity, minHeight: 360)
+          .padding(.top, topFallbackPadding)
         } else if let errorMessage {
           ContentUnavailableView(
             L10n.t("Unable to Load Details"),
             systemImage: "exclamationmark.triangle",
             description: Text(errorMessage)
           )
+          .padding(.top, topFallbackPadding)
         }
       }
       .ignoresSafeArea(edges: .top)
+      #if os(iOS)
+      .scrollEdgeEffectHidden(true, for: .top)
+      #endif
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        let offsetY = geometry.contentOffset.y + geometry.contentInsets.top
+        return offsetY < heroHeight - 110
+      } action: { _, overHero in
+        if isNavBarOverHero != overHero {
+          isNavBarOverHero = overHero
+        }
+      }
     }
-    .navigationTitle(detail?.title ?? "")
     #if os(iOS)
+    .navigationTitle(isOverImmersiveHero ? "" : (detail?.title ?? ""))
     .navigationBarTitleDisplayMode(.inline)
+    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+    .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
+    #else
+    .navigationTitle(detail?.title ?? "")
+    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     #endif
     .task(id: "\(mediaID.storageKey)-\(appLanguageRaw)") {
       await loadDetail()
@@ -193,23 +236,69 @@ struct MediaDetailView: View {
 
   // MARK: - Hero Header
 
+  private func heroImageSpec(for detail: MediaDetail) -> (path: String?, size: CatalogImageSize) {
+    #if os(iOS)
+    if horizontalSizeClass == .compact {
+      if let poster = detail.posterPath {
+        return (poster, .w780)
+      }
+      return (detail.backdropPath, .w1280)
+    }
+    #endif
+    return (detail.backdropPath ?? detail.posterPath, .w1280)
+  }
+
+  private var immersiveTopScrim: LinearGradient {
+    LinearGradient(
+      stops: [
+        .init(color: .black.opacity(0.48), location: 0.0),
+        .init(color: .black.opacity(0.20), location: 0.16),
+        .init(color: .clear, location: 0.34),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+  }
+
+  private var immersiveBottomScrim: LinearGradient {
+    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.90)
+    return LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.34),
+        .init(color: .black.opacity(0.42), location: 0.60),
+        .init(color: .black.opacity(0.80), location: 0.84),
+        .init(color: bottomColor, location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+  }
+
   private func heroHeader(_ detail: MediaDetail) -> some View {
-    let heroHeight: CGFloat = {
-      #if os(iOS)
-      420
-      #else
-      460
-      #endif
-    }()
+    let imageSpec = heroImageSpec(for: detail)
 
-    return ZStack(alignment: .bottomLeading) {
-      RelayImageView(path: detail.backdropPath ?? detail.posterPath, size: .w1280)
-        .frame(height: heroHeight)
+    return GeometryReader { proxy in
+      let minY = proxy.frame(in: .scrollView).minY
+      let pullDown = max(0, minY)
+      let stretchedHeight = heroHeight + pullDown
+      let scale = stretchedHeight / heroHeight
+      let width = proxy.size.width
 
-      TheaterTheme.heroScrim
-      #if os(macOS)
-      TheaterTheme.horizontalHeroScrim
-      #endif
+      ZStack(alignment: .bottomLeading) {
+        RelayImageView(path: imageSpec.path, size: imageSpec.size)
+          .frame(width: width, height: heroHeight)
+          .scaleEffect(scale, anchor: .bottom)
+
+        immersiveTopScrim
+        immersiveBottomScrim
+          .frame(height: heroHeight)
+        #if os(macOS)
+        TheaterTheme.horizontalHeroScrim
+        #else
+        if horizontalSizeClass == .regular {
+          TheaterTheme.horizontalHeroScrim
+        }
+        #endif
 
       HStack(alignment: .bottom, spacing: 24) {
         #if os(macOS)
@@ -225,8 +314,16 @@ struct MediaDetailView: View {
 
         VStack(alignment: .leading, spacing: 10) {
           if let logoPath = detail.logoPath {
-            RelayImageView(path: logoPath, size: .w500, contentMode: .fit, placeholderSymbol: "sparkles.tv")
-              .frame(maxWidth: 320, maxHeight: 84, alignment: .leading)
+            RelayImageView(
+              path: logoPath,
+              size: .w500,
+              contentMode: .fit,
+              placeholderSymbol: "sparkles.tv",
+              showsPlaceholderBackground: false,
+              alignment: .leading
+            )
+            .frame(maxWidth: 320, maxHeight: 84, alignment: .leading)
+            .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
           } else {
             Text(detail.title)
               .font(.system(size: heroTitleSize, weight: .heavy, design: .rounded))
@@ -277,9 +374,14 @@ struct MediaDetailView: View {
         }
         Spacer(minLength: 0)
       }
-      .padding(.horizontal, horizontalPadding)
-      .padding(.bottom, 22)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.bottom, 26)
+      }
+      .frame(width: width, height: stretchedHeight)
+      .clipped()
+      .offset(y: -pullDown)
     }
+    .frame(maxWidth: .infinity)
     .frame(height: heroHeight)
   }
 

@@ -8,6 +8,10 @@ import SwiftUI
 
 struct HomeView: View {
   @Environment(AppContainer.self) private var container
+  @Environment(\.colorScheme) private var colorScheme
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   let onSelectMedia: (CanonicalMediaID) -> Void
 
@@ -17,11 +21,37 @@ struct HomeView: View {
   @State private var popularTV: [MediaSummary] = []
   @State private var topRatedMovies: [MediaSummary] = []
   @State private var heroIndex = 0
+  @State private var heroScrollIndex: Int? = 0
   @State private var isLoading = false
   @State private var errorMessage: String?
+  @State private var isNavBarOverHero = true
 
   private var heroCandidates: [MediaSummary] {
     Array(trending.prefix(5))
+  }
+
+  private var hasHero: Bool {
+    !heroCandidates.isEmpty
+  }
+
+  private var isOverImmersiveHero: Bool {
+    hasHero && isNavBarOverHero
+  }
+
+  private var heroHeight: CGFloat {
+    #if os(iOS)
+    horizontalSizeClass == .compact ? 540 : 520
+    #else
+    540
+    #endif
+  }
+
+  private var topFallbackPadding: CGFloat {
+    #if os(iOS)
+    104
+    #else
+    72
+    #endif
   }
 
   private var posterWidth: CGFloat {
@@ -48,20 +78,24 @@ struct HomeView: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 28) {
-          if !container.relayConfiguration.isConfigured {
-            missingSecretBanner
-              .padding(.horizontal, horizontalPadding)
-              .padding(.top, 12)
-          }
-
           if let errorMessage, trending.isEmpty {
+            if !container.relayConfiguration.isConfigured {
+              missingSecretBanner
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, topFallbackPadding)
+            }
             errorStateView(message: errorMessage)
               .padding(.horizontal, horizontalPadding)
+              .padding(.top, container.relayConfiguration.isConfigured ? topFallbackPadding : 0)
           } else {
-            if !heroCandidates.isEmpty {
+            if hasHero {
               heroShowcase
+            }
+
+            if !container.relayConfiguration.isConfigured {
+              missingSecretBanner
                 .padding(.horizontal, horizontalPadding)
-                .padding(.top, 8)
+                .padding(.top, hasHero ? 0 : topFallbackPadding)
             }
 
             if !continueWatching.isEmpty {
@@ -105,10 +139,23 @@ struct HomeView: View {
                   .foregroundStyle(TheaterTheme.textSecondary)
               }
               .frame(maxWidth: .infinity, minHeight: 300)
+              .padding(.top, topFallbackPadding)
             }
           }
         }
         .padding(.bottom, 36)
+      }
+      .ignoresSafeArea(edges: .top)
+      #if os(iOS)
+      .scrollEdgeEffectHidden(true, for: .top)
+      #endif
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        let offsetY = geometry.contentOffset.y + geometry.contentInsets.top
+        return offsetY < heroHeight - 110
+      } action: { _, overHero in
+        if isNavBarOverHero != overHero {
+          isNavBarOverHero = overHero
+        }
       }
       .refreshable {
         await loadHome(force: true)
@@ -117,135 +164,252 @@ struct HomeView: View {
     .navigationTitle(L10n.t("Home"))
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
+    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+    .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
+    #else
+    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     #endif
-    .toolbar {
-      ToolbarItem {
-        Button {
-          Task { await loadHome(force: true) }
-        } label: {
-          Image(systemName: "arrow.clockwise")
-            .foregroundStyle(TheaterTheme.textPrimary.opacity(0.85))
-        }
-        .disabled(isLoading)
-      }
-    }
     .task(id: appLanguageRaw) {
       await loadHome(force: true)
     }
   }
 
   private var heroShowcase: some View {
-    let active = heroCandidates[min(heroIndex, heroCandidates.count - 1)]
-    let heroHeight: CGFloat = {
-      #if os(iOS)
-      360
-      #else
-      420
-      #endif
-    }()
+    let safeIndex = min(heroIndex, heroCandidates.count - 1)
+    let active = heroCandidates[safeIndex]
 
-    return ZStack(alignment: .bottomLeading) {
-      RelayImageView(path: active.backdropPath ?? active.posterPath, size: .w1280)
-        .frame(height: heroHeight)
+    return GeometryReader { proxy in
+      let minY = proxy.frame(in: .scrollView).minY
+      let pullDown = max(0, minY)
+      let stretchedHeight = heroHeight + pullDown
+      let width = proxy.size.width
 
-      TheaterTheme.heroScrim
-      #if os(macOS)
-      TheaterTheme.horizontalHeroScrim
-      #endif
-
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          CinemaSpecBadge(
-            text: active.canonicalID.kind == .movie ? L10n.t("FEATURED MOVIE") : L10n.t("FEATURED SERIES"),
-            tint: Color(red: 0.45, green: 0.72, blue: 1.0)
-          )
-          if let year = active.releaseYear {
-            CinemaSpecBadge(text: String(year), tint: .white)
+      ZStack(alignment: .bottomLeading) {
+        // 仅封面图片参与横向滑动，并附带视差效果
+        ScrollView(.horizontal, showsIndicators: false) {
+          LazyHStack(spacing: 0) {
+            ForEach(Array(heroCandidates.enumerated()), id: \.element.id) { index, item in
+              heroBackdropSlide(
+                for: item,
+                width: width,
+                stretchedHeight: stretchedHeight
+              )
+              .id(index)
+            }
           }
-          if let rating = active.voteAverage, rating > 0 {
-            CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: Color(red: 0.98, green: 0.78, blue: 0.32))
-          }
+          .scrollTargetLayout()
         }
-
-        Text(active.title)
-          .font(.system(size: heroTitleSize, weight: .heavy, design: .rounded))
-          .foregroundStyle(.white)
-          .lineLimit(2)
-          .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-
-        if let overview = active.overview {
-          Text(overview)
-            .font(.system(size: 13.5))
-            .foregroundStyle(.white.opacity(0.82))
-            .lineLimit(2)
-            .frame(maxWidth: 560, alignment: .leading)
-        }
-
-        HStack(spacing: 12) {
-          Button {
-            onSelectMedia(active.canonicalID)
-          } label: {
-            Label(L10n.t("Watch Now"), systemImage: "play.fill")
-          }
-          .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
-
-          Button {
-            onSelectMedia(active.canonicalID)
-          } label: {
-            Label(L10n.t("Details"), systemImage: "info.circle")
-          }
-          .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
-
-          Spacer()
-
-          // 轮播切换指示器
-          if heroCandidates.count > 1 {
-            HStack(spacing: 6) {
-              ForEach(heroCandidates.indices, id: \.self) { idx in
-                Button {
-                  withAnimation(.easeInOut(duration: 0.25)) {
-                    heroIndex = idx
-                  }
-                } label: {
-                  Capsule()
-                    .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.35))
-                    .frame(width: idx == heroIndex ? 20 : 6, height: 6)
-                }
-                .buttonStyle(.plain)
-              }
+        #if os(iOS)
+        .scrollTargetBehavior(.paging)
+        #else
+        .scrollTargetBehavior(.viewAligned)
+        #endif
+        .scrollPosition(id: $heroScrollIndex)
+        .frame(width: width, height: stretchedHeight)
+        .onChange(of: heroScrollIndex) { _, newValue in
+          if let newValue, heroIndex != newValue {
+            withAnimation(.smooth(duration: 0.36)) {
+              heroIndex = newValue
             }
           }
         }
-        .padding(.top, 4)
+        .onChange(of: heroIndex) { _, newValue in
+          if heroScrollIndex != newValue {
+            withAnimation(.smooth(duration: 0.36)) {
+              heroScrollIndex = newValue
+            }
+          }
+        }
+
+        // 固定暗角遮罩（不随图片横向移动，且不拦截滑动手势）
+        immersiveTopScrim
+          .allowsHitTesting(false)
+        immersiveBottomScrim
+          .frame(height: heroHeight)
+          .allowsHitTesting(false)
+
+        #if os(macOS)
+        TheaterTheme.horizontalHeroScrim
+          .allowsHitTesting(false)
+        #else
+        if horizontalSizeClass == .regular {
+          TheaterTheme.horizontalHeroScrim
+            .allowsHitTesting(false)
+        }
+        #endif
+
+        // 固定位置的前景信息层，切换节目时仅在原地平滑更新
+        heroOverlayContent(for: active)
+          .padding(.horizontal, horizontalPadding)
+          .padding(.bottom, heroBottomPadding)
       }
-      .padding(heroPadding)
+      .frame(width: width, height: stretchedHeight)
+      .clipped()
+      .offset(y: -pullDown)
     }
+    .frame(maxWidth: .infinity)
     .frame(height: heroHeight)
-    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 20, style: .continuous)
-        .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 1)
-    )
-    .shadow(color: TheaterTheme.shadowColor, radius: 22, y: 12)
-    .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .onTapGesture {
-      onSelectMedia(active.canonicalID)
+  }
+
+  private func heroBackdropSlide(
+    for item: MediaSummary,
+    width: CGFloat,
+    stretchedHeight: CGFloat
+  ) -> some View {
+    let imageSpec = heroImageSpec(for: item)
+    let scale = stretchedHeight / heroHeight
+
+    return ZStack(alignment: .bottom) {
+      RelayImageView(path: imageSpec.path, size: imageSpec.size)
+        .frame(width: width, height: heroHeight)
+        .scaleEffect(scale, anchor: .bottom)
+        .visualEffect { content, geometryProxy in
+          let minX = geometryProxy.frame(in: .scrollView(axis: .horizontal)).minX
+          let progress = width > 0 ? min(max(minX / width, -1), 1) : 0
+          return content.offset(x: -progress * width * 0.35)
+        }
     }
+    .frame(width: width, height: stretchedHeight)
+    .clipped()
+    .contentShape(Rectangle())
+    .onTapGesture {
+      onSelectMedia(item.canonicalID)
+    }
+  }
+
+  private func heroOverlayContent(for active: MediaSummary) -> some View {
+    let textTransition = AnyTransition.asymmetric(
+      insertion: .opacity.combined(with: .offset(y: 10)),
+      removal: .opacity.combined(with: .offset(y: -6))
+    )
+
+    return VStack(alignment: .leading, spacing: 10) {
+      ZStack(alignment: .bottomLeading) {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 8) {
+            CinemaSpecBadge(
+              text: active.canonicalID.kind == .movie ? L10n.t("FEATURED MOVIE") : L10n.t("FEATURED SERIES"),
+              tint: Color(red: 0.45, green: 0.72, blue: 1.0)
+            )
+            if let year = active.releaseYear {
+              CinemaSpecBadge(text: String(year), tint: .white)
+            }
+            if let rating = active.voteAverage, rating > 0 {
+              CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: Color(red: 0.98, green: 0.78, blue: 0.32))
+            }
+          }
+
+          Text(active.title)
+            .font(.system(size: heroTitleSize, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(2)
+            .shadow(color: .black.opacity(0.5), radius: 10, y: 3)
+
+          if let overview = active.overview {
+            Text(overview)
+              .font(.system(size: 13.5))
+              .foregroundStyle(.white.opacity(0.84))
+              .lineLimit(2)
+              .frame(maxWidth: 580, alignment: .leading)
+          }
+        }
+        .id(active.id)
+        .transition(textTransition)
+      }
+      .animation(.smooth(duration: 0.36), value: active.id)
+      .allowsHitTesting(false)
+
+      HStack(spacing: 12) {
+        Button {
+          onSelectMedia(active.canonicalID)
+        } label: {
+          Label(L10n.t("Watch Now"), systemImage: "play.fill")
+        }
+        .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
+
+        Button {
+          onSelectMedia(active.canonicalID)
+        } label: {
+          Label(L10n.t("Details"), systemImage: "info.circle")
+        }
+        .buttonStyle(CinemaGlassButtonStyle(onBackdrop: true))
+
+        Spacer()
+
+        // 轮播切换指示器
+        if heroCandidates.count > 1 {
+          HStack(spacing: 6) {
+            ForEach(heroCandidates.indices, id: \.self) { idx in
+              Button {
+                withAnimation(.smooth(duration: 0.36)) {
+                  heroIndex = idx
+                }
+              } label: {
+                Capsule()
+                  .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.38))
+                  .frame(width: idx == heroIndex ? 20 : 6, height: 6)
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .animation(.spring(response: 0.32, dampingFraction: 0.78), value: heroIndex)
+        }
+      }
+      .padding(.top, 4)
+    }
+  }
+
+  private func heroImageSpec(for item: MediaSummary) -> (path: String?, size: CatalogImageSize) {
+    #if os(iOS)
+    if horizontalSizeClass == .compact {
+      if let poster = item.posterPath {
+        return (poster, .w780)
+      }
+      return (item.backdropPath, .w1280)
+    }
+    #endif
+    return (item.backdropPath ?? item.posterPath, .w1280)
+  }
+
+  private var immersiveTopScrim: LinearGradient {
+    LinearGradient(
+      stops: [
+        .init(color: .black.opacity(0.48), location: 0.0),
+        .init(color: .black.opacity(0.20), location: 0.16),
+        .init(color: .clear, location: 0.34),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+  }
+
+  private var immersiveBottomScrim: LinearGradient {
+    let bottomColor: Color = colorScheme == .dark ? TheaterTheme.canvasTop : .black.opacity(0.90)
+    return LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.34),
+        .init(color: .black.opacity(0.42), location: 0.60),
+        .init(color: .black.opacity(0.80), location: 0.84),
+        .init(color: bottomColor, location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
   }
 
   private var heroTitleSize: CGFloat {
     #if os(iOS)
-    26
+    28
     #else
-    36
+    40
     #endif
   }
 
-  private var heroPadding: CGFloat {
+  private var heroBottomPadding: CGFloat {
     #if os(iOS)
-    18
+    24
     #else
-    28
+    32
     #endif
   }
 

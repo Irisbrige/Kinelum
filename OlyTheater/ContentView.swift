@@ -321,7 +321,7 @@ private struct IOSRootTabView: View {
         showingSettings = true
       } label: {
         Image(systemName: "gearshape.fill")
-          .foregroundStyle(TheaterTheme.textPrimary.opacity(0.85))
+          .foregroundStyle(.primary)
       }
     }
   }

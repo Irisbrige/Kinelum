@@ -7,29 +7,30 @@ struct RelayImageView: View {
   let size: CatalogImageSize
   var contentMode: ContentMode = .fill
   var placeholderSymbol: String = "film"
+  var showsPlaceholderBackground: Bool = true
+  var alignment: Alignment = .center
 
   @State private var cgImage: CGImage?
   @State private var loadedKey: String?
 
   var body: some View {
     GeometryReader { proxy in
-      ZStack {
-        Rectangle()
-          .fill(TheaterTheme.surfacePlaceholder)
-
+      ZStack(alignment: alignment) {
         if let cgImage {
           Image(decorative: cgImage, scale: 1.0)
             .resizable()
             .aspectRatio(contentMode: contentMode)
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
             .clipped()
-        } else {
+        } else if showsPlaceholderBackground {
+          Rectangle()
+            .fill(TheaterTheme.surfacePlaceholder)
           Image(systemName: placeholderSymbol)
             .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.24))
             .foregroundStyle(.secondary.opacity(0.45))
         }
       }
-      .frame(width: proxy.size.width, height: proxy.size.height)
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
     }
     .task(id: "\(size.rawValue):\(path ?? "")") {
       guard let path, !path.isEmpty else {
