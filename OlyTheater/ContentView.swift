@@ -109,16 +109,15 @@ private struct MacGalleryRootView: View {
         }
       }
 
-      // 悬浮于最上层的 64pt 纤细画廊图标轨（支持流畅提示浮层跨界显示）
+      // 悬浮于最上层的 64pt 纤细画廊图标轨（顶部预留 macOS 三色窗口按钮区域，避免遮挡）
       floatingRail
-        .padding(.leading, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
+        .padding(.leading, 8)
+        .padding(.top, 28)
+        .padding(.bottom, 8)
         .zIndex(50)
     }
     .ignoresSafeArea(edges: .top)
     .background(MacGalleryWindowConfigurator())
-    .toolbar(.hidden, for: .windowToolbar)
     .tint(theaterAccent)
     .onChange(of: selection) {
       path = NavigationPath()
@@ -459,8 +458,12 @@ private struct MacGalleryWindowConfigurator: NSViewRepresentable {
       guard let window else { return }
       window.titleVisibility = .hidden
       window.titlebarAppearsTransparent = true
+      window.titlebarSeparatorStyle = .none
       window.styleMask.insert(.fullSizeContentView)
       window.backgroundColor = .clear
+      window.standardWindowButton(.closeButton)?.isHidden = false
+      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+      window.standardWindowButton(.zoomButton)?.isHidden = false
     }
   }
 }
