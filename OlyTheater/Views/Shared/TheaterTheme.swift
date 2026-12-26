@@ -7,21 +7,40 @@ import UIKit
 
 /// OlyTheater 统一视觉设计体系（macOS 采用「静谧画廊」Sculpted Minimal 雕塑感极简风格，自适应深浅色）
 enum TheaterTheme {
-  static func dynamicColor(
+  #if canImport(AppKit)
+  nonisolated static func makePlatformDynamicColor(
+    light: (r: Double, g: Double, b: Double, a: Double),
+    dark: (r: Double, g: Double, b: Double, a: Double)
+  ) -> NSColor {
+    NSColor(name: nil) { appearance in
+      let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+      let c = (match == .darkAqua) ? dark : light
+      return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
+    }
+  }
+  #elseif canImport(UIKit)
+  nonisolated static func makePlatformDynamicColor(
+    light: (r: Double, g: Double, b: Double, a: Double),
+    dark: (r: Double, g: Double, b: Double, a: Double)
+  ) -> UIColor {
+    UIColor { traits in
+      let c = (traits.userInterfaceStyle == .dark) ? dark : light
+      return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
+    }
+  }
+  #endif
+
+  /// 必须标记 nonisolated：SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor 下，
+  /// UIKit/AppKit/SwiftUI 渲染线程可能在非主线程调用 dynamicProvider 闭包，
+  /// 若继承 @MainActor 隔离会触发 `_dispatch_assert_queue_fail` 崩溃。
+  nonisolated static func dynamicColor(
     light: (r: Double, g: Double, b: Double, a: Double),
     dark: (r: Double, g: Double, b: Double, a: Double)
   ) -> Color {
     #if canImport(AppKit)
-    Color(nsColor: NSColor(name: nil) { appearance in
-      let match = appearance.bestMatch(from: [.darkAqua, .aqua])
-      let c = (match == .darkAqua) ? dark : light
-      return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-    })
+    Color(nsColor: makePlatformDynamicColor(light: light, dark: dark))
     #elseif canImport(UIKit)
-    Color(uiColor: UIColor { traits in
-      let c = (traits.userInterfaceStyle == .dark) ? dark : light
-      return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
-    })
+    Color(uiColor: makePlatformDynamicColor(light: light, dark: dark))
     #else
     Color(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a)
     #endif

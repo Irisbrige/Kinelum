@@ -1,5 +1,7 @@
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 import Foundation
 @testable import OlyTheater
@@ -87,6 +89,35 @@ struct AppearanceAndLocalizationTests {
     defaults.set(AppLanguage.french.rawValue, forKey: TheaterSettingsKey.appLanguage)
     #expect(L10n.currentLanguage(in: defaults) == .french)
     #expect(L10n.t("Appearance", defaults: defaults) == "Apparence")
+  }
+
+  @Test func dynamicThemeColorProviderCanRunOffMainActor() async throws {
+    let light = (r: 0.9, g: 0.9, b: 0.9, a: 1.0)
+    let dark = (r: 0.1, g: 0.1, b: 0.1, a: 1.0)
+
+    #if canImport(UIKit)
+    let color = TheaterTheme.makePlatformDynamicColor(light: light, dark: dark)
+    let isDarkMatch = await Task.detached {
+      var red: CGFloat = 0
+      color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        .getRed(&red, green: nil, blue: nil, alpha: nil)
+      return abs(red - 0.1) < 0.01
+    }.value
+    #expect(isDarkMatch)
+    #elseif canImport(AppKit)
+    let color = TheaterTheme.makePlatformDynamicColor(light: light, dark: dark)
+    let darkAppearance = try #require(NSAppearance(named: .darkAqua))
+    let isDarkMatch = await Task.detached {
+      var matched = false
+      darkAppearance.performAsCurrentDrawingAppearance {
+        var red: CGFloat = 0
+        color.usingColorSpace(.sRGB)?.getRed(&red, green: nil, blue: nil, alpha: nil)
+        matched = abs(red - 0.1) < 0.01
+      }
+      return matched
+    }.value
+    #expect(isDarkMatch)
+    #endif
   }
 
   @Test func accentPresetsAndCustomHexPaletteRoundTripProperly() throws {
