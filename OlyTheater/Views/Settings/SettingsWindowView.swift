@@ -1,3 +1,4 @@
+import OlyPlaybackModel
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
@@ -50,9 +51,8 @@ struct SettingsWindowView: View {
   @AppStorage(TheaterSettingsKey.customAccentHex) private var customAccentHex = TheaterSettingsDefaults.customAccentHex
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode = TheaterSettingsDefaults.autoPlayNextEpisode
-  @AppStorage(TheaterSettingsKey.subtitleFontSize) private var subtitleFontSizeRaw = TheaterSettingsDefaults.subtitleFontSize
-  @AppStorage(TheaterSettingsKey.subtitleBackgroundOpacity) private var subtitleBackgroundOpacity = TheaterSettingsDefaults.subtitleBackgroundOpacity
 
+  @State private var subtitleStore = SubtitleAppearanceStore.shared
   @State private var selectedCategory: SettingsCategory = .appearance
   @State private var relayHealthStatus: String?
   @State private var relayHealthOK = false
@@ -76,8 +76,22 @@ struct SettingsWindowView: View {
     ThemeAccentPreset.resolvedRGB(presetRaw: accentPresetRaw, customHex: customAccentHex)
   }
 
-  private var selectedSubtitleFontSize: SubtitleFontSizeOption {
-    SubtitleFontSizeOption(rawValue: subtitleFontSizeRaw) ?? .medium
+  private var subtitleTextColorBinding: Binding<Color> {
+    Binding(
+      get: { subtitleStore.configuration.textColor },
+      set: { newColor in
+        subtitleStore.configuration.textColorHex = AccentRGB.from(color: newColor).hexString
+      }
+    )
+  }
+
+  private var subtitleBackgroundColorBinding: Binding<Color> {
+    Binding(
+      get: { subtitleStore.configuration.backgroundColor },
+      set: { newColor in
+        subtitleStore.configuration.backgroundColorHex = AccentRGB.from(color: newColor).hexString
+      }
+    )
   }
 
   private var customColorBinding: Binding<Color> {
@@ -98,7 +112,7 @@ struct SettingsWindowView: View {
 
     #if os(macOS)
     macCalmSettingsWindow
-      .frame(width: 580, height: 470)
+      .frame(width: 600, height: 520)
     #else
     iosCategorizedSettings
     #endif
@@ -318,15 +332,82 @@ struct SettingsWindowView: View {
       }
       .gallerySculptedSurface(cornerRadius: 14)
 
+      macSubtitleAppearanceSection
+    }
+  }
+
+  private var macSubtitleAppearanceSection: some View {
+    VStack(spacing: 16) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Text(L10n.t("Subtitle Appearance"))
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(TheaterTheme.textPrimary)
+          Spacer()
+          if subtitleStore.configuration != .default {
+            Button(L10n.t("Reset")) {
+              withAnimation(.easeOut(duration: 0.16)) {
+                subtitleStore.resetToDefaults()
+              }
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          }
+        }
+        SubtitleAppearancePreviewCard(style: subtitleStore.configuration, height: 112)
+      }
+      .padding(16)
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      // 字体与文字样式
       VStack(spacing: 0) {
-        macSettingRow(title: L10n.t("Font Size")) {
-          HStack(spacing: 14) {
-            ForEach(SubtitleFontSizeOption.allCases) { option in
+        macSettingRow(title: L10n.t("Font Family")) {
+          Picker("", selection: $subtitleStore.configuration.fontFamily) {
+            ForEach(SubtitleFontFamily.availableCases) { family in
+              Text(family.displayName).tag(family)
+            }
+          }
+          .labelsHidden()
+          .frame(width: 170)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Font Size"),
+          subtitle: "\(Int(subtitleStore.configuration.fontSizePoints.rounded())) pt"
+        ) {
+          VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 12) {
+              ForEach(SubtitleFontSizeOption.allCases) { option in
+                GalleryTextTabButton(
+                  title: option.displayName,
+                  isActive: subtitleStore.matchingFontSizePreset == option
+                ) {
+                  subtitleStore.applyFontSizePreset(option)
+                }
+              }
+            }
+            Slider(
+              value: $subtitleStore.configuration.fontSizePoints,
+              in: SubtitleStyleConfiguration.fontSizeRange,
+              step: 1
+            )
+            .controlSize(.small)
+            .tint(theaterAccent)
+            .frame(width: 210)
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Font Weight")) {
+          HStack(spacing: 12) {
+            ForEach(SubtitleFontWeightOption.allCases) { weight in
               GalleryTextTabButton(
-                title: option.displayName,
-                isActive: selectedSubtitleFontSize == option
+                title: weight.displayName,
+                isActive: subtitleStore.configuration.fontWeight == weight
               ) {
-                subtitleFontSizeRaw = option.rawValue
+                subtitleStore.configuration.fontWeight = weight
               }
             }
           }
@@ -334,24 +415,265 @@ struct SettingsWindowView: View {
 
         GalleryHairline().padding(.horizontal, 18)
 
-        macSettingRow(title: L10n.t("Subtitle Backdrop")) {
-          HStack(spacing: 14) {
-            ForEach(
-              [
-                (L10n.t("None"), 0.0),
-                (L10n.t("Light"), 0.35),
-                (L10n.t("Standard"), 0.62),
-              ],
-              id: \.1
-            ) { label, opacity in
+        macSettingRow(title: L10n.t("Text Color")) {
+          HStack(spacing: 10) {
+            ForEach(SubtitleColorPreset.textPresets) { preset in
+              let isSelected = subtitleStore.configuration.textColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+              Button {
+                subtitleStore.configuration.textColorHex = preset.hex
+              } label: {
+                Circle()
+                  .fill(preset.color)
+                  .frame(width: 16, height: 16)
+                  .padding(2.5)
+                  .overlay(
+                    Circle()
+                      .strokeBorder(isSelected ? theaterAccent : TheaterTheme.borderStrong, lineWidth: isSelected ? 1.6 : 0.7)
+                  )
+              }
+              .buttonStyle(.plain)
+              .help(preset.displayName)
+            }
+            ColorPicker("", selection: subtitleTextColorBinding, supportsOpacity: false)
+              .labelsHidden()
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Text Opacity"),
+          subtitle: "\(Int((subtitleStore.configuration.textOpacity * 100).rounded()))%"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.textOpacity,
+            in: SubtitleStyleConfiguration.textOpacityRange,
+            step: 0.05
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Edge Style")) {
+          HStack(spacing: 12) {
+            ForEach(SubtitleEdgeStyle.allCases) { edge in
               GalleryTextTabButton(
-                title: label,
-                isActive: abs(subtitleBackgroundOpacity - opacity) < 0.05
+                title: edge.displayName,
+                isActive: subtitleStore.configuration.edgeStyle == edge
               ) {
-                subtitleBackgroundOpacity = opacity
+                subtitleStore.configuration.edgeStyle = edge
               }
             }
           }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      // 背景
+      VStack(spacing: 0) {
+        macSettingRow(title: L10n.t("Background Color")) {
+          HStack(spacing: 10) {
+            ForEach(SubtitleColorPreset.backgroundPresets) { preset in
+              let isSelected = subtitleStore.configuration.backgroundColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+              Button {
+                subtitleStore.configuration.backgroundColorHex = preset.hex
+              } label: {
+                Circle()
+                  .fill(preset.color)
+                  .frame(width: 16, height: 16)
+                  .padding(2.5)
+                  .overlay(
+                    Circle()
+                      .strokeBorder(isSelected ? theaterAccent : TheaterTheme.borderStrong, lineWidth: isSelected ? 1.6 : 0.7)
+                  )
+              }
+              .buttonStyle(.plain)
+              .help(preset.displayName)
+            }
+            ColorPicker("", selection: subtitleBackgroundColorBinding, supportsOpacity: false)
+              .labelsHidden()
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Subtitle Backdrop"),
+          subtitle: "\(Int((subtitleStore.configuration.backgroundOpacity * 100).rounded()))%"
+        ) {
+          VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 12) {
+              ForEach(
+                [
+                  (L10n.t("None"), 0.0),
+                  (L10n.t("Light"), 0.35),
+                  (L10n.t("Standard"), 0.62),
+                  (L10n.t("Solid"), 0.88),
+                ],
+                id: \.1
+              ) { label, opacity in
+                GalleryTextTabButton(
+                  title: label,
+                  isActive: abs(subtitleStore.configuration.backgroundOpacity - opacity) < 0.03
+                ) {
+                  subtitleStore.configuration.backgroundOpacity = opacity
+                }
+              }
+            }
+            Slider(
+              value: $subtitleStore.configuration.backgroundOpacity,
+              in: SubtitleStyleConfiguration.backgroundOpacityRange,
+              step: 0.02
+            )
+            .controlSize(.small)
+            .tint(theaterAccent)
+            .frame(width: 210)
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Corner Radius"),
+          subtitle: "\(Int(subtitleStore.configuration.backgroundCornerRadius.rounded())) pt"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.backgroundCornerRadius,
+            in: SubtitleStyleConfiguration.cornerRadiusRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Horizontal Padding"),
+          subtitle: "\(Int(subtitleStore.configuration.paddingHorizontal.rounded())) pt"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.paddingHorizontal,
+            in: SubtitleStyleConfiguration.paddingHorizontalRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Vertical Padding"),
+          subtitle: "\(Int(subtitleStore.configuration.paddingVertical.rounded())) pt"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.paddingVertical,
+            in: SubtitleStyleConfiguration.paddingVerticalRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
+
+      // 间距与位置
+      VStack(spacing: 0) {
+        macSettingRow(
+          title: L10n.t("Letter Spacing"),
+          subtitle: String(format: "%.1f pt", subtitleStore.configuration.letterSpacing)
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.letterSpacing,
+            in: SubtitleStyleConfiguration.letterSpacingRange,
+            step: 0.5
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Line Spacing"),
+          subtitle: "\(Int(subtitleStore.configuration.lineSpacing.rounded())) pt"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.lineSpacing,
+            in: SubtitleStyleConfiguration.lineSpacingRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Cue Spacing"),
+          subtitle: "\(Int(subtitleStore.configuration.cueSpacing.rounded())) pt"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.cueSpacing,
+            in: SubtitleStyleConfiguration.cueSpacingRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Bottom Offset"),
+          subtitle: "\(Int(subtitleStore.configuration.bottomOffsetPercent.rounded()))%"
+        ) {
+          Slider(
+            value: $subtitleStore.configuration.bottomOffsetPercent,
+            in: SubtitleStyleConfiguration.bottomOffsetPercentRange,
+            step: 1
+          )
+          .controlSize(.small)
+          .tint(theaterAccent)
+          .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Alignment")) {
+          HStack(spacing: 12) {
+            ForEach(SubtitleHorizontalAlignment.allCases) { alignment in
+              GalleryTextTabButton(
+                title: alignment.displayName,
+                isActive: subtitleStore.configuration.horizontalAlignment == alignment
+              ) {
+                subtitleStore.configuration.horizontalAlignment = alignment
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Override Embedded Styles"),
+          subtitle: L10n.t("Apply custom style to formatted ASS/SSA subtitles in MPV.")
+        ) {
+          Toggle("", isOn: $subtitleStore.configuration.overrideEmbeddedStyles)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theaterAccent)
         }
       }
       .gallerySculptedSurface(cornerRadius: 14)
@@ -728,11 +1050,33 @@ struct SettingsWindowView: View {
         subtitle: L10n.t("Customize text size and backdrop contrast for overlay subtitles.")
       ) {
         VStack(alignment: .leading, spacing: 14) {
+          SubtitleAppearancePreviewCard(style: subtitleStore.configuration, height: 100)
+
+          HStack {
+            Text(L10n.t("Font Family"))
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            Picker("", selection: $subtitleStore.configuration.fontFamily) {
+              ForEach(SubtitleFontFamily.availableCases) { family in
+                Text(family.displayName).tag(family)
+              }
+            }
+            .labelsHidden()
+          }
+
+          iosSliderRow(
+            title: L10n.t("Font Size"),
+            valueText: "\(Int(subtitleStore.configuration.fontSizePoints.rounded())) pt",
+            value: $subtitleStore.configuration.fontSizePoints,
+            range: SubtitleStyleConfiguration.fontSizeRange,
+            step: 1
+          )
+
           HStack(spacing: 8) {
             ForEach(SubtitleFontSizeOption.allCases) { option in
-              let active = selectedSubtitleFontSize == option
+              let active = subtitleStore.matchingFontSizePreset == option
               Button {
-                subtitleFontSizeRaw = option.rawValue
+                subtitleStore.applyFontSizePreset(option)
               } label: {
                 Text(option.displayName)
                   .font(.caption.weight(.semibold))
@@ -744,8 +1088,224 @@ struct SettingsWindowView: View {
               .buttonStyle(.plain)
             }
           }
+
+          HStack(spacing: 8) {
+            ForEach(SubtitleFontWeightOption.allCases) { weight in
+              let active = subtitleStore.configuration.fontWeight == weight
+              Button {
+                subtitleStore.configuration.fontWeight = weight
+              } label: {
+                Text(weight.displayName)
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 6)
+                  .background(Capsule().fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+
+          HStack {
+            Text(L10n.t("Text Color"))
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            HStack(spacing: 8) {
+              ForEach(SubtitleColorPreset.textPresets) { preset in
+                let isSelected = subtitleStore.configuration.textColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                Button {
+                  subtitleStore.configuration.textColorHex = preset.hex
+                } label: {
+                  Circle()
+                    .fill(preset.color)
+                    .frame(width: 22, height: 22)
+                    .overlay(Circle().strokeBorder(isSelected ? theaterAccent : TheaterTheme.borderStrong, lineWidth: isSelected ? 2 : 0.8))
+                }
+                .buttonStyle(.plain)
+              }
+              ColorPicker("", selection: subtitleTextColorBinding, supportsOpacity: false)
+                .labelsHidden()
+            }
+          }
+
+          iosSliderRow(
+            title: L10n.t("Text Opacity"),
+            valueText: "\(Int((subtitleStore.configuration.textOpacity * 100).rounded()))%",
+            value: $subtitleStore.configuration.textOpacity,
+            range: SubtitleStyleConfiguration.textOpacityRange,
+            step: 0.05
+          )
+
+          HStack {
+            Text(L10n.t("Edge Style"))
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            HStack(spacing: 6) {
+              ForEach(SubtitleEdgeStyle.allCases) { edge in
+                let active = subtitleStore.configuration.edgeStyle == edge
+                Button {
+                  subtitleStore.configuration.edgeStyle = edge
+                } label: {
+                  Text(edge.displayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder))
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+
+          Divider()
+
+          HStack {
+            Text(L10n.t("Background Color"))
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            HStack(spacing: 8) {
+              ForEach(SubtitleColorPreset.backgroundPresets) { preset in
+                let isSelected = subtitleStore.configuration.backgroundColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                Button {
+                  subtitleStore.configuration.backgroundColorHex = preset.hex
+                } label: {
+                  Circle()
+                    .fill(preset.color)
+                    .frame(width: 22, height: 22)
+                    .overlay(Circle().strokeBorder(isSelected ? theaterAccent : TheaterTheme.borderStrong, lineWidth: isSelected ? 2 : 0.8))
+                }
+                .buttonStyle(.plain)
+              }
+              ColorPicker("", selection: subtitleBackgroundColorBinding, supportsOpacity: false)
+                .labelsHidden()
+            }
+          }
+
+          iosSliderRow(
+            title: L10n.t("Backdrop Opacity"),
+            valueText: "\(Int((subtitleStore.configuration.backgroundOpacity * 100).rounded()))%",
+            value: $subtitleStore.configuration.backgroundOpacity,
+            range: SubtitleStyleConfiguration.backgroundOpacityRange,
+            step: 0.02
+          )
+
+          iosSliderRow(
+            title: L10n.t("Corner Radius"),
+            valueText: "\(Int(subtitleStore.configuration.backgroundCornerRadius.rounded())) pt",
+            value: $subtitleStore.configuration.backgroundCornerRadius,
+            range: SubtitleStyleConfiguration.cornerRadiusRange,
+            step: 1
+          )
+
+          iosSliderRow(
+            title: L10n.t("Horizontal Padding"),
+            valueText: "\(Int(subtitleStore.configuration.paddingHorizontal.rounded())) pt",
+            value: $subtitleStore.configuration.paddingHorizontal,
+            range: SubtitleStyleConfiguration.paddingHorizontalRange,
+            step: 1
+          )
+
+          iosSliderRow(
+            title: L10n.t("Vertical Padding"),
+            valueText: "\(Int(subtitleStore.configuration.paddingVertical.rounded())) pt",
+            value: $subtitleStore.configuration.paddingVertical,
+            range: SubtitleStyleConfiguration.paddingVerticalRange,
+            step: 1
+          )
+
+          Divider()
+
+          iosSliderRow(
+            title: L10n.t("Letter Spacing"),
+            valueText: String(format: "%.1f pt", subtitleStore.configuration.letterSpacing),
+            value: $subtitleStore.configuration.letterSpacing,
+            range: SubtitleStyleConfiguration.letterSpacingRange,
+            step: 0.5
+          )
+
+          iosSliderRow(
+            title: L10n.t("Line Spacing"),
+            valueText: "\(Int(subtitleStore.configuration.lineSpacing.rounded())) pt",
+            value: $subtitleStore.configuration.lineSpacing,
+            range: SubtitleStyleConfiguration.lineSpacingRange,
+            step: 1
+          )
+
+          iosSliderRow(
+            title: L10n.t("Cue Spacing"),
+            valueText: "\(Int(subtitleStore.configuration.cueSpacing.rounded())) pt",
+            value: $subtitleStore.configuration.cueSpacing,
+            range: SubtitleStyleConfiguration.cueSpacingRange,
+            step: 1
+          )
+
+          iosSliderRow(
+            title: L10n.t("Bottom Offset"),
+            valueText: "\(Int(subtitleStore.configuration.bottomOffsetPercent.rounded()))%",
+            value: $subtitleStore.configuration.bottomOffsetPercent,
+            range: SubtitleStyleConfiguration.bottomOffsetPercentRange,
+            step: 1
+          )
+
+          HStack {
+            Text(L10n.t("Alignment"))
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            HStack(spacing: 6) {
+              ForEach(SubtitleHorizontalAlignment.allCases) { alignment in
+                let active = subtitleStore.configuration.horizontalAlignment == alignment
+                Button {
+                  subtitleStore.configuration.horizontalAlignment = alignment
+                } label: {
+                  Image(systemName: alignment.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                    .frame(width: 32, height: 28)
+                    .background(
+                      RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder)
+                    )
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+
+          Toggle(L10n.t("Override Embedded Styles"), isOn: $subtitleStore.configuration.overrideEmbeddedStyles)
+            .tint(theaterAccent)
+
+          if subtitleStore.configuration != .default {
+            Button(L10n.t("Reset")) {
+              withAnimation(.easeOut(duration: 0.16)) {
+                subtitleStore.resetToDefaults()
+              }
+            }
+            .buttonStyle(CinemaGlassButtonStyle(compact: true))
+          }
         }
       }
+    }
+  }
+
+  private func iosSliderRow(
+    title: String,
+    valueText: String,
+    value: Binding<Double>,
+    range: ClosedRange<Double>,
+    step: Double
+  ) -> some View {
+    VStack(spacing: 4) {
+      HStack {
+        Text(title)
+          .font(.subheadline.weight(.medium))
+        Spacer()
+        Text(valueText)
+          .font(.caption.weight(.semibold).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textSecondary)
+      }
+      Slider(value: value, in: range, step: step)
+        .tint(theaterAccent)
     }
   }
 

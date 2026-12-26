@@ -86,11 +86,14 @@ final class TheaterPlaybackSession {
   var selectedAudioTrackID: String?
   var embeddedSubtitleTracks: [MediaTrack] = []
   var selectedEmbeddedSubtitleTrackID: String?
+  var selectedSecondaryEmbeddedSubtitleTrackID: String?
   var externalSubtitles: [ExternalSubtitleOption] = []
   var selectedExternalSubtitleID: String?
+  var selectedSecondaryExternalSubtitleID: String?
   var isSubtitleVisible: Bool = true
   var subtitleOffsetSeconds: TimeInterval = 0
   var activeSubtitleCues: [SubtitleCue] = []
+  var activeSecondarySubtitleCues: [SubtitleCue] = []
   var isChromeVisible: Bool = true
   var isSwitchingSource: Bool = false
   var osdMessage: TheaterOSDMessage?
@@ -103,6 +106,8 @@ final class TheaterPlaybackSession {
   private var isHoveringControls: Bool = false
   private var isInteractingWithControls: Bool = false
   private var isEpisodeSidebarOpen: Bool = false
+  private var isSubtitleSettingsOpen: Bool = false
+  private var isSubtitleMenuOpen: Bool = false
 
   var availableSeasons: [SeasonSummary] {
     launchRequest.media.seasons
@@ -146,11 +151,57 @@ final class TheaterPlaybackSession {
   }
 
   var isExternalSubtitleSelected: Bool {
-    isSubtitleVisible && selectedExternalSubtitleID != nil
+    isSubtitleVisible && (selectedExternalSubtitleID != nil || selectedSecondaryExternalSubtitleID != nil)
+  }
+
+  var hasAnyActiveSecondarySubtitle: Bool {
+    isSubtitleVisible && (selectedSecondaryEmbeddedSubtitleTrackID != nil || selectedSecondaryExternalSubtitleID != nil)
   }
 
   var hasAnyActiveSubtitle: Bool {
-    isSubtitleVisible && (selectedEmbeddedSubtitleTrackID != nil || selectedExternalSubtitleID != nil)
+    isSubtitleVisible && (
+      selectedEmbeddedSubtitleTrackID != nil
+        || selectedExternalSubtitleID != nil
+        || selectedSecondaryEmbeddedSubtitleTrackID != nil
+        || selectedSecondaryExternalSubtitleID != nil
+    )
+  }
+
+  var canSelectSecondaryEmbeddedSubtitle: Bool {
+    engine.supportsSecondaryEmbeddedSubtitleTrack
+  }
+
+  var availableSecondaryEmbeddedTracks: [MediaTrack] {
+    embeddedSubtitleTracks.filter { $0.id != selectedEmbeddedSubtitleTrackID }
+  }
+
+  var availableSecondaryServerSubtitles: [ExternalSubtitleOption] {
+    serverSubtitles.filter { $0.id != selectedExternalSubtitleID }
+  }
+
+  var availableSecondaryLocalSubtitles: [ExternalSubtitleOption] {
+    localSubtitles.filter { $0.id != selectedExternalSubtitleID }
+  }
+
+  var hasSelectableSecondarySubtitles: Bool {
+    hasAnyActiveSecondarySubtitle
+      || (canSelectSecondaryEmbeddedSubtitle && !availableSecondaryEmbeddedTracks.isEmpty)
+      || !availableSecondaryServerSubtitles.isEmpty
+      || !availableSecondaryLocalSubtitles.isEmpty
+  }
+
+  var secondarySubtitleDisplayName: String? {
+    if let id = selectedSecondaryEmbeddedSubtitleTrackID,
+       let track = embeddedSubtitleTracks.first(where: { $0.id == id })
+    {
+      return track.title
+    }
+    if let id = selectedSecondaryExternalSubtitleID,
+       let option = externalSubtitles.first(where: { $0.id == id })
+    {
+      return option.title
+    }
+    return nil
   }
 
   /// 当前播放时间位于片头区间时，返回可一键跳转的片头结束时间点
@@ -169,8 +220,11 @@ final class TheaterPlaybackSession {
   private var subtitleTimelines: [String: SubtitleTimeline] = [:]
   private var importedLocalSubtitles: [ExternalSubtitleOption] = []
   private var directEmbeddedSubtitleCues: [SubtitleCue] = []
+  private var directSecondaryEmbeddedSubtitleCues: [SubtitleCue] = []
   private var lastSelectedEmbeddedSubtitleID: String?
   private var lastSelectedExternalSubtitleID: String?
+  private var lastSelectedSecondaryEmbeddedSubtitleID: String?
+  private var lastSelectedSecondaryExternalSubtitleID: String?
   private var loadedSeasonsByNumber: [Int: [EpisodeDetail]] = [:]
   private var resolvedCrossSeasonNextEpisode: EpisodeDetail?
   private var didProbeCrossSeasonNext: Bool = false
@@ -202,6 +256,7 @@ final class TheaterPlaybackSession {
       self.loadedSeasonsByNumber[s] = launchRequest.seasonEpisodes
     }
     bindEngineCallbacks()
+    self.engine.applySubtitleStyle(SubtitleAppearanceStore.shared.configuration.engineStyle)
   }
 
   func start() async {
@@ -296,6 +351,12 @@ final class TheaterPlaybackSession {
     activeStream = targetStream
     importedLocalSubtitles.removeAll()
     subtitleTimelines.removeAll()
+    selectedSecondaryEmbeddedSubtitleTrackID = nil
+    selectedSecondaryExternalSubtitleID = nil
+    directSecondaryEmbeddedSubtitleCues = []
+    activeSecondarySubtitleCues = []
+    lastSelectedSecondaryEmbeddedSubtitleID = nil
+    lastSelectedSecondaryExternalSubtitleID = nil
     lastPersistedTime = -100
 
     let saved = try? container.store.progress(
@@ -578,6 +639,9 @@ final class TheaterPlaybackSession {
     selectedExternalSubtitleID = nil
     directEmbeddedSubtitleCues = []
     activeSubtitleCues = []
+    if let id, selectedSecondaryEmbeddedSubtitleTrackID == id {
+      disableSecondarySubtitles()
+    }
     engine.selectEmbeddedSubtitleTrack(id: id)
     selectedEmbeddedSubtitleTrackID = engine.selectedEmbeddedSubtitleTrackID
     if let selected = selectedEmbeddedSubtitleTrackID {
@@ -589,9 +653,11 @@ final class TheaterPlaybackSession {
       {
         saveTrackPreference(subtitleLanguage: langKey, subtitlesDisabled: false)
       }
-    } else if persistPreference {
+    } else if persistPreference && !hasAnyActiveSecondarySubtitle {
       saveTrackPreference(subtitlesDisabled: true)
     }
+    syncOverlayBridgePreference()
+    updateSubtitleCues(at: currentTime)
   }
 
   func selectExternalSubtitle(_ option: ExternalSubtitleOption?, persistPreference: Bool = true) async {
@@ -599,10 +665,13 @@ final class TheaterPlaybackSession {
       selectedExternalSubtitleID = nil
       directEmbeddedSubtitleCues = []
       activeSubtitleCues = []
-      if persistPreference && selectedEmbeddedSubtitleTrackID == nil {
+      if persistPreference && selectedEmbeddedSubtitleTrackID == nil && !hasAnyActiveSecondarySubtitle {
         saveTrackPreference(subtitlesDisabled: true)
       }
       return
+    }
+    if selectedSecondaryExternalSubtitleID == option.id {
+      disableSecondarySubtitles()
     }
     engine.selectEmbeddedSubtitleTrack(id: nil)
     selectedEmbeddedSubtitleTrackID = nil
@@ -615,6 +684,7 @@ final class TheaterPlaybackSession {
     if subtitleTimelines[option.id] == nil {
       await downloadAndParseSubtitle(option)
     }
+    syncOverlayBridgePreference()
     updateSubtitleCues(at: currentTime)
 
     if persistPreference,
@@ -624,18 +694,103 @@ final class TheaterPlaybackSession {
     }
   }
 
+  func selectSecondaryEmbeddedSubtitle(id: String?, persistPreference: Bool = true) {
+    guard let id else {
+      disableSecondarySubtitles(persistPreference: persistPreference)
+      return
+    }
+    guard id != selectedEmbeddedSubtitleTrackID else { return }
+    guard engine.supportsSecondaryEmbeddedSubtitleTrack else {
+      showOSD(systemImage: "captions.bubble", text: L10n.t("Secondary embedded subtitle requires MPV"))
+      return
+    }
+    selectedSecondaryExternalSubtitleID = nil
+    directSecondaryEmbeddedSubtitleCues = []
+    activeSecondarySubtitleCues = []
+    engine.selectSecondaryEmbeddedSubtitleTrack(id: id)
+    // 若底层正在从 AVFoundation/DirectSampleBuffer 无缝切换至 MPV，暂存目标 ID，待 `.ready`/`.playing` 时重新同步轨道列表
+    selectedSecondaryEmbeddedSubtitleTrackID = engine.secondaryEmbeddedSubtitleTrackID ?? id
+    if let selected = selectedSecondaryEmbeddedSubtitleTrackID {
+      isSubtitleVisible = true
+      lastSelectedSecondaryEmbeddedSubtitleID = selected
+      lastSelectedSecondaryExternalSubtitleID = nil
+      if persistPreference,
+         let track = embeddedSubtitleTracks.first(where: { $0.id == selected }),
+         let langKey = ExternalSubtitleParser.canonicalLanguageKey(code: track.languageCode, title: track.title)
+      {
+        saveTrackPreference(secondarySubtitleLanguage: langKey, subtitlesDisabled: false)
+      }
+    }
+    syncOverlayBridgePreference()
+    updateSubtitleCues(at: currentTime)
+    notifyUserActivity()
+  }
+
+  func selectSecondaryExternalSubtitle(_ option: ExternalSubtitleOption?, persistPreference: Bool = true) async {
+    guard let option else {
+      disableSecondarySubtitles(persistPreference: persistPreference)
+      return
+    }
+    guard option.id != selectedExternalSubtitleID else { return }
+    engine.selectSecondaryEmbeddedSubtitleTrack(id: nil)
+    selectedSecondaryEmbeddedSubtitleTrackID = nil
+    directSecondaryEmbeddedSubtitleCues = []
+    selectedSecondaryExternalSubtitleID = option.id
+    isSubtitleVisible = true
+    lastSelectedSecondaryExternalSubtitleID = option.id
+    lastSelectedSecondaryEmbeddedSubtitleID = nil
+
+    if subtitleTimelines[option.id] == nil {
+      await downloadAndParseSubtitle(option)
+    }
+    if persistPreference,
+       let langKey = ExternalSubtitleParser.canonicalLanguageKey(code: option.languageCode, title: option.title)
+    {
+      saveTrackPreference(secondarySubtitleLanguage: langKey, subtitlesDisabled: false)
+    }
+    syncOverlayBridgePreference()
+    updateSubtitleCues(at: currentTime)
+    notifyUserActivity()
+  }
+
+  func disableSecondarySubtitles(persistPreference: Bool = true) {
+    engine.selectSecondaryEmbeddedSubtitleTrack(id: nil)
+    selectedSecondaryEmbeddedSubtitleTrackID = nil
+    selectedSecondaryExternalSubtitleID = nil
+    directSecondaryEmbeddedSubtitleCues = []
+    activeSecondarySubtitleCues = []
+    lastSelectedSecondaryEmbeddedSubtitleID = nil
+    lastSelectedSecondaryExternalSubtitleID = nil
+    if persistPreference {
+      saveTrackPreference(secondarySubtitleLanguage: .some(nil))
+    }
+    syncOverlayBridgePreference()
+    notifyUserActivity()
+  }
+
   func disableSubtitles(persistPreference: Bool = true) {
     if let id = selectedEmbeddedSubtitleTrackID {
       lastSelectedEmbeddedSubtitleID = id
     } else if let id = selectedExternalSubtitleID {
       lastSelectedExternalSubtitleID = id
     }
+    if let id = selectedSecondaryEmbeddedSubtitleTrackID {
+      lastSelectedSecondaryEmbeddedSubtitleID = id
+    } else if let id = selectedSecondaryExternalSubtitleID {
+      lastSelectedSecondaryExternalSubtitleID = id
+    }
     isSubtitleVisible = false
     engine.selectEmbeddedSubtitleTrack(id: nil)
+    engine.selectSecondaryEmbeddedSubtitleTrack(id: nil)
     selectedEmbeddedSubtitleTrackID = nil
     selectedExternalSubtitleID = nil
+    selectedSecondaryEmbeddedSubtitleTrackID = nil
+    selectedSecondaryExternalSubtitleID = nil
     directEmbeddedSubtitleCues = []
+    directSecondaryEmbeddedSubtitleCues = []
     activeSubtitleCues = []
+    activeSecondarySubtitleCues = []
+    syncOverlayBridgePreference()
     if persistPreference {
       saveTrackPreference(subtitlesDisabled: true)
     }
@@ -649,18 +804,37 @@ final class TheaterPlaybackSession {
       return
     }
 
+    var restoredPrimary = false
+    var primaryTitle: String?
     if let lastExt = lastSelectedExternalSubtitleID,
        let match = externalSubtitles.first(where: { $0.id == lastExt })
     {
+      restoredPrimary = true
+      primaryTitle = match.title
       Task { await selectExternalSubtitle(match, persistPreference: true) }
-      showOSD(systemImage: "captions.bubble.fill", text: match.title)
-      return
-    }
-    if let lastEmb = lastSelectedEmbeddedSubtitleID,
-       let match = embeddedSubtitleTracks.first(where: { $0.id == lastEmb })
+    } else if let lastEmb = lastSelectedEmbeddedSubtitleID,
+              let match = embeddedSubtitleTracks.first(where: { $0.id == lastEmb })
     {
+      restoredPrimary = true
+      primaryTitle = match.title
       selectEmbeddedSubtitle(id: match.id, persistPreference: true)
-      showOSD(systemImage: "captions.bubble.fill", text: match.title)
+    }
+
+    if let lastSecExt = lastSelectedSecondaryExternalSubtitleID,
+       let match = externalSubtitles.first(where: { $0.id == lastSecExt })
+    {
+      Task { await selectSecondaryExternalSubtitle(match) }
+      if primaryTitle == nil { primaryTitle = match.title }
+    } else if let lastSecEmb = lastSelectedSecondaryEmbeddedSubtitleID,
+              let match = embeddedSubtitleTracks.first(where: { $0.id == lastSecEmb }),
+              engine.supportsSecondaryEmbeddedSubtitleTrack
+    {
+      selectSecondaryEmbeddedSubtitle(id: match.id)
+      if primaryTitle == nil { primaryTitle = match.title }
+    }
+
+    if let title = primaryTitle, restoredPrimary || hasAnyActiveSecondarySubtitle {
+      showOSD(systemImage: "captions.bubble.fill", text: title)
       return
     }
     if let firstExt = externalSubtitles.first {
@@ -760,9 +934,34 @@ final class TheaterPlaybackSession {
     scheduleChromeAutoHide(after: 2.0)
   }
 
+  func applySubtitleStyle(_ style: SubtitleStyle) {
+    engine.applySubtitleStyle(style)
+  }
+
+  func setSubtitleSettingsOpen(_ open: Bool) {
+    isSubtitleSettingsOpen = open
+    if open {
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.6 : 0.22)
+    }
+  }
+
+  func setSubtitleMenuOpen(_ open: Bool) {
+    isSubtitleMenuOpen = open
+    if open {
+      isChromeVisible = true
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.6 : 0.22)
+    }
+  }
+
   /// iOS 单击画面时切换控制层显隐：播放中已显示则立即收起，否则唤出并开启自动隐藏
   func toggleChromeVisibility() {
-    if state == .playing, isChromeVisible, !isInteractingWithControls, !isEpisodeSidebarOpen {
+    if state == .playing, isChromeVisible, !isInteractingWithControls, !isEpisodeSidebarOpen, !isSubtitleSettingsOpen, !isSubtitleMenuOpen {
       chromeHideTask?.cancel()
       chromeHideTask = nil
       isChromeVisible = false
@@ -819,7 +1018,9 @@ final class TheaterPlaybackSession {
     guard state == .playing,
           !isHoveringControls,
           !isInteractingWithControls,
-          !isEpisodeSidebarOpen
+          !isEpisodeSidebarOpen,
+          !isSubtitleSettingsOpen,
+          !isSubtitleMenuOpen
     else { return }
     chromeHideTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(Int((delay * 1000).rounded())))
@@ -828,7 +1029,9 @@ final class TheaterPlaybackSession {
             self.state == .playing,
             !self.isHoveringControls,
             !self.isInteractingWithControls,
-            !self.isEpisodeSidebarOpen
+            !self.isEpisodeSidebarOpen,
+            !self.isSubtitleSettingsOpen,
+            !self.isSubtitleMenuOpen
       else { return }
       self.isChromeVisible = false
     }
@@ -970,6 +1173,7 @@ final class TheaterPlaybackSession {
         initialRotation: rotation,
         startTime: startTime
       )
+      engine.applySubtitleStyle(SubtitleAppearanceStore.shared.configuration.engineStyle)
       metadata = loadedMeta
       decodingInfo = engine.decodingInfo
       isPictureInPictureSupported = engine.isPictureInPictureSupported
@@ -1071,17 +1275,49 @@ final class TheaterPlaybackSession {
         selectEmbeddedSubtitle(id: bestEmb.track.id, persistPreference: false)
       }
     }
+
+    if let preferredSecondarySub = entry.preferredSecondarySubtitleLanguage, !preferredSecondarySub.isEmpty {
+      var bestExtSec: (option: ExternalSubtitleOption, score: Int)?
+      for option in externalSubtitles where option.id != selectedExternalSubtitleID {
+        guard let key = ExternalSubtitleParser.canonicalLanguageKey(code: option.languageCode, title: option.title) else {
+          continue
+        }
+        let score = ExternalSubtitleParser.languageMatches(preferred: preferredSecondarySub, candidate: key)
+        if score > (bestExtSec?.score ?? 0) {
+          bestExtSec = (option, score)
+        }
+      }
+
+      var bestEmbSec: (track: MediaTrack, score: Int)?
+      for track in embeddedSubtitleTracks where track.id != selectedEmbeddedSubtitleTrackID {
+        guard let key = ExternalSubtitleParser.canonicalLanguageKey(code: track.languageCode, title: track.title) else {
+          continue
+        }
+        let score = ExternalSubtitleParser.languageMatches(preferred: preferredSecondarySub, candidate: key)
+        if score > (bestEmbSec?.score ?? 0) {
+          bestEmbSec = (track, score)
+        }
+      }
+
+      if let extSec = bestExtSec, extSec.score >= (bestEmbSec?.score ?? 0) {
+        await selectSecondaryExternalSubtitle(extSec.option, persistPreference: false)
+      } else if let embSec = bestEmbSec {
+        selectSecondaryEmbeddedSubtitle(id: embSec.track.id, persistPreference: false)
+      }
+    }
   }
 
   private func saveTrackPreference(
     audioLanguage: String?? = nil,
     subtitleLanguage: String?? = nil,
+    secondarySubtitleLanguage: String?? = nil,
     subtitlesDisabled: Bool? = nil
   ) {
     guard launchRequest.isCatalogBacked else { return }
     _ = try? container.store.setTrackPreferences(
       audioLanguage: audioLanguage,
       subtitleLanguage: subtitleLanguage,
+      secondarySubtitleLanguage: secondarySubtitleLanguage,
       subtitlesDisabled: subtitlesDisabled,
       for: launchRequest.media.canonicalID,
       titleSnapshot: launchRequest.media.title,
@@ -1113,11 +1349,13 @@ final class TheaterPlaybackSession {
         self.decodingInfo = self.engine.decodingInfo
         self.isPictureInPictureSupported = self.engine.isPictureInPictureSupported
         self.isPictureInPictureActive = self.engine.isPictureInPictureActive
+        self.syncTracksFromEngineIfNeeded()
       case .playing:
         self.errorMessage = nil
         self.decodingInfo = self.engine.decodingInfo
         self.isPictureInPictureSupported = self.engine.isPictureInPictureSupported
         self.isPictureInPictureActive = self.engine.isPictureInPictureActive
+        self.syncTracksFromEngineIfNeeded()
         self.scheduleChromeAutoHide(after: self.isPointerInsideWindow ? 2.0 : 0.22)
       case .idle, .paused, .ended:
         self.chromeHideTask?.cancel()
@@ -1162,12 +1400,58 @@ final class TheaterPlaybackSession {
         self.activeSubtitleCues = cues
       }
     }
+    engine.onSecondaryEmbeddedSubtitleCuesUpdate = { [weak self] cues in
+      guard let self else { return }
+      self.directSecondaryEmbeddedSubtitleCues = cues
+      if self.isSubtitleVisible, self.selectedSecondaryExternalSubtitleID == nil {
+        self.activeSecondarySubtitleCues = cues
+      }
+    }
     engine.onEnded = { [weak self] in
       guard let self else { return }
       self.persistProgress(force: true)
       Task { await self.reportRemoteProgress(event: .stopped, isPaused: true) }
       self.triggerUpNextIfEligible(countdownSeconds: 5)
     }
+  }
+
+  private func syncTracksFromEngineIfNeeded() {
+    guard state == .ready || state == .playing else { return }
+    if !engine.embeddedSubtitleTracks.isEmpty {
+      if embeddedSubtitleTracks != engine.embeddedSubtitleTracks {
+        embeddedSubtitleTracks = engine.embeddedSubtitleTracks
+      }
+      if selectedExternalSubtitleID == nil,
+         selectedEmbeddedSubtitleTrackID != engine.selectedEmbeddedSubtitleTrackID
+      {
+        selectedEmbeddedSubtitleTrackID = engine.selectedEmbeddedSubtitleTrackID
+      }
+      if selectedSecondaryExternalSubtitleID == nil,
+         selectedSecondaryEmbeddedSubtitleTrackID != engine.secondaryEmbeddedSubtitleTrackID
+      {
+        selectedSecondaryEmbeddedSubtitleTrackID = engine.secondaryEmbeddedSubtitleTrackID
+      }
+    }
+    if !engine.audioTracks.isEmpty {
+      if audioTracks != engine.audioTracks {
+        audioTracks = engine.audioTracks
+      }
+      if selectedAudioTrackID != engine.selectedAudioTrackID {
+        selectedAudioTrackID = engine.selectedAudioTrackID
+      }
+    }
+    syncOverlayBridgePreference()
+  }
+
+  /// 当开启双字幕且包含任一内嵌字幕轨时，请求引擎将文本字幕统一桥接至上层容器整体排版，避免两套渲染层互相重叠
+  private func syncOverlayBridgePreference() {
+    let hasDual = hasAnyActiveSubtitle
+      && (
+        (selectedEmbeddedSubtitleTrackID != nil && selectedSecondaryEmbeddedSubtitleTrackID != nil)
+          || (selectedEmbeddedSubtitleTrackID != nil && selectedSecondaryExternalSubtitleID != nil)
+          || (selectedExternalSubtitleID != nil && selectedSecondaryEmbeddedSubtitleTrackID != nil)
+      )
+    engine.setForceOverlaySubtitleBridge(hasDual)
   }
 
   private func evaluateUpNextTrigger(at time: TimeInterval) {
@@ -1275,22 +1559,34 @@ final class TheaterPlaybackSession {
       if !activeSubtitleCues.isEmpty {
         activeSubtitleCues = []
       }
+      if !activeSecondarySubtitleCues.isEmpty {
+        activeSecondarySubtitleCues = []
+      }
       return
     }
+
     if let id = selectedExternalSubtitleID,
        let timeline = subtitleTimelines[id]
     {
       activeSubtitleCues = timeline.activeCues(at: time, offset: subtitleOffsetSeconds)
-      return
-    }
-    if selectedEmbeddedSubtitleTrackID != nil || !directEmbeddedSubtitleCues.isEmpty {
+    } else if selectedEmbeddedSubtitleTrackID != nil || !directEmbeddedSubtitleCues.isEmpty {
       if activeSubtitleCues != directEmbeddedSubtitleCues {
         activeSubtitleCues = directEmbeddedSubtitleCues
       }
-      return
-    }
-    if !activeSubtitleCues.isEmpty {
+    } else if !activeSubtitleCues.isEmpty {
       activeSubtitleCues = []
+    }
+
+    if let secID = selectedSecondaryExternalSubtitleID,
+       let timeline = subtitleTimelines[secID]
+    {
+      activeSecondarySubtitleCues = timeline.activeCues(at: time, offset: subtitleOffsetSeconds)
+    } else if selectedSecondaryEmbeddedSubtitleTrackID != nil || !directSecondaryEmbeddedSubtitleCues.isEmpty {
+      if activeSecondarySubtitleCues != directSecondaryEmbeddedSubtitleCues {
+        activeSecondarySubtitleCues = directSecondaryEmbeddedSubtitleCues
+      }
+    } else if !activeSecondarySubtitleCues.isEmpty {
+      activeSecondarySubtitleCues = []
     }
   }
 }

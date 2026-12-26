@@ -37,6 +37,9 @@ private final class MockTheaterEngine: PlaybackEngine {
   var selectedAudioTrackID: String?
   var embeddedSubtitleTracks: [MediaTrack] = []
   var selectedEmbeddedSubtitleTrackID: String?
+  var secondaryEmbeddedSubtitleTrackID: String?
+  var supportsSecondaryEmbeddedSubtitleTrack: Bool = false
+  var forceOverlaySubtitleBridge: Bool = false
   var chapters: [ChapterMark] = []
 
   var onStateChange: ((PlaybackState) -> Void)?
@@ -47,6 +50,7 @@ private final class MockTheaterEngine: PlaybackEngine {
   var onEnded: (() -> Void)?
   var onPiPStateChange: ((Bool) -> Void)?
   var onVideoRectChange: ((CGRect) -> Void)?
+  var onSecondaryEmbeddedSubtitleCuesUpdate: (([SubtitleCue]) -> Void)?
 
   var loadedSources: [(PlaybackSource, TimeInterval?)] = []
   var playCount = 0
@@ -112,6 +116,8 @@ private final class MockTheaterEngine: PlaybackEngine {
   func setVideoFillMode(_ fill: Bool) { fillsContainer = fill }
   func selectAudioTrack(id: String?) { selectedAudioTrackID = id }
   func selectEmbeddedSubtitleTrack(id: String?) { selectedEmbeddedSubtitleTrackID = id }
+  func selectSecondaryEmbeddedSubtitleTrack(id: String?) { secondaryEmbeddedSubtitleTrackID = id }
+  func setForceOverlaySubtitleBridge(_ enabled: Bool) { forceOverlaySubtitleBridge = enabled }
   func togglePictureInPicture() {
     pipToggleCount += 1
     isPictureInPictureActive.toggle()
@@ -750,5 +756,318 @@ struct TheaterPlaybackSessionTests {
     // 未刮削视频不得在本地写入假 tmdb:movie:0 记录污染 Continue Watching
     let allLocal = try container.store.recentProgressRecords()
     #expect(allLocal.isEmpty)
+  }
+
+  @Test func dualSubtitlesSupportPrimaryAndSecondarySelectionCollisionAndToggle() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OlyDualSub-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let zhURL = dir.appendingPathComponent("zh.srt")
+    let enURL = dir.appendingPathComponent("en.srt")
+    try "1\n00:00:00,000 --> 00:00:10,000\n今晚的星空真美\n".write(to: zhURL, atomically: true, encoding: .utf8)
+    try "1\n00:00:00,000 --> 00:00:10,000\nThe stars are bright tonight.\n".write(to: enURL, atomically: true, encoding: .utf8)
+
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterDualSubTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let stream = ResolvedStream(
+      id: "dual-stream-1",
+      sourceID: source.id,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "movie-dual",
+      mediaSourceID: "ms-dual",
+      displayLabel: "Dual.4K.mkv",
+      container: "MKV",
+      width: 3840,
+      height: 2160,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let media = MediaDetail(
+      canonicalID: CanonicalMediaID(kind: .movie, tmdbID: 777),
+      imdbID: nil,
+      title: "Dual Sub Movie",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: "2025-01-01",
+      runtimeMinutes: 120,
+      voteAverage: 8.5,
+      status: "Released",
+      genres: [],
+      cast: [],
+      seasons: [],
+      recommendations: []
+    )
+    let request = PlaybackLaunchRequest(
+      media: media,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      episodeTitle: nil,
+      initialStream: stream,
+      availableStreams: [stream]
+    )
+
+    let mockEngine = MockTheaterEngine()
+    mockEngine.supportsSecondaryEmbeddedSubtitleTrack = true
+    mockEngine.embeddedSubtitleTracks = [
+      MediaTrack(id: "1", kind: .subtitle, title: "简体中文 (内嵌)", languageCode: "zh", isExternal: false, externalURL: nil),
+      MediaTrack(id: "2", kind: .subtitle, title: "English (Embedded)", languageCode: "en", isExternal: false, externalURL: nil),
+    ]
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+    await session.start()
+    await session.seek(to: 2.0, precise: true)
+
+    // 1. 导入主字幕（简体中文）并作为主字幕，再导入英文作为副字幕
+    await session.importLocalSubtitle(from: zhURL)
+    let zhOption = try #require(session.localSubtitles.first)
+    await session.importLocalSubtitle(from: enURL)
+    let enOption = try #require(session.localSubtitles.last)
+
+    await session.selectExternalSubtitle(zhOption, persistPreference: false)
+    await session.selectSecondaryExternalSubtitle(enOption)
+
+    #expect(session.selectedExternalSubtitleID == zhOption.id)
+    #expect(session.selectedSecondaryExternalSubtitleID == enOption.id)
+    #expect(session.secondarySubtitleDisplayName == enOption.title)
+    #expect(session.activeSubtitleCues.first?.text == "今晚的星空真美")
+    #expect(session.activeSecondarySubtitleCues.first?.text == "The stars are bright tonight.")
+    #expect(!session.availableSecondaryLocalSubtitles.contains(where: { $0.id == zhOption.id }))
+    #expect(session.availableSecondaryLocalSubtitles.contains(where: { $0.id == enOption.id }))
+
+    // 2. 选择与副字幕相同的主字幕应自动清除副字幕，避免重复叠加
+    await session.selectExternalSubtitle(enOption, persistPreference: false)
+    #expect(session.selectedSecondaryExternalSubtitleID == nil)
+    #expect(session.activeSecondarySubtitleCues.isEmpty)
+
+    // 2b. 内嵌主字幕 + 外挂副字幕混合时同样应启用统一桥接防重叠
+    session.selectEmbeddedSubtitle(id: "1", persistPreference: false)
+    #expect(mockEngine.forceOverlaySubtitleBridge == false)
+    await session.selectSecondaryExternalSubtitle(enOption)
+    #expect(mockEngine.forceOverlaySubtitleBridge == true)
+    session.disableSecondarySubtitles()
+    #expect(mockEngine.forceOverlaySubtitleBridge == false)
+
+    // 3. MPV 双内嵌字幕支持 + 回调推送（并要求统一桥接到上层整体排版防重叠）
+    session.selectEmbeddedSubtitle(id: "1", persistPreference: false)
+    #expect(mockEngine.forceOverlaySubtitleBridge == false)
+    session.selectSecondaryEmbeddedSubtitle(id: "2")
+    #expect(mockEngine.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(mockEngine.secondaryEmbeddedSubtitleTrackID == "2")
+    #expect(mockEngine.forceOverlaySubtitleBridge == true)
+    mockEngine.onSecondaryEmbeddedSubtitleCuesUpdate?([SubtitleCue(id: 99, startTime: 0, endTime: 5, text: "Embedded English")])
+    #expect(session.activeSecondarySubtitleCues.first?.text == "Embedded English")
+    #expect(!session.availableSecondaryEmbeddedTracks.contains(where: { $0.id == "1" }))
+
+    // 4. 快捷关闭与恢复应同时保留主副字幕
+    session.disableSubtitles(persistPreference: false)
+    #expect(!session.hasAnyActiveSubtitle)
+    #expect(session.activeSubtitleCues.isEmpty)
+    #expect(session.activeSecondarySubtitleCues.isEmpty)
+    #expect(mockEngine.secondaryEmbeddedSubtitleTrackID == nil)
+    #expect(mockEngine.forceOverlaySubtitleBridge == false)
+
+    session.toggleSubtitles()
+    #expect(session.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(session.selectedSecondaryEmbeddedSubtitleTrackID == "2")
+    #expect(mockEngine.forceOverlaySubtitleBridge == true)
+
+    // 5. 单独关闭副字幕不影响主字幕，且单轨恢复非强制桥接
+    session.disableSecondarySubtitles()
+    #expect(session.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(session.selectedSecondaryEmbeddedSubtitleTrackID == nil)
+    #expect(mockEngine.secondaryEmbeddedSubtitleTrackID == nil)
+    #expect(mockEngine.forceOverlaySubtitleBridge == false)
+
+    session.close()
+  }
+
+  @Test func hybridEngineFallsBackToMPVWhenSelectingSecondaryEmbeddedSubtitle() async throws {
+    let directMock = MockTheaterEngine()
+    directMock.embeddedSubtitleTracks = [
+      MediaTrack(id: "direct-sub-2", kind: .subtitle, title: "简体中文", languageCode: "chi", isExternal: false, externalURL: nil),
+      MediaTrack(id: "direct-sub-3", kind: .subtitle, title: "English", languageCode: "eng", isExternal: false, externalURL: nil),
+    ]
+    let mpvMock = MockTheaterEngine()
+    mpvMock.supportsSecondaryEmbeddedSubtitleTrack = true
+    mpvMock.embeddedSubtitleTracks = [
+      MediaTrack(id: "1", kind: .subtitle, title: "简体中文", languageCode: "chi", isExternal: false, externalURL: nil),
+      MediaTrack(id: "2", kind: .subtitle, title: "English", languageCode: "eng", isExternal: false, externalURL: nil),
+    ]
+
+    let hybrid = HybridPlaybackEngine(
+      avEngineFactory: { MockTheaterEngine() },
+      directEngineFactory: { directMock },
+      mpvEngineFactory: { mpvMock }
+    )
+    #expect(hybrid.supportsSecondaryEmbeddedSubtitleTrack == true)
+
+    let mkvURL = URL(fileURLWithPath: "/tmp/sample_dual_fallback.mkv")
+    _ = try await hybrid.load(source: PlaybackSource(url: mkvURL, preferredBackend: .directSampleBuffer), initialRotation: .degrees0, startTime: nil)
+    hybrid.play()
+    await hybrid.seek(to: 42, precise: false)
+    hybrid.selectEmbeddedSubtitleTrack(id: "direct-sub-2")
+
+    // 选择第二个内嵌字幕时，应自动无缝切换至 MPV 并按顺序映射主/副轨 ID
+    hybrid.selectSecondaryEmbeddedSubtitleTrack(id: "direct-sub-3")
+    try await Task.sleep(for: .milliseconds(80))
+
+    #expect(hybrid.activeBackend == .mpv)
+    #expect(mpvMock.loadedSources.first?.1 == 42)
+    #expect(mpvMock.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(mpvMock.secondaryEmbeddedSubtitleTrackID == "2")
+    #expect(mpvMock.state == .playing)
+  }
+
+  @Test func dualSubtitlePreferencesPersistAndRestoreOnNextPlayback() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterDualSubPersistTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let stream = ResolvedStream(
+      id: "persist-dual-1",
+      sourceID: source.id,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "movie-persist-dual",
+      mediaSourceID: "ms-persist-dual",
+      displayLabel: "Persist.4K.mkv",
+      container: "MKV",
+      width: 3840,
+      height: 2160,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let media = MediaDetail(
+      canonicalID: CanonicalMediaID(kind: .movie, tmdbID: 888),
+      imdbID: nil,
+      title: "Persist Dual Sub Movie",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: "2025-01-01",
+      runtimeMinutes: 120,
+      voteAverage: 8.5,
+      status: "Released",
+      genres: [],
+      cast: [],
+      seasons: [],
+      recommendations: []
+    )
+    let request = PlaybackLaunchRequest(
+      media: media,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      episodeTitle: nil,
+      initialStream: stream,
+      availableStreams: [stream]
+    )
+
+    let tracks = [
+      MediaTrack(id: "1", kind: .subtitle, title: "简体中文", languageCode: "zh-Hans", isExternal: false, externalURL: nil),
+      MediaTrack(id: "2", kind: .subtitle, title: "English", languageCode: "en", isExternal: false, externalURL: nil),
+    ]
+
+    // 第一次播放：选择简体中文主字幕 + 英文副字幕
+    let engine1 = MockTheaterEngine()
+    engine1.supportsSecondaryEmbeddedSubtitleTrack = true
+    engine1.embeddedSubtitleTracks = tracks
+    let session1 = TheaterPlaybackSession(launchRequest: request, container: container, engine: engine1)
+    await session1.start()
+    session1.selectEmbeddedSubtitle(id: "1")
+    session1.selectSecondaryEmbeddedSubtitle(id: "2")
+    session1.close()
+
+    let saved = try #require(try container.store.watchlistEntry(for: media.canonicalID))
+    #expect(saved.preferredSubtitleLanguage != nil)
+    #expect(saved.preferredSecondarySubtitleLanguage != nil)
+    #expect(saved.prefersSubtitlesDisabled == false)
+
+    // 第二次重新打开播放会话：应自动恢复主/副双字幕并启用统一桥接
+    let engine2 = MockTheaterEngine()
+    engine2.supportsSecondaryEmbeddedSubtitleTrack = true
+    engine2.embeddedSubtitleTracks = tracks
+    let session2 = TheaterPlaybackSession(launchRequest: request, container: container, engine: engine2)
+    await session2.start()
+
+    #expect(session2.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(session2.selectedSecondaryEmbeddedSubtitleTrackID == "2")
+    #expect(engine2.forceOverlaySubtitleBridge == true)
+
+    // 主动关闭副字幕后，持久化偏好应被清空，下次不再恢复副字幕
+    session2.disableSecondarySubtitles()
+    session2.close()
+
+    let cleared = try #require(try container.store.watchlistEntry(for: media.canonicalID))
+    #expect(cleared.preferredSubtitleLanguage != nil)
+    #expect(cleared.preferredSecondarySubtitleLanguage == nil)
+
+    let engine3 = MockTheaterEngine()
+    engine3.supportsSecondaryEmbeddedSubtitleTrack = true
+    engine3.embeddedSubtitleTracks = tracks
+    let session3 = TheaterPlaybackSession(launchRequest: request, container: container, engine: engine3)
+    await session3.start()
+    #expect(session3.selectedEmbeddedSubtitleTrackID == "1")
+    #expect(session3.selectedSecondaryEmbeddedSubtitleTrackID == nil)
+    session3.close()
   }
 }

@@ -1,35 +1,217 @@
 import OlyPlaybackModel
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 播放器通用浮层组件集合（字幕、OSD 反馈、加载、错误全量切源、跳过片头、自动连播下一集、iOS 手势 HUD）
 enum TheaterPlayerOverlays {
+  @ViewBuilder
+  static func subtitleTextRun(
+    text: String,
+    style: SubtitleStyleConfiguration,
+    scaleFactor: CGFloat = 1.0,
+    opacityMultiplier: Double = 1.0
+  ) -> some View {
+    let scaledFont = style.fontFamily.swiftUIFont(
+      size: max(style.fontSizePoints * Double(scaleFactor), 6),
+      weight: style.fontWeight.swiftUIWeight
+    )
+    let scaledTracking = CGFloat(style.letterSpacing) * scaleFactor
+    let scaledLineSpacing = CGFloat(style.lineSpacing) * scaleFactor
+    let textFill = style.textColor.opacity(style.textOpacity * opacityMultiplier)
+
+    Group {
+      switch style.edgeStyle {
+      case .none:
+        Text(text)
+          .font(scaledFont)
+          .tracking(scaledTracking)
+          .lineSpacing(scaledLineSpacing)
+          .foregroundStyle(textFill)
+          .multilineTextAlignment(style.horizontalAlignment.textAlignment)
+      case .shadow:
+        Text(text)
+          .font(scaledFont)
+          .tracking(scaledTracking)
+          .lineSpacing(scaledLineSpacing)
+          .foregroundStyle(textFill)
+          .multilineTextAlignment(style.horizontalAlignment.textAlignment)
+          .shadow(
+            color: .black.opacity(style.backgroundOpacity < 0.15 ? 0.92 : 0.55),
+            radius: (style.backgroundOpacity < 0.15 ? 4.0 : 2.5) * scaleFactor,
+            y: 1.5 * scaleFactor
+          )
+      case .outline:
+        let offset = max(1.0 * scaleFactor, 0.5)
+        let outlineColor = Color.black.opacity(0.92)
+        Text(text)
+          .font(scaledFont)
+          .tracking(scaledTracking)
+          .lineSpacing(scaledLineSpacing)
+          .foregroundStyle(textFill)
+          .multilineTextAlignment(style.horizontalAlignment.textAlignment)
+          .shadow(color: outlineColor, radius: 0.6 * scaleFactor, x: -offset, y: -offset)
+          .shadow(color: outlineColor, radius: 0.6 * scaleFactor, x: offset, y: -offset)
+          .shadow(color: outlineColor, radius: 0.6 * scaleFactor, x: -offset, y: offset)
+          .shadow(color: outlineColor, radius: 0.6 * scaleFactor, x: offset, y: offset)
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  @ViewBuilder
+  static func subtitleCueView(
+    text: String,
+    style: SubtitleStyleConfiguration,
+    scaleFactor: CGFloat = 1.0,
+    opacityMultiplier: Double = 1.0
+  ) -> some View {
+    let scaledPadH = CGFloat(style.paddingHorizontal) * scaleFactor
+    let scaledPadV = CGFloat(style.paddingVertical) * scaleFactor
+    let scaledCorner = CGFloat(style.backgroundCornerRadius) * scaleFactor
+
+    subtitleTextRun(
+      text: text,
+      style: style,
+      scaleFactor: scaleFactor,
+      opacityMultiplier: opacityMultiplier
+    )
+    .padding(.horizontal, scaledPadH)
+    .padding(.vertical, scaledPadV)
+    .background {
+      if style.backgroundOpacity > 0.005 {
+        RoundedRectangle(cornerRadius: scaledCorner, style: .continuous)
+          .fill(style.backgroundColor.opacity(style.backgroundOpacity))
+      }
+    }
+  }
+
+  /// 将主、副字幕作为同一个整体排版容器渲染（单一背景框 + 统一垂直流式堆叠），
+  /// 无论某一语言是否换行、换多少行，都会整体自适应增高，彻底杜绝重叠。
+  @ViewBuilder
+  static func unifiedSubtitleGroupView(
+    primaryCues: [SubtitleCue],
+    secondaryCues: [SubtitleCue],
+    style: SubtitleStyleConfiguration,
+    scaleFactor: CGFloat = 1.0
+  ) -> some View {
+    let scaledPadH = CGFloat(style.paddingHorizontal) * scaleFactor
+    let scaledPadV = CGFloat(style.paddingVertical) * scaleFactor
+    let scaledCorner = CGFloat(style.backgroundCornerRadius) * scaleFactor
+    let scaledCueSpacing = max(CGFloat(style.cueSpacing), 2) * scaleFactor
+
+    VStack(
+      alignment: style.horizontalAlignment.stackAlignment,
+      spacing: scaledCueSpacing
+    ) {
+      ForEach(primaryCues) { cue in
+        subtitleTextRun(
+          text: cue.text,
+          style: style,
+          scaleFactor: scaleFactor
+        )
+      }
+      ForEach(secondaryCues) { cue in
+        subtitleTextRun(
+          text: cue.text,
+          style: style,
+          scaleFactor: scaleFactor * 0.80,
+          opacityMultiplier: 0.90
+        )
+      }
+    }
+    .padding(.horizontal, scaledPadH)
+    .padding(.vertical, scaledPadV)
+    .background {
+      if style.backgroundOpacity > 0.005 {
+        RoundedRectangle(cornerRadius: scaledCorner, style: .continuous)
+          .fill(style.backgroundColor.opacity(style.backgroundOpacity))
+      }
+    }
+  }
+
+  nonisolated struct SubtitleOverlayMetrics: Equatable, Sendable {
+    let effectiveBottomPadding: CGFloat
+    let verticalOffset: CGFloat
+    let contentScale: CGFloat
+  }
+
+  /// 不同平台的字幕渲染缩放系数：
+  /// - macOS: 1.0（逻辑字号 20pt 即为标准中号）
+  /// - iPhone: 0.60（20pt 中号 ≈ 12pt，与小屏观影比例匹配，不再整体偏大）
+  /// - iPad: 0.85
+  nonisolated static func platformContentScale(isIOS: Bool, isPhone: Bool) -> CGFloat {
+    guard isIOS else { return 1.0 }
+    return isPhone ? 0.60 : 0.85
+  }
+
+  /// 计算字幕底部布局与缩放：
+  /// - iOS 横屏忽略底部安全区（直接贴合屏幕底边计算百分比位置与留白，显示控制栏时仍避让进度条）
+  /// - iOS 竖屏保留底部安全区
+  /// - iOS（尤其是 iPhone）按屏幕尺寸比例缩放字幕与间距
+  nonisolated static func subtitleOverlayMetrics(
+    containerSize: CGSize,
+    bottomSafeAreaInset: CGFloat,
+    bottomOffsetPercent: Double,
+    shouldShowChrome: Bool,
+    isLandscapePhone: Bool,
+    isIOS: Bool,
+    isPhone: Bool = false
+  ) -> SubtitleOverlayMetrics {
+    let isLandscape = containerSize.width > containerSize.height
+    let ignoredBottomInset: CGFloat = (isIOS && isLandscape) ? max(bottomSafeAreaInset, 0) : 0
+    let referenceHeight = containerSize.height + ignoredBottomInset
+    let userBottomPadding = referenceHeight * (bottomOffsetPercent / 100.0)
+    let chromeClearance: CGFloat = shouldShowChrome
+      ? (isLandscapePhone ? 46 : 56) + ignoredBottomInset
+      : (isLandscapePhone ? 12 : 18)
+    return SubtitleOverlayMetrics(
+      effectiveBottomPadding: max(userBottomPadding, chromeClearance),
+      verticalOffset: ignoredBottomInset,
+      contentScale: platformContentScale(isIOS: isIOS, isPhone: isPhone)
+    )
+  }
+
   static func subtitleOverlay(
     cues: [SubtitleCue],
-    fontSize: SubtitleFontSizeOption,
-    backgroundOpacity: Double,
+    secondaryCues: [SubtitleCue] = [],
+    style: SubtitleStyleConfiguration,
     shouldShowChrome: Bool,
     isLandscapePhone: Bool
   ) -> some View {
-    VStack {
-      Spacer()
-      VStack(spacing: 4) {
-        ForEach(cues) { cue in
-          Text(cue.text)
-            .font(.system(size: fontSize.pointSize, weight: .semibold, design: TheaterTheme.fontDesign))
-            .foregroundStyle(.white)
-            .multilineTextAlignment(.center)
-            .shadow(color: .black.opacity(backgroundOpacity < 0.15 ? 0.95 : 0.45), radius: 3, y: 1)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 5)
-            .background(
-              Color.black.opacity(backgroundOpacity),
-              in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-        }
+    GeometryReader { geo in
+      #if os(iOS)
+      let isIOSPlatform = true
+      let isPhoneDevice = UIDevice.current.userInterfaceIdiom == .phone
+      #else
+      let isIOSPlatform = false
+      let isPhoneDevice = false
+      #endif
+      let metrics = subtitleOverlayMetrics(
+        containerSize: geo.size,
+        bottomSafeAreaInset: geo.safeAreaInsets.bottom,
+        bottomOffsetPercent: style.bottomOffsetPercent,
+        shouldShowChrome: shouldShowChrome,
+        isLandscapePhone: isLandscapePhone,
+        isIOS: isIOSPlatform,
+        isPhone: isPhoneDevice
+      )
+
+      VStack {
+        Spacer(minLength: 0)
+        unifiedSubtitleGroupView(
+          primaryCues: cues,
+          secondaryCues: secondaryCues,
+          style: style,
+          scaleFactor: metrics.contentScale
+        )
+        .frame(maxWidth: .infinity, alignment: style.horizontalAlignment.frameAlignment)
+        .padding(.horizontal, isPhoneDevice ? 20 : 28)
+        .padding(.bottom, metrics.effectiveBottomPadding)
+        .offset(y: metrics.verticalOffset)
+        .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
       }
-      .padding(.horizontal, 28)
-      .padding(.bottom, shouldShowChrome ? (isLandscapePhone ? 42 : 48) : (isLandscapePhone ? 16 : 24))
-      .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
     }
     .allowsHitTesting(false)
   }

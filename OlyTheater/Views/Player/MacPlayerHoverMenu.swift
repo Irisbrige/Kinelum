@@ -10,6 +10,7 @@ struct MacPlayerHoverMenu: View {
   @Binding var isExpanded: Bool
   @Binding var showEpisodeSidebar: Bool
   @Binding var showVideoInfo: Bool
+  @Binding var showSubtitleSettings: Bool
   let chromeTopPadding: CGFloat
   let chromeHorizontalPadding: CGFloat
   let episodeSidebarWidth: CGFloat
@@ -119,6 +120,7 @@ struct MacPlayerHoverMenu: View {
           collapseImmediately()
           withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             showVideoInfo = false
+            showSubtitleSettings = false
             showEpisodeSidebar.toggle()
           }
         }
@@ -239,6 +241,20 @@ struct MacPlayerHoverMenu: View {
         .padding(.horizontal, 6)
 
       MacHoverMenuRow(
+        title: L10n.t("Subtitle Appearance"),
+        systemImage: "textformat.size",
+        isActive: showSubtitleSettings,
+        accent: theaterAccent
+      ) {
+        collapseImmediately()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo = false
+          showSubtitleSettings.toggle()
+        }
+      }
+
+      MacHoverMenuRow(
         title: L10n.t("Video Info"),
         systemImage: "info.circle",
         isActive: showVideoInfo,
@@ -248,6 +264,7 @@ struct MacPlayerHoverMenu: View {
         collapseImmediately()
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
           showEpisodeSidebar = false
+          showSubtitleSettings = false
           showVideoInfo.toggle()
         }
       }

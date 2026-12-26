@@ -77,6 +77,7 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
   let preferredSourceID: UUID?
   let preferredAudioLanguage: String?
   let preferredSubtitleLanguage: String?
+  let preferredSecondarySubtitleLanguage: String?
   let prefersSubtitlesDisabled: Bool
   let updatedAt: Date
 
@@ -89,6 +90,7 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
     preferredSourceID: UUID? = nil,
     preferredAudioLanguage: String? = nil,
     preferredSubtitleLanguage: String? = nil,
+    preferredSecondarySubtitleLanguage: String? = nil,
     prefersSubtitlesDisabled: Bool = false,
     updatedAt: Date
   ) {
@@ -100,6 +102,7 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
     self.preferredSourceID = preferredSourceID
     self.preferredAudioLanguage = preferredAudioLanguage
     self.preferredSubtitleLanguage = preferredSubtitleLanguage
+    self.preferredSecondarySubtitleLanguage = preferredSecondarySubtitleLanguage
     self.prefersSubtitlesDisabled = prefersSubtitlesDisabled
     self.updatedAt = updatedAt
   }

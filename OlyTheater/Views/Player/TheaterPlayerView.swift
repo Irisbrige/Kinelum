@@ -18,7 +18,10 @@ struct TheaterPlayerView: View {
   @State private var scrubTime: TimeInterval = 0
   @State private var showEpisodeSidebar = false
   @State private var showVideoInfo = false
+  @State private var showSubtitleMenu = false
+  @State private var showSubtitleSettings = false
   @State private var showSubtitleImporter = false
+  @State private var subtitleStore = SubtitleAppearanceStore.shared
   #if os(macOS)
   @State private var isMacFullScreen = false
   @State private var isDraggingVolume = false
@@ -26,16 +29,10 @@ struct TheaterPlayerView: View {
   @State private var hostedWindow: NSWindow?
   #endif
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
-  @AppStorage(TheaterSettingsKey.subtitleFontSize) private var subtitleFontSizeRaw = TheaterSettingsDefaults.subtitleFontSize
-  @AppStorage(TheaterSettingsKey.subtitleBackgroundOpacity) private var subtitleBackgroundOpacity = TheaterSettingsDefaults.subtitleBackgroundOpacity
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
   init(launchRequest: PlaybackLaunchRequest, container: AppContainer) {
     _session = State(initialValue: TheaterPlaybackSession(launchRequest: launchRequest, container: container))
-  }
-
-  private var subtitleFontSize: SubtitleFontSizeOption {
-    SubtitleFontSizeOption(rawValue: subtitleFontSizeRaw) ?? .medium
   }
 
   private var subtitleAllowedTypes: [UTType] {
@@ -117,7 +114,7 @@ struct TheaterPlayerView: View {
       #if os(iOS)
       TheaterVideoSurface(
         session: session,
-        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo,
+        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo && !showSubtitleSettings && !showSubtitleMenu,
         onVerticalGestureHUDChange: { hud in
           withAnimation(.easeOut(duration: 0.14)) {
             verticalGestureHUD = hud
@@ -151,11 +148,11 @@ struct TheaterPlayerView: View {
         .allowsHitTesting(false)
       #endif
 
-      if !session.activeSubtitleCues.isEmpty {
+      if !session.activeSubtitleCues.isEmpty || !session.activeSecondarySubtitleCues.isEmpty {
         TheaterPlayerOverlays.subtitleOverlay(
           cues: session.activeSubtitleCues,
-          fontSize: subtitleFontSize,
-          backgroundOpacity: subtitleBackgroundOpacity,
+          secondaryCues: session.activeSecondarySubtitleCues,
+          style: subtitleStore.configuration,
           shouldShowChrome: shouldShowChrome,
           isLandscapePhone: isLandscapePhone
         )
@@ -227,6 +224,55 @@ struct TheaterPlayerView: View {
         .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
       }
 
+      if showSubtitleMenu {
+        TheaterSubtitleMenuPanel(
+          session: session,
+          isNarrowPortrait: isNarrowPortrait,
+          isLandscapePhone: isLandscapePhone,
+          chromeHorizontalPadding: chromeHorizontalPadding,
+          chromeTopPadding: chromeTopPadding,
+          chromeBottomPadding: chromeBottomPadding,
+          onImportSubtitle: {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+              showSubtitleMenu = false
+            }
+            showSubtitleImporter = true
+          },
+          onOpenAppearance: {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+              showSubtitleMenu = false
+              showEpisodeSidebar = false
+              showVideoInfo = false
+              showSubtitleSettings = true
+            }
+          },
+          onClose: {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+              showSubtitleMenu = false
+            }
+          }
+        )
+        .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
+      }
+
+      if showSubtitleSettings {
+        TheaterSubtitleSettingsPanel(
+          store: subtitleStore,
+          session: session,
+          isNarrowPortrait: isNarrowPortrait,
+          isLandscapePhone: isLandscapePhone,
+          chromeHorizontalPadding: chromeHorizontalPadding,
+          chromeTopPadding: chromeTopPadding,
+          chromeBottomPadding: chromeBottomPadding,
+          onClose: {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+              showSubtitleSettings = false
+            }
+          }
+        )
+        .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+      }
+
       if let osd = session.osdMessage {
         TheaterPlayerOverlays.osdOverlay(
           message: osd,
@@ -253,6 +299,7 @@ struct TheaterPlayerView: View {
         isExpanded: $isMacTopMenuExpanded,
         showEpisodeSidebar: $showEpisodeSidebar,
         showVideoInfo: $showVideoInfo,
+        showSubtitleSettings: $showSubtitleSettings,
         chromeTopPadding: chromeTopPadding,
         chromeHorizontalPadding: chromeHorizontalPadding,
         episodeSidebarWidth: episodeSidebarWidth
@@ -264,6 +311,8 @@ struct TheaterPlayerView: View {
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showEpisodeSidebar)
     .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showVideoInfo)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleMenu)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleSettings)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.activeSkipIntroTarget != nil)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.upNextEpisode?.id)
     .animation(.easeOut(duration: 0.16), value: session.osdMessage?.id)
@@ -272,6 +321,20 @@ struct TheaterPlayerView: View {
     }
     .onChange(of: showEpisodeSidebar) { _, isOpen in
       session.setEpisodeSidebarOpen(isOpen)
+      if isOpen { showSubtitleMenu = false }
+    }
+    .onChange(of: showVideoInfo) { _, isOpen in
+      if isOpen { showSubtitleMenu = false }
+    }
+    .onChange(of: showSubtitleSettings) { _, isOpen in
+      session.setSubtitleSettingsOpen(isOpen)
+      if isOpen { showSubtitleMenu = false }
+    }
+    .onChange(of: showSubtitleMenu) { _, isOpen in
+      session.setSubtitleMenuOpen(isOpen)
+    }
+    .onChange(of: subtitleStore.configuration) { _, newConfig in
+      session.applySubtitleStyle(newConfig.engineStyle)
     }
     .fileImporter(
       isPresented: $showSubtitleImporter,
@@ -301,6 +364,8 @@ struct TheaterPlayerView: View {
           session.refreshDecodingInfo()
           withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
             showEpisodeSidebar = false
+            showSubtitleMenu = false
+            showSubtitleSettings = false
             showVideoInfo.toggle()
           }
         },
@@ -308,7 +373,17 @@ struct TheaterPlayerView: View {
           guard !session.seasonEpisodes.isEmpty || !session.availableSeasons.isEmpty else { return }
           withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             showVideoInfo = false
+            showSubtitleMenu = false
+            showSubtitleSettings = false
             showEpisodeSidebar.toggle()
+          }
+        },
+        toggleSubtitleSettings: {
+          withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            showVideoInfo = false
+            showEpisodeSidebar = false
+            showSubtitleMenu = false
+            showSubtitleSettings.toggle()
           }
         },
         presentSubtitleImporter: {
@@ -346,6 +421,8 @@ struct TheaterPlayerView: View {
       scrubTime: $scrubTime,
       showEpisodeSidebar: $showEpisodeSidebar,
       showVideoInfo: $showVideoInfo,
+      showSubtitleMenu: $showSubtitleMenu,
+      showSubtitleSettings: $showSubtitleSettings,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -369,6 +446,8 @@ struct TheaterPlayerView: View {
       scrubTime: $scrubTime,
       showEpisodeSidebar: $showEpisodeSidebar,
       showVideoInfo: $showVideoInfo,
+      showSubtitleMenu: $showSubtitleMenu,
+      showSubtitleSettings: $showSubtitleSettings,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -443,6 +522,18 @@ struct TheaterPlayerView: View {
         return .handled
       }
       #endif
+      if showSubtitleMenu {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+          showSubtitleMenu = false
+        }
+        return .handled
+      }
+      if showSubtitleSettings {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+          showSubtitleSettings = false
+        }
+        return .handled
+      }
       if showVideoInfo {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
           showVideoInfo = false

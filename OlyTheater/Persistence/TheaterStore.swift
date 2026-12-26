@@ -494,6 +494,7 @@ final class TheaterStore {
   func setTrackPreferences(
     audioLanguage: String?? = nil,
     subtitleLanguage: String?? = nil,
+    secondarySubtitleLanguage: String?? = nil,
     subtitlesDisabled: Bool? = nil,
     for canonicalID: CanonicalMediaID,
     titleSnapshot: String,
@@ -509,6 +510,7 @@ final class TheaterStore {
     if let existing = try modelContext.fetch(descriptor).first {
       if let audioLanguage { existing.preferredAudioLanguage = audioLanguage }
       if let subtitleLanguage { existing.preferredSubtitleLanguage = subtitleLanguage }
+      if let secondarySubtitleLanguage { existing.preferredSecondarySubtitleLanguage = secondarySubtitleLanguage }
       if let subtitlesDisabled { existing.prefersSubtitlesDisabled = subtitlesDisabled }
       existing.updatedAt = .now
       record = existing
@@ -519,6 +521,7 @@ final class TheaterStore {
         posterPathSnapshot: posterPathSnapshot,
         preferredAudioLanguage: audioLanguage ?? nil,
         preferredSubtitleLanguage: subtitleLanguage ?? nil,
+        preferredSecondarySubtitleLanguage: secondarySubtitleLanguage ?? nil,
         prefersSubtitlesDisabled: subtitlesDisabled ?? false
       )
       modelContext.insert(created)

@@ -7,6 +7,7 @@ struct TheaterPlayerWindowActions {
   let toggleFullScreen: () -> Void
   let toggleVideoInfo: () -> Void
   let toggleEpisodeSidebar: () -> Void
+  let toggleSubtitleSettings: () -> Void
   let presentSubtitleImporter: () -> Void
 }
 
@@ -293,6 +294,11 @@ struct TheaterCommands: Commands {
       }
       .disabled(playerActions == nil)
 
+      Button(L10n.t("Subtitle Appearance")) {
+        playerActions?.toggleSubtitleSettings()
+      }
+      .disabled(playerActions == nil)
+
       Divider()
 
       Button(L10n.t("Earlier (-0.1s)")) {
@@ -313,30 +319,68 @@ struct TheaterCommands: Commands {
       if let session, (!session.embeddedSubtitleTracks.isEmpty || !session.externalSubtitles.isEmpty) {
         Divider()
 
-        Button(L10n.t("Off")) {
-          session.disableSubtitles(persistPreference: true)
-        }
+        Section(L10n.t("Primary Subtitle")) {
+          Toggle(
+            L10n.t("Off"),
+            isOn: Binding(
+              get: { !session.isSubtitleVisible || (session.selectedEmbeddedSubtitleTrackID == nil && session.selectedExternalSubtitleID == nil) },
+              set: { if $0 { session.disableSubtitles(persistPreference: true) } }
+            )
+          )
 
-        ForEach(session.embeddedSubtitleTracks) { track in
-          Button {
-            session.selectEmbeddedSubtitle(id: track.id)
-          } label: {
-            if session.isSubtitleVisible && session.selectedEmbeddedSubtitleTrackID == track.id {
-              Label(track.title, systemImage: "checkmark")
-            } else {
-              Text(track.title)
-            }
+          ForEach(session.embeddedSubtitleTracks) { track in
+            Toggle(
+              track.title,
+              isOn: Binding(
+                get: { session.isSubtitleVisible && session.selectedEmbeddedSubtitleTrackID == track.id },
+                set: { _ in session.selectEmbeddedSubtitle(id: track.id) }
+              )
+            )
+          }
+
+          ForEach(session.externalSubtitles) { sub in
+            Toggle(
+              sub.title,
+              isOn: Binding(
+                get: { session.isSubtitleVisible && session.selectedExternalSubtitleID == sub.id },
+                set: { _ in Task { await session.selectExternalSubtitle(sub) } }
+              )
+            )
           }
         }
 
-        ForEach(session.externalSubtitles) { sub in
-          Button {
-            Task { await session.selectExternalSubtitle(sub) }
-          } label: {
-            if session.isSubtitleVisible && session.selectedExternalSubtitleID == sub.id {
-              Label(sub.title, systemImage: "checkmark")
-            } else {
-              Text(sub.title)
+        if session.hasSelectableSecondarySubtitles {
+          Divider()
+
+          Menu(L10n.t("Secondary Subtitle")) {
+            Toggle(
+              L10n.t("Off"),
+              isOn: Binding(
+                get: { !session.hasAnyActiveSecondarySubtitle },
+                set: { if $0 { session.disableSecondarySubtitles() } }
+              )
+            )
+
+            if session.canSelectSecondaryEmbeddedSubtitle {
+              ForEach(session.availableSecondaryEmbeddedTracks) { track in
+                Toggle(
+                  track.title,
+                  isOn: Binding(
+                    get: { session.isSubtitleVisible && session.selectedSecondaryEmbeddedSubtitleTrackID == track.id },
+                    set: { _ in session.selectSecondaryEmbeddedSubtitle(id: track.id) }
+                  )
+                )
+              }
+            }
+
+            ForEach(session.availableSecondaryServerSubtitles + session.availableSecondaryLocalSubtitles) { sub in
+              Toggle(
+                sub.title,
+                isOn: Binding(
+                  get: { session.isSubtitleVisible && session.selectedSecondaryExternalSubtitleID == sub.id },
+                  set: { _ in Task { await session.selectSecondaryExternalSubtitle(sub) } }
+                )
+              )
             }
           }
         }

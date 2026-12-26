@@ -9,6 +9,8 @@ struct TheaterPlayerChromeView: View {
   @Binding var scrubTime: TimeInterval
   @Binding var showEpisodeSidebar: Bool
   @Binding var showVideoInfo: Bool
+  @Binding var showSubtitleMenu: Bool
+  @Binding var showSubtitleSettings: Bool
   let isNarrowPortrait: Bool
   let isLandscapePhone: Bool
   let isShowingCenterOverlay: Bool
@@ -179,6 +181,8 @@ struct TheaterPlayerChromeView: View {
         Button {
           withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             showVideoInfo = false
+            showSubtitleMenu = false
+            showSubtitleSettings = false
             showEpisodeSidebar.toggle()
           }
         } label: {
@@ -261,9 +265,25 @@ struct TheaterPlayerChromeView: View {
       Divider()
 
       Button {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo = false
+          showSubtitleMenu = false
+          showSubtitleSettings.toggle()
+        }
+      } label: {
+        Label(
+          L10n.t("Subtitle Appearance"),
+          systemImage: showSubtitleSettings ? "checkmark" : "textformat.size"
+        )
+      }
+
+      Button {
         session.refreshDecodingInfo()
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
           showEpisodeSidebar = false
+          showSubtitleMenu = false
+          showSubtitleSettings = false
           showVideoInfo.toggle()
         }
       } label: {
@@ -428,7 +448,22 @@ struct TheaterPlayerChromeView: View {
         }
       }
 
-      subtitleMenu
+      Button {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo = false
+          showSubtitleSettings = false
+          showSubtitleMenu.toggle()
+        }
+      } label: {
+        Image(systemName: (session.hasAnyActiveSubtitle || showSubtitleMenu) ? "captions.bubble.fill" : "captions.bubble")
+          .font(.system(size: 14.5, weight: .semibold))
+          .foregroundStyle((session.hasAnyActiveSubtitle || showSubtitleMenu) ? theaterAccent : .white)
+          .frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(L10n.t("Subtitles"))
 
       #if os(macOS)
       if session.isPictureInPictureSupported {
@@ -456,98 +491,6 @@ struct TheaterPlayerChromeView: View {
     .shadow(color: .black.opacity(0.38), radius: 12, y: 4)
     .onHover { hovering in
       session.setControlsHovering(hovering)
-    }
-  }
-
-  private var subtitleMenu: some View {
-    Menu {
-      Button {
-        session.disableSubtitles(persistPreference: true)
-      } label: {
-        if !session.hasAnyActiveSubtitle {
-          Label(L10n.t("Off"), systemImage: "checkmark")
-        } else {
-          Text(L10n.t("Off"))
-        }
-      }
-
-      if !session.embeddedSubtitleTracks.isEmpty {
-        Section(L10n.t("Embedded")) {
-          ForEach(session.embeddedSubtitleTracks) { track in
-            Button {
-              session.selectEmbeddedSubtitle(id: track.id)
-            } label: {
-              if session.isSubtitleVisible && session.selectedEmbeddedSubtitleTrackID == track.id {
-                Label(track.title, systemImage: "checkmark")
-              } else {
-                Text(track.title)
-              }
-            }
-          }
-        }
-      }
-
-      if !session.serverSubtitles.isEmpty {
-        Section(L10n.t("Server Subtitles")) {
-          ForEach(session.serverSubtitles) { sub in
-            Button {
-              Task { await session.selectExternalSubtitle(sub) }
-            } label: {
-              if session.isSubtitleVisible && session.selectedExternalSubtitleID == sub.id {
-                Label(sub.title, systemImage: "checkmark")
-              } else {
-                Text(sub.title)
-              }
-            }
-          }
-        }
-      }
-
-      if !session.localSubtitles.isEmpty {
-        Section(L10n.t("Local Subtitles")) {
-          ForEach(session.localSubtitles) { sub in
-            Button {
-              Task { await session.selectExternalSubtitle(sub) }
-            } label: {
-              if session.isSubtitleVisible && session.selectedExternalSubtitleID == sub.id {
-                Label(sub.title, systemImage: "checkmark")
-              } else {
-                Text(sub.title)
-              }
-            }
-          }
-        }
-      }
-
-      Divider()
-
-      Button {
-        onImportSubtitle()
-      } label: {
-        Label(L10n.t("Load External Subtitle…"), systemImage: "doc.badge.plus")
-      }
-
-      if session.isExternalSubtitleSelected {
-        Section(L10n.t("Subtitle Timing")) {
-          Button(L10n.t("Earlier (-0.1s)")) {
-            session.adjustSubtitleOffset(by: -0.1)
-          }
-          Button(L10n.t("Later (+0.1s)")) {
-            session.adjustSubtitleOffset(by: 0.1)
-          }
-          if abs(session.subtitleOffsetSeconds) >= 0.05 {
-            Button(L10n.t("Reset Subtitle Offset")) {
-              session.resetSubtitleOffset()
-            }
-          }
-        }
-      }
-    } label: {
-      Image(systemName: session.hasAnyActiveSubtitle ? "captions.bubble.fill" : "captions.bubble")
-        .font(.system(size: 14.5, weight: .semibold))
-        .foregroundStyle(session.hasAnyActiveSubtitle ? theaterAccent : .white)
-        .frame(width: 26, height: 26)
-        .contentShape(Rectangle())
     }
   }
 
@@ -642,3 +585,4 @@ struct TheaterPlayerChromeView: View {
   }
   #endif
 }
+
