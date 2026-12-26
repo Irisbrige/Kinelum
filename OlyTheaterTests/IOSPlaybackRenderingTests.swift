@@ -142,6 +142,68 @@ struct IOSPlaybackRenderingTests {
     container.removeFromSuperview()
   }
 
+  @Test func mpvDefersDrawableSizeMutationAndPreservesVideoScaleDuringActiveIOSRotation() async throws {
+    guard FileManager.default.fileExists(atPath: sampleURL.path) else { return }
+
+    let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+
+    let window = UIWindow(frame: portrait)
+    let rootVC = UIViewController()
+    rootVC.view.frame = portrait
+    window.rootViewController = rootVC
+    window.makeKeyAndVisible()
+
+    let mpv = MPVPlaybackEngine()
+    let host = mpv.makeVideoHostView()
+    host.frame = portrait
+    rootVC.view.addSubview(host)
+    host.setNeedsLayout()
+    host.layoutIfNeeded()
+
+    let metalLayer = try #require(host.layer.sublayers?.compactMap { $0 as? CAMetalLayer }.first)
+    let portraitDrawable = metalLayer.drawableSize
+    #expect(metalLayer.bounds.size == portrait.size)
+
+    _ = try await mpv.load(
+      source: PlaybackSource(url: sampleURL, preferredBackend: .mpv),
+      initialRotation: .degrees0,
+      startTime: nil
+    )
+    mpv.play()
+    try await Task.sleep(for: .milliseconds(250))
+
+    // 播放中从竖屏切到横屏：layoutSubviews 不得立即改写 drawableSize（防止与 MoltenVK 并发竞争崩溃），
+    // 而应通过 transform 等比放大保持 16:9 画面充满新高度，等旋转动画稳定后再一次性提交交换链。
+    window.frame = landscape
+    rootVC.view.frame = landscape
+    host.frame = landscape
+    host.setNeedsLayout()
+    host.layoutIfNeeded()
+
+    #expect(metalLayer.bounds.size == portrait.size)
+    #expect(abs(metalLayer.drawableSize.width - portraitDrawable.width) <= 1)
+    #expect(abs(metalLayer.drawableSize.height - portraitDrawable.height) <= 1)
+    #expect(metalLayer.transform.m11 > 1.5)
+
+    // 等待尾沿防抖（280ms）与 vo_reconfig 原子提交完成
+    var committedLandscape = false
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(50))
+      if abs(metalLayer.bounds.width - landscape.width) <= 1,
+         abs(metalLayer.bounds.height - landscape.height) <= 1
+      {
+        committedLandscape = true
+        break
+      }
+    }
+    #expect(committedLandscape)
+    #expect(abs(metalLayer.transform.m11 - 1.0) < 0.05)
+
+    mpv.stopAndUnload()
+    host.removeFromSuperview()
+  }
+
   @Test func verticalGestureGeometryMatchesPortraitAndLandscapeOrientations() {
     let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
     let portraitSafe = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
