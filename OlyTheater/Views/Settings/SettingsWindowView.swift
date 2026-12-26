@@ -51,6 +51,9 @@ struct SettingsWindowView: View {
   @AppStorage(TheaterSettingsKey.customAccentHex) private var customAccentHex = TheaterSettingsDefaults.customAccentHex
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode = TheaterSettingsDefaults.autoPlayNextEpisode
+  #if os(macOS)
+  @AppStorage(TheaterSettingsKey.clickToTogglePlayPause) private var clickToTogglePlayPause = TheaterSettingsDefaults.clickToTogglePlayPause
+  #endif
 
   @State private var subtitleStore = SubtitleAppearanceStore.shared
   @State private var selectedCategory: SettingsCategory = .appearance
@@ -324,6 +327,19 @@ struct SettingsWindowView: View {
           subtitle: L10n.t("Automatically count down and play the next episode near the end.")
         ) {
           Toggle("", isOn: $autoPlayNextEpisode)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theaterAccent)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Click Video to Play/Pause"),
+          subtitle: L10n.t("Toggle playback when clicking empty areas of the player window.")
+        ) {
+          Toggle("", isOn: $clickToTogglePlayPause)
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)

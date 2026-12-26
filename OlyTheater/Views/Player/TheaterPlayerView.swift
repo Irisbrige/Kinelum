@@ -27,6 +27,7 @@ struct TheaterPlayerView: View {
   @State private var isDraggingVolume = false
   @State private var isMacTopMenuExpanded = false
   @State private var hostedWindow: NSWindow?
+  @AppStorage(TheaterSettingsKey.clickToTogglePlayPause) private var clickToTogglePlayPause = TheaterSettingsDefaults.clickToTogglePlayPause
   #endif
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
@@ -126,6 +127,7 @@ struct TheaterPlayerView: View {
       #else
       TheaterVideoSurface(
         session: session,
+        clickToTogglePlayPause: clickToTogglePlayPause,
         onToggleFullScreen: {
           toggleMacFullScreen()
         }

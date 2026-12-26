@@ -6,23 +6,43 @@ import AppKit
 
 struct TheaterVideoSurface: NSViewRepresentable {
   let session: TheaterPlaybackSession
+  var clickToTogglePlayPause: Bool = TheaterSettingsDefaults.clickToTogglePlayPause
   var onToggleFullScreen: (() -> Void)? = nil
 
   func makeNSView(context: Context) -> NSView {
     let view = session.engine.makeVideoHostView()
-    bindCallbacks(on: view)
+    Self.applyCallbacks(
+      on: view,
+      session: session,
+      clickToTogglePlayPause: clickToTogglePlayPause,
+      onToggleFullScreen: onToggleFullScreen
+    )
     return view
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
-    bindCallbacks(on: nsView)
+    Self.applyCallbacks(
+      on: nsView,
+      session: session,
+      clickToTogglePlayPause: clickToTogglePlayPause,
+      onToggleFullScreen: onToggleFullScreen
+    )
   }
 
-  private func bindCallbacks(on view: NSView) {
+  static func applyCallbacks(
+    on view: NSView,
+    session: TheaterPlaybackSession?,
+    clickToTogglePlayPause: Bool,
+    onToggleFullScreen: (() -> Void)?
+  ) {
     guard let interactive = view as? any PlaybackInteractiveView else { return }
     interactive.isTrackpadGesturesEnabled = true
-    interactive.onSingleClick = { [weak session] in
-      session?.togglePlayPause()
+    if clickToTogglePlayPause {
+      interactive.onSingleClick = { [weak session] in
+        session?.togglePlayPause()
+      }
+    } else {
+      interactive.onSingleClick = nil
     }
     interactive.onDoubleClick = {
       onToggleFullScreen?()

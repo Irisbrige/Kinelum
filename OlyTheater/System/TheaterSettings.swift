@@ -9,6 +9,7 @@ import UIKit
 nonisolated enum TheaterSettingsKey {
   static let skipIntervalSeconds = "OlyTheater.skipIntervalSeconds"
   static let autoPlayNextEpisode = "OlyTheater.autoPlayNextEpisode"
+  static let clickToTogglePlayPause = "OlyTheater.clickToTogglePlayPause"
   static let subtitleFontSize = "OlyTheater.subtitleFontSize"
   static let subtitleFontSizePoints = "OlyTheater.subtitleFontSizePoints"
   static let subtitleFontFamily = "OlyTheater.subtitleFontFamily"
@@ -36,6 +37,7 @@ nonisolated enum TheaterSettingsKey {
 nonisolated enum TheaterSettingsDefaults {
   static let skipIntervalSeconds: Double = 10.0
   static let autoPlayNextEpisode: Bool = true
+  static let clickToTogglePlayPause: Bool = false
   static let subtitleFontSize: String = SubtitleFontSizeOption.medium.rawValue
   static let subtitleFontSizePoints: Double = 20.0
   static let subtitleFontFamily: String = SubtitleFontFamily.system.rawValue
