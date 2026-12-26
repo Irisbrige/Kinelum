@@ -204,6 +204,61 @@ struct IOSPlaybackRenderingTests {
     host.removeFromSuperview()
   }
 
+  @Test func sublayerCenterAndScaleAnimateInSyncWithUIKitRotation() throws {
+    let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+
+    let window = UIWindow(frame: portrait)
+    let rootVC = UIViewController()
+    rootVC.view.frame = portrait
+    window.rootViewController = rootVC
+    window.makeKeyAndVisible()
+
+    let avEngine = AVFoundationPlaybackEngine()
+    let avHost = avEngine.makeVideoHostView()
+    avHost.frame = portrait
+    rootVC.view.addSubview(avHost)
+    avHost.layoutIfNeeded()
+    let playerLayer = try #require(avHost.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
+    #expect(playerLayer.position == CGPoint(x: 195, y: 422))
+    #expect(playerLayer.animation(forKey: "position") == nil)
+
+    // 模拟 UIKit 横竖屏旋转动画块：子图层 position 与 bounds 必须挂载同步动画，
+    // 防止 position 首帧跳到 (422, 195) 导致画面绕屏幕偏心甩动
+    UIView.animate(withDuration: 0.35) {
+      avHost.frame = landscape
+      avHost.setNeedsLayout()
+      avHost.layoutIfNeeded()
+    }
+    let avPosAnim = try #require(playerLayer.animation(forKey: "position") as? CABasicAnimation)
+    #expect(abs(avPosAnim.duration - 0.35) < 0.01)
+    #expect((avPosAnim.fromValue as? NSValue)?.cgPointValue == CGPoint(x: 195, y: 422))
+    #expect((avPosAnim.toValue as? NSValue)?.cgPointValue == CGPoint(x: 422, y: 195))
+    #expect(playerLayer.animation(forKey: "bounds") != nil)
+
+    avHost.removeFromSuperview()
+    avEngine.stopAndUnload()
+
+    let directEngine = DirectSampleBufferEngine()
+    let directHost = directEngine.makeVideoHostView()
+    directHost.frame = portrait
+    rootVC.view.addSubview(directHost)
+    directHost.layoutIfNeeded()
+    let displayLayer = try #require(directHost.layer.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.first)
+    UIView.animate(withDuration: 0.35) {
+      directHost.frame = landscape
+      directHost.setNeedsLayout()
+      directHost.layoutIfNeeded()
+    }
+    let directPosAnim = try #require(displayLayer.animation(forKey: "position") as? CABasicAnimation)
+    #expect(abs(directPosAnim.duration - 0.35) < 0.01)
+    #expect((directPosAnim.fromValue as? NSValue)?.cgPointValue == CGPoint(x: 195, y: 422))
+    #expect((directPosAnim.toValue as? NSValue)?.cgPointValue == CGPoint(x: 422, y: 195))
+
+    directHost.removeFromSuperview()
+    directEngine.stopAndUnload()
+  }
+
   @Test func verticalGestureGeometryMatchesPortraitAndLandscapeOrientations() {
     let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
     let portraitSafe = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
