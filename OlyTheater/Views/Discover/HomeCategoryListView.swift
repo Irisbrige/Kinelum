@@ -147,7 +147,7 @@ struct HomeCategoryListView: View {
         #endif
       }
       .refreshable {
-        await reload()
+        await reload(force: true)
       }
     }
     .navigationTitle(category.title)
@@ -169,11 +169,15 @@ struct HomeCategoryListView: View {
     }
     .onChange(of: container.watchDataRevision) { _, _ in
       if category.isContinueWatching {
-        Task { continueWatchingItems = await container.loadMergedContinueWatching(limit: 100) }
+        let snapshot = container.cachedContinueWatching(limit: 100)
+        if continueWatchingItems != snapshot {
+          continueWatchingItems = snapshot
+        }
+        scheduleReload()
       }
     }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
-      scheduleReload()
+      scheduleReload(force: true)
     }
     .onDisappear {
       fetchTask?.cancel()
@@ -317,18 +321,32 @@ struct HomeCategoryListView: View {
 
   // MARK: - Data Loading
 
-  private func scheduleReload() {
+  private func scheduleReload(force: Bool = false) {
     fetchTask?.cancel()
     fetchTask = Task {
-      await reload()
+      await reload(force: force)
     }
   }
 
-  private func reload() async {
+  private func reload(force: Bool = false) async {
     if category.isContinueWatching {
-      isLoading = true
+      let snapshot = container.cachedContinueWatching(limit: 100)
+      if continueWatchingItems != snapshot {
+        continueWatchingItems = snapshot
+      }
+      isLoading = continueWatchingItems.isEmpty
       defer { isLoading = false }
-      continueWatchingItems = await container.loadMergedContinueWatching(limit: 100)
+      let merged = await container.loadMergedContinueWatching(limit: 100, force: force) { updated in
+        if continueWatchingItems != updated {
+          continueWatchingItems = updated
+        }
+        if !updated.isEmpty {
+          isLoading = false
+        }
+      }
+      if !Task.isCancelled && continueWatchingItems != merged {
+        continueWatchingItems = merged
+      }
       return
     }
 

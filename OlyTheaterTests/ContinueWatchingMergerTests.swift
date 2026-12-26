@@ -44,6 +44,37 @@ private nonisolated final class StubContinueCatalogProvider: CatalogProvider {
   }
 }
 
+private actor StubResumeSourceProvider: MediaSourceProvider {
+  let kind: MediaSourceKind = .emby
+  private var responses: [UUID: (delayNs: UInt64, result: Result<[RemoteProgressItem], any Error>)] = [:]
+
+  func setResponse(
+    for sourceID: UUID,
+    delayNs: UInt64 = 0,
+    result: Result<[RemoteProgressItem], any Error>
+  ) {
+    responses[sourceID] = (delayNs, result)
+  }
+
+  func testConnection(config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> SourceConnectionInfo {
+    SourceConnectionInfo(serverName: config.displayName, serverVersion: "4.8", userDisplayName: "u", latencyMs: 1)
+  }
+  func resolveMovieStreams(context: MediaLookupContext, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [ResolvedStream] { [] }
+  func resolveEpisodeStreams(context: MediaLookupContext, season: Int, episode: Int, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [ResolvedStream] { [] }
+  func buildPlaybackTicket(for stream: ResolvedStream, config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> PlaybackTicket {
+    throw URLError(.unsupportedURL)
+  }
+
+  func fetchContinueWatching(config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> [RemoteProgressItem] {
+    guard let entry = responses[config.id] else { return [] }
+    if entry.delayNs > 0 {
+      try await Task.sleep(nanoseconds: entry.delayNs)
+    }
+    return try entry.result.get()
+  }
+}
+
+@Suite(.serialized)
 struct ContinueWatchingMergerTests {
   @Test func mergesLocalAndRemoteDeduplicatingByLatestTimestampAndFilteringWatched() {
     let movieA = CanonicalMediaID(kind: .movie, tmdbID: 101)
@@ -359,5 +390,208 @@ struct ContinueWatchingMergerTests {
     _ = try store.markWatched(canonicalID: movie)
     #expect(try store.continueWatchingItems().isEmpty)
     #expect(try store.progress(for: movie)?.isWatched == true)
+  }
+
+  @Test @MainActor func appContainerCachesAndIncrementallyUpdatesContinueWatching() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "OlyTheaterContinueCacheTests-\(UUID().uuidString)"
+    )
+    let sourceFast = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Fast Emby",
+      baseURL: URL(string: "https://fast.example.com")!,
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    let sourceSlow = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Slow Emby",
+      baseURL: URL(string: "https://slow.example.com")!,
+      isEnabled: true,
+      priority: 1,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    let secret = MediaSourceSecret(accessToken: "tok", userID: "u1")
+
+    let localMovie = CanonicalMediaID(kind: .movie, tmdbID: 1001)
+    let fastRemoteMovie = CanonicalMediaID(kind: .movie, tmdbID: 1002)
+    let slowRemoteMovie = CanonicalMediaID(kind: .movie, tmdbID: 1003)
+
+    let stubProvider = StubResumeSourceProvider()
+    let stubCatalog = StubContinueCatalogProvider(
+      detailsByID: [
+        fastRemoteMovie: MediaDetail(
+          canonicalID: fastRemoteMovie,
+          imdbID: nil,
+          title: "Fast Remote Title",
+          originalTitle: nil,
+          tagline: nil,
+          overview: nil,
+          posterPath: "/fast-poster.jpg",
+          backdropPath: "/fast-backdrop.jpg",
+          logoPath: nil,
+          releaseDate: "2025-01-01",
+          runtimeMinutes: 100,
+          voteAverage: 7.5,
+          status: nil,
+          genres: [],
+          cast: [],
+          seasons: [],
+          recommendations: []
+        ),
+        slowRemoteMovie: MediaDetail(
+          canonicalID: slowRemoteMovie,
+          imdbID: nil,
+          title: "Slow Remote Title",
+          originalTitle: nil,
+          tagline: nil,
+          overview: nil,
+          posterPath: "/slow-poster.jpg",
+          backdropPath: "/slow-backdrop.jpg",
+          logoPath: nil,
+          releaseDate: "2025-01-01",
+          runtimeMinutes: 110,
+          voteAverage: 7.8,
+          status: nil,
+          genres: [],
+          cast: [],
+          seasons: [],
+          recommendations: []
+        ),
+      ]
+    )
+
+    let tLocal = Date(timeIntervalSince1970: 1_700_000_100)
+    let tFast = Date(timeIntervalSince1970: 1_700_000_200)
+    let tSlow = Date(timeIntervalSince1970: 1_700_000_300)
+
+    await stubProvider.setResponse(
+      for: sourceFast.id,
+      delayNs: 0,
+      result: .success([
+        RemoteProgressItem(
+          sourceID: sourceFast.id,
+          canonicalID: fastRemoteMovie,
+          seasonNumber: nil,
+          episodeNumber: nil,
+          positionSeconds: 600,
+          durationSeconds: 3600,
+          isWatched: false,
+          lastPlayedAt: tFast
+        ),
+      ])
+    )
+    await stubProvider.setResponse(
+      for: sourceSlow.id,
+      delayNs: 120_000_000,
+      result: .success([
+        RemoteProgressItem(
+          sourceID: sourceSlow.id,
+          canonicalID: slowRemoteMovie,
+          seasonNumber: nil,
+          episodeNumber: nil,
+          positionSeconds: 900,
+          durationSeconds: 3600,
+          isWatched: false,
+          lastPlayedAt: tSlow
+        ),
+      ])
+    )
+
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: CredentialVault(keyProvider: InMemoryMasterKeyStore()),
+      sourceRegistry: MediaSourceRegistry(providers: [stubProvider]),
+      catalogProvider: stubCatalog
+    )
+    _ = try await container.store.saveSource(config: sourceFast, secret: secret)
+    _ = try await container.store.saveSource(config: sourceSlow, secret: secret)
+    _ = try container.store.upsertProgress(
+      canonicalID: localMovie,
+      positionSeconds: 300,
+      durationSeconds: 3600,
+      sourceID: sourceFast.id,
+      titleSnapshot: "Local Movie",
+      backdropPathSnapshot: "/local.jpg",
+      playedAt: tLocal
+    )
+
+    // 1. 首次零延迟快照应立即包含本地进度
+    let immediate = container.cachedContinueWatching(limit: 10)
+    #expect(immediate.map(\.canonicalID) == [localMovie])
+
+    // 2. 多源合并为单次批量回调，按真实 lastPlayedAt 排序（不按源返回先后抖动）
+    var updates: [[CanonicalMediaID]] = []
+    let finalItems = await container.loadMergedContinueWatching(limit: 10) { partial in
+      updates.append(partial.map(\.canonicalID))
+    }
+    #expect(finalItems.map(\.canonicalID) == [slowRemoteMovie, fastRemoteMovie, localMovie])
+    #expect(updates.count == 1)
+    #expect(updates.first == [slowRemoteMovie, fastRemoteMovie, localMovie])
+
+    // 3. 冷却期内非强制刷新直接返回缓存快照，不重复打扰多个远端源
+    await stubProvider.setResponse(for: sourceSlow.id, result: .success([]))
+    var cooldownUpdates: [[CanonicalMediaID]] = []
+    let cooldownItems = await container.loadMergedContinueWatching(limit: 10, force: false) { partial in
+      cooldownUpdates.append(partial.map(\.canonicalID))
+    }
+    #expect(cooldownItems.map(\.canonicalID) == [slowRemoteMovie, fastRemoteMovie, localMovie])
+    #expect(cooldownUpdates.isEmpty)
+
+    // 4. 切换页面后再次读取快照应直接包含完整远端数据与已补齐封面
+    let warmSnapshot = container.cachedContinueWatching(limit: 10)
+    #expect(warmSnapshot.map(\.canonicalID) == [slowRemoteMovie, fastRemoteMovie, localMovie])
+    #expect(warmSnapshot.first(where: { $0.canonicalID == fastRemoteMovie })?.backdropPathSnapshot == "/fast-backdrop.jpg")
+
+    // 5. 强制刷新时远端失败保留既有缓存，成功返回空列表时移除对应条目
+    await stubProvider.setResponse(for: sourceFast.id, result: .failure(URLError(.timedOut)))
+    let afterRefresh = await container.loadMergedContinueWatching(limit: 10, force: true)
+    #expect(afterRefresh.map(\.canonicalID) == [fastRemoteMovie, localMovie])
+
+    // 6. 本地移出应立即反映在缓存快照中
+    container.removeFromContinueWatching(localMovie.progressItemPlaceholder(lastPlayedAt: tLocal))
+    let afterDismiss = container.cachedContinueWatching(limit: 10)
+    #expect(afterDismiss.map(\.canonicalID) == [fastRemoteMovie])
+  }
+
+  @Test func parsesEmbyISO8601DatesWithFractionalSeconds() {
+    let dotNet = EmbySourceProvider.parseEmbyDate("2026-12-26T14:55:12.1234567Z")
+    let millis = EmbySourceProvider.parseEmbyDate("2026-12-26T14:55:12.123Z")
+    let plain = EmbySourceProvider.parseEmbyDate("2026-12-26T14:55:12Z")
+    let offset = EmbySourceProvider.parseEmbyDate("2026-12-26T22:55:12.5000000+08:00")
+
+    #expect(dotNet != nil)
+    #expect(millis != nil)
+    #expect(plain != nil)
+    #expect(offset != nil)
+    if let dotNet, let plain, let offset {
+      #expect(abs(dotNet.timeIntervalSince(plain) - 0.123) < 0.01)
+      #expect(abs(offset.timeIntervalSince(plain) - 0.5) < 0.01)
+    }
+    #expect(EmbySourceProvider.parseEmbyDate(nil) == nil)
+    #expect(EmbySourceProvider.parseEmbyDate("") == nil)
+    #expect(EmbySourceProvider.parseEmbyDate("not-a-date") == nil)
+  }
+}
+
+private extension CanonicalMediaID {
+  func progressItemPlaceholder(lastPlayedAt: Date) -> WatchProgress {
+    WatchProgress(
+      progressKey: progressKey(),
+      canonicalID: self,
+      positionSeconds: 300,
+      durationSeconds: 3600,
+      isWatched: false,
+      lastPlayedAt: lastPlayedAt,
+      updatedAt: lastPlayedAt
+    )
   }
 }

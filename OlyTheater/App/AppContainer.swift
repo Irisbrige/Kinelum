@@ -33,6 +33,13 @@ final class AppContainer {
 
   /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
   @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
+  /// 跨页面共享的「继续观看」内存缓存（用于首页、片单与分类列表零延迟首屏展示，避免切页重复闪烁）
+  private static let continueWatchingRefreshCooldown: TimeInterval = 60
+  @ObservationIgnored private var cachedRemoteProgressBySource: [UUID: [RemoteProgressItem]] = [:]
+  @ObservationIgnored private var cachedUpNextItems: [WatchProgress] = []
+  @ObservationIgnored private var cachedContinueMetadata: [String: (title: String?, backdrop: String?, poster: String?)] = [:]
+  @ObservationIgnored private var lastContinueWatchingSyncAt: Date?
+  @ObservationIgnored private var hasCompletedRemoteContinueSync = false
 
   func notifyWatchDataChanged() {
     watchDataRevision &+= 1
@@ -186,6 +193,15 @@ final class AppContainer {
 
   func invalidateSourceCaches(for sourceID: UUID? = nil) async {
     await sourceAggregator.invalidateCache(for: sourceID)
+    if let sourceID {
+      cachedRemoteProgressBySource.removeValue(forKey: sourceID)
+    } else {
+      cachedRemoteProgressBySource.removeAll()
+      cachedUpNextItems.removeAll()
+      cachedContinueMetadata.removeAll()
+      hasCompletedRemoteContinueSync = false
+    }
+    lastContinueWatchingSyncAt = nil
     reloadPlayableIndexCache()
   }
 
@@ -236,39 +252,220 @@ final class AppContainer {
     return pairs
   }
 
-  /// 并发拉取所有启用 Emby 源的 Continue Watching，与本地跨源进度、剧集 Up Next 及目录封面合并
-  func loadMergedContinueWatching(limit: Int = 20) async -> [WatchProgress] {
+  /// 同步构建「继续观看」即时快照（本地进度 + 已缓存远端进度与下一集），供视图首屏零延迟渲染
+  func cachedContinueWatching(limit: Int = 20) -> [WatchProgress] {
+    let localRecords = (try? store.recentProgressRecords(limit: 120)) ?? []
+    let dismissedKeys = (try? store.dismissedProgressKeys()) ?? []
+    let enabledSyncSourceIDs = Set(
+      ((try? store.fetchEnabledSources()) ?? [])
+        .filter(\.syncWatchProgress)
+        .map(\.id)
+    )
+    let cachedRemote = cachedRemoteProgressBySource
+      .filter { enabledSyncSourceIDs.contains($0.key) }
+      .values
+      .flatMap { $0 }
+
+    let activeMerged = ContinueWatchingMerger.merge(
+      local: localRecords,
+      remote: cachedRemote,
+      dismissedKeys: dismissedKeys,
+      limit: max(limit * 2, 20)
+    )
+    let activeSeriesKeys = Set(
+      activeMerged
+        .filter { $0.canonicalID.kind == .tv }
+        .map(\.canonicalID.storageKey)
+    )
+    let watchedEpisodeKeys = Set(
+      localRecords
+        .filter { $0.canonicalID.kind == .tv && $0.isWatched }
+        .map(\.progressKey)
+    )
+    let validUpNext = cachedUpNextItems.filter { item in
+      !dismissedKeys.contains(item.progressKey)
+        && !watchedEpisodeKeys.contains(item.progressKey)
+        && !activeSeriesKeys.contains(item.canonicalID.storageKey)
+    }
+
+    var combined = activeMerged + validUpNext
+    combined.sort { $0.lastPlayedAt > $1.lastPlayedAt }
+    let trimmed = Array(combined.prefix(limit))
+    return applyCachedMetadata(to: trimmed)
+  }
+
+  /// 并发拉取所有启用 Emby 源的 Continue Watching，与本地跨源进度、剧集 Up Next 及目录封面合并；
+  /// - 冷却期内非强制刷新直接返回内存快照，避免切页/收藏时反复请求多个 Emby 源
+  /// - 所有源并发拉取后统一合并并按真实 `lastPlayedAt` 排序，最多回调一次且仅在内容变化时触发，避免多次跳动刷新
+  func loadMergedContinueWatching(
+    limit: Int = 20,
+    force: Bool = false,
+    sourceTimeoutSeconds: TimeInterval = 4.0,
+    onUpdate: (@MainActor ([WatchProgress]) -> Void)? = nil
+  ) async -> [WatchProgress] {
+    let initialSnapshot = cachedContinueWatching(limit: limit)
+    if !force,
+       hasCompletedRemoteContinueSync,
+       let lastSync = lastContinueWatchingSyncAt,
+       Date.now.timeIntervalSince(lastSync) < Self.continueWatchingRefreshCooldown
+    {
+      return initialSnapshot
+    }
+
     let localRecords = (try? store.recentProgressRecords(limit: 120)) ?? []
     let dismissedKeys = (try? store.dismissedProgressKeys()) ?? []
     let pairs = await loadEnabledSourceCredentials()
+    let syncPairs = pairs.filter { $0.config.syncWatchProgress }
+    let enabledSyncSourceIDs = Set(syncPairs.map(\.config.id))
+    let cacheLimit = max(limit, 20)
 
-    let remoteItems: [RemoteProgressItem]
-    if pairs.isEmpty {
-      remoteItems = []
+    // 清理已禁用、已删除或关闭同步的源缓存
+    let previousSourceKeys = Set(cachedRemoteProgressBySource.keys)
+    cachedRemoteProgressBySource = cachedRemoteProgressBySource.filter {
+      enabledSyncSourceIDs.contains($0.key)
+    }
+    var didChangeRemote = previousSourceKeys != Set(cachedRemoteProgressBySource.keys)
+
+    // 所有启用 Emby 源并发拉取（单源独立超时），全部收齐后统一合并一次
+    let registry = self.sourceRegistry
+    let timeoutNs = UInt64(max(sourceTimeoutSeconds, 0.2) * 1_000_000_000)
+
+    let fetchedResults: [(UUID, [RemoteProgressItem]?)]
+    if syncPairs.isEmpty {
+      fetchedResults = []
     } else {
-      let registry = self.sourceRegistry
-      remoteItems = await withTaskGroup(of: [RemoteProgressItem].self) { group in
-        for (config, secret) in pairs where config.syncWatchProgress {
+      fetchedResults = await withTaskGroup(of: (UUID, [RemoteProgressItem]?).self) { group in
+        for (config, secret) in syncPairs {
           group.addTask {
-            guard let provider = registry.provider(for: config.kind) else { return [] }
-            return (try? await provider.fetchContinueWatching(config: config, secret: secret)) ?? []
+            guard let provider = registry.provider(for: config.kind) else {
+              return (config.id, nil)
+            }
+            let items = await Self.fetchRemoteContinueWatchingWithTimeout(
+              provider: provider,
+              config: config,
+              secret: secret,
+              timeoutNanoseconds: timeoutNs
+            )
+            return (config.id, items)
           }
         }
-        var all: [RemoteProgressItem] = []
-        for await batch in group {
-          all.append(contentsOf: batch)
+        var collected: [(UUID, [RemoteProgressItem]?)] = []
+        for await entry in group {
+          if Task.isCancelled {
+            group.cancelAll()
+            break
+          }
+          collected.append(entry)
         }
-        return all
+        return collected
       }
     }
 
-    return await ContinueWatchingCoordinator.buildItems(
-      localRecords: localRecords,
-      remoteItems: remoteItems,
-      dismissedKeys: dismissedKeys,
-      catalogProvider: catalogProvider,
-      limit: limit
-    )
+    if Task.isCancelled {
+      return initialSnapshot
+    }
+
+    for (sourceID, batch) in fetchedResults {
+      guard let batch else { continue }
+      if cachedRemoteProgressBySource[sourceID] != batch {
+        cachedRemoteProgressBySource[sourceID] = batch
+        didChangeRemote = true
+      }
+    }
+
+    // 仅在首次同步、强制刷新或远端数据确实变化时重建 Up Next 并补齐封面
+    if !hasCompletedRemoteContinueSync || force || didChangeRemote {
+      let currentRemote = cachedRemoteProgressBySource.values.flatMap { $0 }
+      let rebuilt = await ContinueWatchingCoordinator.buildItems(
+        localRecords: localRecords,
+        remoteItems: currentRemote,
+        dismissedKeys: dismissedKeys,
+        catalogProvider: catalogProvider,
+        limit: cacheLimit
+      )
+      guard !Task.isCancelled else { return initialSnapshot }
+      updateContinueWatchingCache(from: rebuilt)
+      hasCompletedRemoteContinueSync = true
+      lastContinueWatchingSyncAt = .now
+
+      let final = Array(rebuilt.prefix(limit))
+      if final != initialSnapshot {
+        onUpdate?(final)
+      }
+      return final
+    }
+
+    lastContinueWatchingSyncAt = .now
+    return initialSnapshot
+  }
+
+  private nonisolated static func fetchRemoteContinueWatchingWithTimeout(
+    provider: any MediaSourceProvider,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret,
+    timeoutNanoseconds: UInt64
+  ) async -> [RemoteProgressItem]? {
+    await withTaskGroup(of: [RemoteProgressItem]?.self) { group in
+      group.addTask {
+        do {
+          return try await provider.fetchContinueWatching(config: config, secret: secret)
+        } catch {
+          return nil
+        }
+      }
+      group.addTask {
+        try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+        return nil
+      }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+  }
+
+  private func updateContinueWatchingCache(from items: [WatchProgress]) {
+    cachedUpNextItems = items.filter(\.isUpNextPlaceholder)
+    for item in items {
+      let key = item.canonicalID.storageKey
+      let prev = cachedContinueMetadata[key]
+      let title = (item.titleSnapshot?.isEmpty == false) ? item.titleSnapshot : prev?.title
+      let backdrop = item.backdropPathSnapshot ?? prev?.backdrop
+      let poster = item.posterPathSnapshot ?? prev?.poster
+      if title != nil || backdrop != nil || poster != nil {
+        cachedContinueMetadata[key] = (title: title, backdrop: backdrop, poster: poster)
+      }
+    }
+  }
+
+  private func applyCachedMetadata(to items: [WatchProgress]) -> [WatchProgress] {
+    items.map { item in
+      guard let meta = cachedContinueMetadata[item.canonicalID.storageKey] else { return item }
+      let needsTitle = item.titleSnapshot?.isEmpty ?? true
+      let needsBackdrop = item.backdropPathSnapshot == nil
+      let needsPoster = item.posterPathSnapshot == nil
+      guard (needsTitle && meta.title != nil)
+        || (needsBackdrop && meta.backdrop != nil)
+        || (needsPoster && meta.poster != nil)
+      else { return item }
+      return WatchProgress(
+        progressKey: item.progressKey,
+        canonicalID: item.canonicalID,
+        seasonNumber: item.seasonNumber,
+        episodeNumber: item.episodeNumber,
+        positionSeconds: item.positionSeconds,
+        durationSeconds: item.durationSeconds,
+        isWatched: item.isWatched,
+        isDismissedFromContinueWatching: item.isDismissedFromContinueWatching,
+        isUpNextPlaceholder: item.isUpNextPlaceholder,
+        lastSourceID: item.lastSourceID,
+        titleSnapshot: needsTitle ? meta.title : item.titleSnapshot,
+        episodeTitleSnapshot: item.episodeTitleSnapshot,
+        backdropPathSnapshot: item.backdropPathSnapshot ?? meta.backdrop,
+        posterPathSnapshot: item.posterPathSnapshot ?? meta.poster,
+        lastPlayedAt: item.lastPlayedAt,
+        updatedAt: item.updatedAt
+      )
+    }
   }
 
   /// 为「继续观看」快捷操作解析最优源并构造播放请求

@@ -36,6 +36,7 @@ struct WatchlistView: View {
   @State private var watchlist: [WatchlistEntry] = []
   @State private var watchHistory: [WatchProgress] = []
   @State private var quickPlayAlertMessage: String?
+  @State private var continueWatchingTask: Task<Void, Never>?
   #if os(iOS)
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
@@ -129,7 +130,7 @@ struct WatchlistView: View {
         #endif
       }
       .refreshable {
-        await reload()
+        await reload(force: true)
       }
     }
     .navigationTitle(L10n.t("Watchlist"))
@@ -137,13 +138,17 @@ struct WatchlistView: View {
     .navigationBarTitleDisplayMode(.inline)
     #endif
     .task {
-      await reload()
+      await reload(force: false)
     }
     .onChange(of: container.watchDataRevision) { _, _ in
-      Task { await reload() }
+      reloadLocalSnapshot()
+      scheduleContinueWatchingRefresh(force: false)
     }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
-      Task { await reload() }
+      Task { await reload(force: true) }
+    }
+    .onDisappear {
+      continueWatchingTask?.cancel()
     }
     .alert(L10n.t("Unable to Start Playback"), isPresented: Binding(
       get: { quickPlayAlertMessage != nil },
@@ -482,10 +487,39 @@ struct WatchlistView: View {
 
   // MARK: - Actions
 
-  private func reload() async {
-    continueWatching = await container.loadMergedContinueWatching(limit: 20)
+  private func reloadLocalSnapshot() {
     watchlist = (try? container.store.fetchWatchlistOnly()) ?? []
     watchHistory = (try? container.store.fetchWatchHistory(limit: 60)) ?? []
+    let snapshot = container.cachedContinueWatching(limit: 20)
+    if continueWatching != snapshot {
+      continueWatching = snapshot
+    }
+  }
+
+  private func scheduleContinueWatchingRefresh(force: Bool = false) {
+    continueWatchingTask?.cancel()
+    continueWatchingTask = Task {
+      let merged = await container.loadMergedContinueWatching(limit: 20, force: force) { updated in
+        if continueWatching != updated {
+          continueWatching = updated
+        }
+      }
+      if !Task.isCancelled && continueWatching != merged {
+        continueWatching = merged
+      }
+    }
+  }
+
+  private func reload(force: Bool = false) async {
+    reloadLocalSnapshot()
+    let merged = await container.loadMergedContinueWatching(limit: 20, force: force) { updated in
+      if continueWatching != updated {
+        continueWatching = updated
+      }
+    }
+    if !Task.isCancelled && continueWatching != merged {
+      continueWatching = merged
+    }
   }
 
   private func removeFromWatchlist(_ entry: WatchlistEntry) {

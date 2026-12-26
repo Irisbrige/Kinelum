@@ -81,6 +81,7 @@ struct HomeView: View {
   @State private var errorMessage: String?
   @State private var quickPlayAlertMessage: String?
   @State private var isNavBarOverHero = true
+  @State private var continueWatchingTask: Task<Void, Never>?
   #if os(iOS)
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
@@ -186,10 +187,12 @@ struct HomeView: View {
             if !hasEnabledSources && !onboardingDismissed {
               noSourceOnboardingBanner
                 .padding(.horizontal, horizontalPadding)
+                .padding(.top, hasHero || !container.relayConfiguration.isConfigured || container.isCatalogOffline ? 0 : topFallbackPadding)
             }
 
             if !continueWatching.isEmpty {
               continueWatchingSection
+                .padding(.top, hasContentBeforeContinueWatching ? 0 : topFallbackPadding)
             }
 
             if !trending.isEmpty {
@@ -266,7 +269,7 @@ struct HomeView: View {
         }
       }
       .refreshable {
-        await loadHome(force: true)
+        await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: true)
       }
     }
     .navigationTitle(L10n.t("Home"))
@@ -276,24 +279,27 @@ struct HomeView: View {
     .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
     #endif
     .task(id: appLanguageRaw) {
-      await loadHome(force: true)
+      refreshLocalSourceAndWatchlistState()
+      refreshContinueWatchingFromCache()
+      await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: false)
     }
     .onChange(of: container.watchDataRevision) { _, _ in
       refreshLocalSourceAndWatchlistState()
-      Task {
-        continueWatching = await container.loadMergedContinueWatching(limit: 15)
-      }
+      refreshContinueWatchingFromCache()
+      scheduleContinueWatchingRefresh(force: false)
     }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
-      Task { await loadHome(force: true) }
+      Task { await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: true) }
+    }
+    .onDisappear {
+      continueWatchingTask?.cancel()
     }
     .sheet(isPresented: $showingAddSourceSheet) {
       let existingCount = (try? container.store.fetchSources().count) ?? 0
       EmbySourceEditorSheet(mode: .add(nextPriority: existingCount)) {
         refreshLocalSourceAndWatchlistState()
-        Task {
-          continueWatching = await container.loadMergedContinueWatching(limit: 15)
-        }
+        refreshContinueWatchingFromCache()
+        scheduleContinueWatchingRefresh(force: true)
       }
       .preferredColorScheme(appearanceMode.preferredColorScheme)
     }
@@ -896,6 +902,45 @@ struct HomeView: View {
 
   // MARK: - Actions & Data Loading
 
+  private var hasContentBeforeContinueWatching: Bool {
+    hasHero
+      || !container.relayConfiguration.isConfigured
+      || container.isCatalogOffline
+      || (!hasEnabledSources && !onboardingDismissed)
+  }
+
+  private func refreshContinueWatchingFromCache() {
+    let snapshot = container.cachedContinueWatching(limit: 15)
+    if continueWatching != snapshot {
+      continueWatching = snapshot
+    }
+  }
+
+  private func scheduleContinueWatchingRefresh(force: Bool = false) {
+    continueWatchingTask?.cancel()
+    continueWatchingTask = Task {
+      await refreshContinueWatching(force: force)
+    }
+  }
+
+  private func refreshContinueWatching(force: Bool = false) async {
+    let merged = await container.loadMergedContinueWatching(limit: 15, force: force) { updated in
+      if continueWatching != updated {
+        continueWatching = updated
+      }
+    }
+    if !Task.isCancelled && continueWatching != merged {
+      continueWatching = merged
+    }
+  }
+
+  private func refreshHomeAndContinueWatching(forceCatalog: Bool, forceContinueWatching: Bool) async {
+    refreshContinueWatchingFromCache()
+    async let homeResult: Void = loadHome(force: forceCatalog)
+    async let continueResult: Void = refreshContinueWatching(force: forceContinueWatching)
+    _ = await (homeResult, continueResult)
+  }
+
   private func loadHome(force: Bool) async {
     guard force || !isLoading else { return }
     isLoading = true
@@ -904,7 +949,6 @@ struct HomeView: View {
     defer { isLoading = false }
 
     let provider = container.catalogProvider
-    async let mergedContinue = container.loadMergedContinueWatching(limit: 15)
 
     async let trendingResult = fetchSafe { try await provider.fetchTrending(kind: nil, timeWindow: "week", page: 1) }
     async let nowPlayingResult = fetchSafe { try await provider.fetchMovieList(category: "now_playing", page: 1) }
@@ -933,8 +977,6 @@ struct HomeView: View {
     if trending.isEmpty && popularMovies.isEmpty && popularTV.isEmpty {
       errorMessage = firstFailure
     }
-
-    continueWatching = await mergedContinue
 
     let candidates = Array(trending.prefix(5))
     Task { await loadHeroLogos(for: candidates) }

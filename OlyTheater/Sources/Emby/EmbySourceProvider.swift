@@ -279,7 +279,6 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       secret: secret
     )
 
-    let isoFormatter = ISO8601DateFormatter()
     var results: [RemoteProgressItem] = []
     for item in items {
       guard let tmdbStr = item.providerIds?["Tmdb"] ?? item.providerIds?["tmdb"],
@@ -288,7 +287,8 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       let kind: MediaKind = (item.type == "Episode") ? .tv : .movie
       let posSec = Double(item.userData?.playbackPositionTicks ?? 0) / 10_000_000.0
       let durSec = Double(item.runTimeTicks ?? 0) / 10_000_000.0
-      let playedAt = item.userData?.lastPlayedDate.flatMap { isoFormatter.date(from: $0) } ?? .now
+      // 严禁在解析失败或缺失时回退到 .now，否则会导致排序错乱且每次刷新都被判定为数据变化
+      let playedAt = Self.parseEmbyDate(item.userData?.lastPlayedDate) ?? .distantPast
 
       results.append(
         RemoteProgressItem(
@@ -306,6 +306,32 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       )
     }
     return results
+  }
+
+  /// 解析 Emby 返回的 ISO-8601 时间字符串（兼容 .NET 7 位小数秒、毫秒、无小数秒及带时区偏移格式）
+  static func parseEmbyDate(_ raw: String?) -> Date? {
+    guard let raw, !raw.isEmpty else { return nil }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: raw) {
+      return date
+    }
+    let standard = ISO8601DateFormatter()
+    standard.formatOptions = [.withInternetDateTime]
+    if let date = standard.date(from: raw) {
+      return date
+    }
+    // 部分 Foundation 版本对超过 3 位的小数秒（如 .1234567Z）解析失败，归一化为毫秒重试
+    if let dotIndex = raw.firstIndex(of: ".") {
+      let afterDot = raw.index(after: dotIndex)
+      let suffixStart = raw[afterDot...].firstIndex(where: { !$0.isNumber }) ?? raw.endIndex
+      let fraction = raw[afterDot..<suffixStart]
+      if fraction.count > 3 {
+        let normalized = String(raw[..<afterDot]) + fraction.prefix(3) + raw[suffixStart...]
+        return fractional.date(from: normalized)
+      }
+    }
+    return nil
   }
 
   func browseItems(
