@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import MediaPlayer
 import OlyPlaybackCore
 import OlyPlaybackModel
 @testable import OlyTheater
@@ -119,5 +121,26 @@ struct SleepAssertionAndNowPlayingTests {
     #expect(bridge.lastSnapshot == nil)
 
     session.close()
+  }
+
+  @Test func nowPlayingArtworkRequestHandlerCanRunOffMainActor() async throws {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let context = try #require(
+      CGContext(
+        data: nil,
+        width: 8,
+        height: 8,
+        bitsPerComponent: 8,
+        bytesPerRow: 32,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    )
+    let cgImage = try #require(context.makeImage())
+    nonisolated(unsafe) let artwork = NowPlayingBridge.makeArtwork(from: cgImage)
+    let ok = await Task.detached {
+      artwork.image(at: CGSize(width: 8, height: 8)) != nil
+    }.value
+    #expect(ok)
   }
 }

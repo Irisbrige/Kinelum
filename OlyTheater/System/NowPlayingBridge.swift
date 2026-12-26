@@ -150,7 +150,8 @@ final class NowPlayingBridge {
     }
   }
 
-  private static func makeArtwork(from cgImage: CGImage) -> MPMediaItemArtwork {
+  /// MediaPlayer 会在后台队列调用 artwork 的 requestHandler，必须标记为 nonisolated，避免继承 MainActor 隔离导致断言崩溃。
+  nonisolated static func makeArtwork(from cgImage: CGImage) -> MPMediaItemArtwork {
     let size = CGSize(width: cgImage.width, height: cgImage.height)
     #if canImport(AppKit)
     let image = NSImage(cgImage: cgImage, size: size)
@@ -167,7 +168,7 @@ final class NowPlayingBridge {
     let commandCenter = MPRemoteCommandCenter.shared()
 
     commandCenter.playCommand.isEnabled = true
-    commandCenter.playCommand.addTarget { [weak self] _ in
+    commandCenter.playCommand.addTarget { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         self?.activeSession?.play()
       }
@@ -175,7 +176,7 @@ final class NowPlayingBridge {
     }
 
     commandCenter.pauseCommand.isEnabled = true
-    commandCenter.pauseCommand.addTarget { [weak self] _ in
+    commandCenter.pauseCommand.addTarget { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         self?.activeSession?.pause()
       }
@@ -183,7 +184,7 @@ final class NowPlayingBridge {
     }
 
     commandCenter.togglePlayPauseCommand.isEnabled = true
-    commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
+    commandCenter.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         self?.activeSession?.togglePlayPause()
       }
@@ -191,7 +192,7 @@ final class NowPlayingBridge {
     }
 
     commandCenter.changePlaybackPositionCommand.isEnabled = true
-    commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
+    commandCenter.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
       guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
         return .commandFailed
       }
@@ -204,7 +205,7 @@ final class NowPlayingBridge {
 
     commandCenter.skipForwardCommand.isEnabled = true
     commandCenter.skipForwardCommand.preferredIntervals = [NSNumber(value: TheaterSettingsDefaults.skipIntervalSeconds)]
-    commandCenter.skipForwardCommand.addTarget { [weak self] event in
+    commandCenter.skipForwardCommand.addTarget { @Sendable [weak self] event in
       let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? TheaterSettingsDefaults.skipIntervalSeconds
       Task { @MainActor [weak self] in
         await self?.activeSession?.skip(by: interval)
@@ -214,7 +215,7 @@ final class NowPlayingBridge {
 
     commandCenter.skipBackwardCommand.isEnabled = true
     commandCenter.skipBackwardCommand.preferredIntervals = [NSNumber(value: TheaterSettingsDefaults.skipIntervalSeconds)]
-    commandCenter.skipBackwardCommand.addTarget { [weak self] event in
+    commandCenter.skipBackwardCommand.addTarget { @Sendable [weak self] event in
       let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? TheaterSettingsDefaults.skipIntervalSeconds
       Task { @MainActor [weak self] in
         await self?.activeSession?.skip(by: -interval)
@@ -223,7 +224,7 @@ final class NowPlayingBridge {
     }
 
     commandCenter.nextTrackCommand.isEnabled = false
-    commandCenter.nextTrackCommand.addTarget { [weak self] _ in
+    commandCenter.nextTrackCommand.addTarget { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         await self?.activeSession?.playNextEpisode()
       }
@@ -231,7 +232,7 @@ final class NowPlayingBridge {
     }
 
     commandCenter.previousTrackCommand.isEnabled = false
-    commandCenter.previousTrackCommand.addTarget { [weak self] _ in
+    commandCenter.previousTrackCommand.addTarget { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         await self?.activeSession?.playPreviousEpisode()
       }

@@ -162,7 +162,7 @@ final class DefaultIOSSystemControlDriver: IOSSystemControlDriver {
   private func startObservingSystemVolumeIfNeeded() {
     guard outputVolumeObservation == nil else { return }
     let session = AVAudioSession.sharedInstance()
-    outputVolumeObservation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+    outputVolumeObservation = session.observe(\.outputVolume, options: [.new]) { @Sendable [weak self] _, change in
       guard let volume = change.newValue, volume.isFinite else { return }
       let clamped = min(max(Double(volume), 0.0), 1.0)
       Task { @MainActor [weak self] in
