@@ -397,6 +397,7 @@ struct CinemaSpecBadge: View {
 struct CinemaSectionHeader: View {
   let title: String
   var subtitle: String? = nil
+  var onMore: (() -> Void)? = nil
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -421,7 +422,43 @@ struct CinemaSectionHeader: View {
       }
       #endif
       Spacer()
+      if let onMore {
+        SectionMoreButton(action: onMore)
+      }
     }
+  }
+}
+
+private struct SectionMoreButton: View {
+  let action: () -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(L10n.t("More"))
+          #if os(macOS)
+          .font(.system(size: 13, weight: .regular))
+          #else
+          .font(.subheadline.weight(.medium))
+          #endif
+        Image(systemName: "chevron.right")
+          .font(.system(size: 10.5, weight: .semibold))
+          .offset(x: isHovered ? 2 : 0)
+      }
+      .foregroundStyle(isHovered ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
+      .padding(.vertical, 2)
+      .padding(.leading, 8)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    #if os(macOS)
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.14)) {
+        isHovered = hovering
+      }
+    }
+    #endif
   }
 }
 

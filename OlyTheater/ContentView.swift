@@ -55,6 +55,7 @@ enum CatalogRoute: Hashable {
   case media(CanonicalMediaID)
   case person(Int)
   case collection(Int)
+  case categoryList(HomeCategory)
   case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String)
 }
 
@@ -302,7 +303,10 @@ private struct MacGalleryRootView: View {
   private func rootView(for section: SidebarSection) -> some View {
     switch section {
     case .home:
-      HomeView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+      HomeView(
+        onSelectMedia: { path.append(CatalogRoute.media($0)) },
+        onSelectCategory: { path.append(CatalogRoute.categoryList($0)) }
+      )
     case .movies:
       DiscoverGridView(kind: .movie, onSelectMedia: { path.append(CatalogRoute.media($0)) })
     case .tvShows:
@@ -344,6 +348,11 @@ private struct MacGalleryRootView: View {
     case let .collection(collectionID):
       CollectionDetailView(
         collectionID: collectionID,
+        onSelectMedia: { path.append(CatalogRoute.media($0)) }
+      )
+    case let .categoryList(category):
+      HomeCategoryListView(
+        category: category,
         onSelectMedia: { path.append(CatalogRoute.media($0)) }
       )
     case let .sourceBrowse(source, parentID, title):
@@ -501,7 +510,10 @@ private struct IOSRootTabView: View {
     TabView(selection: $activeTab) {
       Tab(L10n.t("Home"), systemImage: "sparkles.tv", value: IOSTab.home) {
         NavigationStack(path: $homePath) {
-          HomeView(onSelectMedia: { homePath.append(CatalogRoute.media($0)) })
+          HomeView(
+            onSelectMedia: { homePath.append(CatalogRoute.media($0)) },
+            onSelectCategory: { homePath.append(CatalogRoute.categoryList($0)) }
+          )
             .toolbar { settingsToolbarButton }
             .navigationDestination(for: CatalogRoute.self) { route in
               routeDestination(route, path: $homePath)
@@ -606,6 +618,11 @@ private struct IOSRootTabView: View {
     case let .collection(collectionID):
       CollectionDetailView(
         collectionID: collectionID,
+        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+      )
+    case let .categoryList(category):
+      HomeCategoryListView(
+        category: category,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
       )
     case let .sourceBrowse(source, parentID, title):

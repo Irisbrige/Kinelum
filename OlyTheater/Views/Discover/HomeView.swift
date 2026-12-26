@@ -9,10 +9,40 @@ import SwiftUI
 struct HomeView: View {
   private struct CuratedRowData: Identifiable {
     let id: String
-    let title: String
-    let subtitle: String
+    let category: HomeCategory
     let items: [MediaSummary]
   }
+
+  private static let nowPlayingCategory = HomeCategory.movieList(
+    category: "now_playing",
+    titleKey: "Now Playing",
+    subtitleKey: "In Theaters & Digital"
+  )
+  private static let onTheAirCategory = HomeCategory.tvList(
+    category: "on_the_air",
+    titleKey: "On The Air",
+    subtitleKey: "Currently Airing Series"
+  )
+  private static let popularMoviesCategory = HomeCategory.movieList(
+    category: "popular",
+    titleKey: "Popular Movies",
+    subtitleKey: "Now Streaming"
+  )
+  private static let popularTVCategory = HomeCategory.tvList(
+    category: "popular",
+    titleKey: "Popular TV Shows",
+    subtitleKey: "Binge-Worthy"
+  )
+  private static let topRatedMoviesCategory = HomeCategory.movieList(
+    category: "top_rated",
+    titleKey: "Top Rated Classics",
+    subtitleKey: "Critically Acclaimed"
+  )
+  private static let topRatedTVCategory = HomeCategory.tvList(
+    category: "top_rated",
+    titleKey: "Top Rated Series",
+    subtitleKey: "All-Time Favorites"
+  )
 
   @Environment(AppContainer.self) private var container
   @Environment(\.colorScheme) private var colorScheme
@@ -25,6 +55,7 @@ struct HomeView: View {
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   let onSelectMedia: (CanonicalMediaID) -> Void
+  var onSelectCategory: (HomeCategory) -> Void = { _ in }
 
   @State private var continueWatching: [WatchProgress] = []
   @State private var trending: [MediaSummary] = []
@@ -43,6 +74,9 @@ struct HomeView: View {
   @State private var isResolvingHeroPlay = false
   @State private var heroIndex = 0
   @State private var heroScrollIndex: Int? = 0
+  #if os(macOS)
+  @State private var isHoveringHero = false
+  #endif
   @State private var isLoading = false
   @State private var errorMessage: String?
   @State private var quickPlayAlertMessage: String?
@@ -160,56 +194,49 @@ struct HomeView: View {
 
             if !trending.isEmpty {
               carouselSection(
-                title: L10n.t("Trending This Week"),
-                subtitle: L10n.t("Global Top Picks"),
+                category: .trending,
                 items: trending
               )
             }
             if !nowPlayingMovies.isEmpty {
               carouselSection(
-                title: L10n.t("Now Playing"),
-                subtitle: L10n.t("In Theaters & Digital"),
+                category: Self.nowPlayingCategory,
                 items: nowPlayingMovies
               )
             }
             if !onTheAirTV.isEmpty {
               carouselSection(
-                title: L10n.t("On The Air"),
-                subtitle: L10n.t("Currently Airing Series"),
+                category: Self.onTheAirCategory,
                 items: onTheAirTV
               )
             }
             if !popularMovies.isEmpty {
               carouselSection(
-                title: L10n.t("Popular Movies"),
-                subtitle: L10n.t("Now Streaming"),
+                category: Self.popularMoviesCategory,
                 items: popularMovies
               )
             }
             if !popularTV.isEmpty {
               carouselSection(
-                title: L10n.t("Popular TV Shows"),
-                subtitle: L10n.t("Binge-Worthy"),
+                category: Self.popularTVCategory,
                 items: popularTV
               )
             }
             if !topRatedMovies.isEmpty {
               carouselSection(
-                title: L10n.t("Top Rated Classics"),
-                subtitle: L10n.t("Critically Acclaimed"),
+                category: Self.topRatedMoviesCategory,
                 items: topRatedMovies
               )
             }
             if !topRatedTV.isEmpty {
               carouselSection(
-                title: L10n.t("Top Rated Series"),
-                subtitle: L10n.t("All-Time Favorites"),
+                category: Self.topRatedTVCategory,
                 items: topRatedTV
               )
             }
 
             ForEach(curatedPlatformRows) { row in
-              carouselSection(title: row.title, subtitle: row.subtitle, items: row.items)
+              carouselSection(category: row.category, items: row.items)
             }
 
             if isLoading && trending.isEmpty {
@@ -354,14 +381,57 @@ struct HomeView: View {
         heroOverlayContent(for: active)
           .padding(.horizontal, horizontalPadding)
           .padding(.bottom, heroBottomPadding)
+
+        #if os(macOS)
+        if heroCandidates.count > 1 {
+          heroEdgeScrollControls(safeIndex: safeIndex, total: heroCandidates.count)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .padding(.horizontal, 16)
+        }
+        #endif
       }
       .frame(width: width, height: stretchedHeight)
       .clipped()
       .offset(y: -pullDown)
+      #if os(macOS)
+      .onHover { hovering in
+        withAnimation(.easeOut(duration: 0.16)) {
+          isHoveringHero = hovering
+        }
+      }
+      #endif
     }
     .frame(maxWidth: .infinity)
     .frame(height: heroHeight)
   }
+
+  #if os(macOS)
+  private func heroEdgeScrollControls(safeIndex: Int, total: Int) -> some View {
+    let canGoPrevious = safeIndex > 0
+    let canGoNext = safeIndex < total - 1
+    return HStack {
+      CarouselEdgeScrollButton(direction: .left, onBackdrop: true, size: 40) {
+        withAnimation(.smooth(duration: 0.4)) {
+          heroIndex = max(0, safeIndex - 1)
+        }
+      }
+      .opacity(canGoPrevious ? (isHoveringHero ? 1.0 : 0.72) : 0)
+      .allowsHitTesting(canGoPrevious)
+
+      Spacer()
+
+      CarouselEdgeScrollButton(direction: .right, onBackdrop: true, size: 40) {
+        withAnimation(.smooth(duration: 0.4)) {
+          heroIndex = min(total - 1, safeIndex + 1)
+        }
+      }
+      .opacity(canGoNext ? (isHoveringHero ? 1.0 : 0.72) : 0)
+      .allowsHitTesting(canGoNext)
+    }
+    .animation(.easeOut(duration: 0.18), value: canGoPrevious)
+    .animation(.easeOut(duration: 0.18), value: canGoNext)
+  }
+  #endif
 
   private func heroBackdropSlide(
     for item: MediaSummary,
@@ -667,59 +737,64 @@ struct HomeView: View {
   private var continueWatchingSection: some View {
     VStack(alignment: .leading, spacing: 16) {
       #if os(macOS)
-      CinemaSectionHeader(title: L10n.t("Continue Watching"))
-        .padding(.horizontal, horizontalPadding)
+      CinemaSectionHeader(
+        title: L10n.t("Continue Watching"),
+        onMore: { onSelectCategory(.continueWatching) }
+      )
+      .padding(.horizontal, horizontalPadding)
       #else
       CinemaSectionHeader(
         title: L10n.t("Continue Watching"),
-        subtitle: L10n.t("Synced Across Sources")
+        subtitle: L10n.t("Synced Across Sources"),
+        onMore: { onSelectCategory(.continueWatching) }
       )
       .padding(.horizontal, horizontalPadding)
       #endif
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: cardGap) {
-          ForEach(continueWatching) { item in
+      HorizontalScrollCarousel(
+        horizontalPadding: horizontalPadding,
+        verticalPadding: 6,
+        cardGap: cardGap,
+        artworkHeight: continueCardWidth * 9 / 16
+      ) {
+        ForEach(continueWatching) { item in
+          Button {
+            onSelectMedia(item.canonicalID)
+          } label: {
+            ContinueWatchingCardView(
+              item: item,
+              width: continueCardWidth
+            )
+          }
+          .buttonStyle(.plain)
+          .contextMenu {
+            Button {
+              Task { await quickPlayContinueItem(item) }
+            } label: {
+              Label(L10n.t("Play Best Source"), systemImage: "play.fill")
+            }
+
             Button {
               onSelectMedia(item.canonicalID)
             } label: {
-              ContinueWatchingCardView(
-                item: item,
-                width: continueCardWidth
-              )
+              Label(L10n.t("View Details"), systemImage: "info.circle")
             }
-            .buttonStyle(.plain)
-            .contextMenu {
-              Button {
-                Task { await quickPlayContinueItem(item) }
-              } label: {
-                Label(L10n.t("Play Best Source"), systemImage: "play.fill")
-              }
 
-              Button {
-                onSelectMedia(item.canonicalID)
-              } label: {
-                Label(L10n.t("View Details"), systemImage: "info.circle")
-              }
+            Divider()
 
-              Divider()
+            Button {
+              container.markContinueWatchingItemWatched(item)
+            } label: {
+              Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
+            }
 
-              Button {
-                container.markContinueWatchingItemWatched(item)
-              } label: {
-                Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
-              }
-
-              Button(role: .destructive) {
-                container.removeFromContinueWatching(item)
-              } label: {
-                Label(L10n.t("Remove from Continue Watching"), systemImage: "eye.slash")
-              }
+            Button(role: .destructive) {
+              container.removeFromContinueWatching(item)
+            } label: {
+              Label(L10n.t("Remove from Continue Watching"), systemImage: "eye.slash")
             }
           }
         }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.vertical, 6)
       }
     }
   }
@@ -732,33 +807,41 @@ struct HomeView: View {
     #endif
   }
 
-  private func carouselSection(title: String, subtitle: String, items: [MediaSummary]) -> some View {
+  private func carouselSection(category: HomeCategory, items: [MediaSummary]) -> some View {
     VStack(alignment: .leading, spacing: 16) {
       #if os(macOS)
-      CinemaSectionHeader(title: title)
-        .padding(.horizontal, horizontalPadding)
+      CinemaSectionHeader(
+        title: category.title,
+        onMore: { onSelectCategory(category) }
+      )
+      .padding(.horizontal, horizontalPadding)
       #else
-      CinemaSectionHeader(title: title, subtitle: subtitle)
-        .padding(.horizontal, horizontalPadding)
+      CinemaSectionHeader(
+        title: category.title,
+        subtitle: category.subtitle,
+        onMore: { onSelectCategory(category) }
+      )
+      .padding(.horizontal, horizontalPadding)
       #endif
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: cardGap) {
-          ForEach(items) { item in
-            Button {
-              onSelectMedia(item.canonicalID)
-            } label: {
-              PosterCardView(
-                item: item,
-                width: posterWidth,
-                isPlayable: container.isMediaPlayable(item.canonicalID)
-              )
-            }
-            .buttonStyle(.plain)
+      HorizontalScrollCarousel(
+        horizontalPadding: horizontalPadding,
+        verticalPadding: 8,
+        cardGap: cardGap,
+        artworkHeight: posterWidth * 1.5
+      ) {
+        ForEach(items) { item in
+          Button {
+            onSelectMedia(item.canonicalID)
+          } label: {
+            PosterCardView(
+              item: item,
+              width: posterWidth,
+              isPlayable: container.isMediaPlayable(item.canonicalID)
+            )
           }
+          .buttonStyle(.plain)
         }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.vertical, 8)
       }
     }
   }
@@ -877,12 +960,32 @@ struct HomeView: View {
 
   private func loadCuratedPlatformRows() async {
     let provider = container.catalogProvider
-    let specs: [(id: String, title: String, subtitle: String, filter: DiscoverFilter)] = [
-      ("netflix", "Netflix", L10n.t("Streaming Originals"), DiscoverFilter(kind: .tv, networkIDs: [213])),
-      ("appletv", "Apple TV+", L10n.t("Streaming Originals"), DiscoverFilter(kind: .tv, networkIDs: [2552])),
-      ("hbo", "HBO", L10n.t("Prestige Drama"), DiscoverFilter(kind: .tv, networkIDs: [49])),
-      ("disney", "Disney+", L10n.t("Family & Franchises"), DiscoverFilter(kind: .tv, networkIDs: [2739])),
-      ("anime", L10n.t("Anime Picks"), L10n.t("Japanese Animation"), DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")),
+    let specs: [(id: String, category: HomeCategory, filter: DiscoverFilter)] = [
+      (
+        "netflix",
+        .discover(id: "netflix", title: "Netflix", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [213])),
+        DiscoverFilter(kind: .tv, networkIDs: [213])
+      ),
+      (
+        "appletv",
+        .discover(id: "appletv", title: "Apple TV+", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2552])),
+        DiscoverFilter(kind: .tv, networkIDs: [2552])
+      ),
+      (
+        "hbo",
+        .discover(id: "hbo", title: "HBO", subtitleKey: "Prestige Drama", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [49])),
+        DiscoverFilter(kind: .tv, networkIDs: [49])
+      ),
+      (
+        "disney",
+        .discover(id: "disney", title: "Disney+", subtitleKey: "Family & Franchises", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2739])),
+        DiscoverFilter(kind: .tv, networkIDs: [2739])
+      ),
+      (
+        "anime",
+        .discover(id: "anime", title: "Anime Picks", subtitleKey: "Japanese Animation", isLocalizedTitle: true, filter: DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")),
+        DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")
+      ),
     ]
 
     let rows: [(Int, CuratedRowData?)] = await withTaskGroup(of: (Int, CuratedRowData?).self) { group in
@@ -891,7 +994,7 @@ struct HomeView: View {
           guard let page = try? await provider.discover(spec.filter), !page.items.isEmpty else {
             return (index, nil)
           }
-          return (index, CuratedRowData(id: spec.id, title: spec.title, subtitle: spec.subtitle, items: page.items))
+          return (index, CuratedRowData(id: spec.id, category: spec.category, items: page.items))
         }
       }
       var collected: [(Int, CuratedRowData?)] = []
