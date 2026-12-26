@@ -132,6 +132,11 @@ struct MediaDetailView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
     .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
+    .toolbar {
+      if let detail {
+        iosDetailTrailingToolbarItems(for: detail)
+      }
+    }
     #else
     .navigationTitle(detail?.title ?? "")
     #endif
@@ -638,10 +643,11 @@ struct MediaDetailView: View {
           }
           #endif
 
-          // 主操作按钮行
+          // 主操作按钮行（iOS 其余操作按钮移至右上角导航栏）
           HStack(spacing: 10) {
             primaryActionButton(for: detail)
 
+            #if os(macOS)
             Button {
               toggleWatchlist(detail: detail)
             } label: {
@@ -674,8 +680,12 @@ struct MediaDetailView: View {
               .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: movieWatched, onBackdrop: true))
               .help(movieWatched ? L10n.t("Watched") : L10n.t("Mark as Watched"))
             }
+            #endif
 
             if let trailerURL = detail.trailers.first(where: { $0.watchURL != nil })?.watchURL {
+              #if os(iOS)
+              Spacer(minLength: 8)
+              #endif
               Button {
                 openURL(trailerURL)
               } label: {
@@ -696,6 +706,42 @@ struct MediaDetailView: View {
     .frame(maxWidth: .infinity)
     .frame(height: heroHeight)
   }
+
+  #if os(iOS)
+  @ToolbarContentBuilder
+  private func iosDetailTrailingToolbarItems(for detail: MediaDetail) -> some ToolbarContent {
+    let activeTint = isOverImmersiveHero ? TheaterTheme.cinemaGold : theaterAccent
+
+    ToolbarItemGroup(placement: .topBarTrailing) {
+      Button {
+        toggleWatchlist(detail: detail)
+      } label: {
+        Image(systemName: isInWatchlist ? "bookmark.fill" : "bookmark")
+          .foregroundStyle(isInWatchlist ? activeTint : Color.primary)
+      }
+      .accessibilityLabel(isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"))
+
+      Button {
+        toggleFavorite(detail: detail)
+      } label: {
+        Image(systemName: isFavorite ? "heart.fill" : "heart")
+          .foregroundStyle(isFavorite ? activeTint : Color.primary)
+      }
+      .accessibilityLabel(isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"))
+
+      if detail.canonicalID.kind == .movie {
+        let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
+        Button {
+          toggleMovieWatched(detail: detail)
+        } label: {
+          Image(systemName: movieWatched ? "checkmark.circle.fill" : "checkmark.circle")
+            .foregroundStyle(movieWatched ? activeTint : Color.primary)
+        }
+        .accessibilityLabel(movieWatched ? L10n.t("Watched") : L10n.t("Mark as Watched"))
+      }
+    }
+  }
+  #endif
 
   @ViewBuilder
   private func primaryActionButton(for detail: MediaDetail) -> some View {
