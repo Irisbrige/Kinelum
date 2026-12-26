@@ -160,7 +160,7 @@ actor SourceAggregator {
 
           for await (sourceID, result, seasonMap) in group {
             if let season, let seasonMap, context.canonicalID.kind == .tv {
-              await self.storeSeasonStreams(
+              self.storeSeasonStreams(
                 seasonMap,
                 sourceID: sourceID,
                 tvID: context.canonicalID.tmdbID,
@@ -234,7 +234,7 @@ actor SourceAggregator {
 
         for entry in enabledSources {
           if !forceRefresh,
-             let cached = await self.cachedSeasonStreams(
+             let cached = self.cachedSeasonStreams(
                sourceID: entry.config.id,
                tvID: context.canonicalID.tmdbID,
                season: season
@@ -291,7 +291,7 @@ actor SourceAggregator {
           for await (sourceID, result) in group {
             switch result {
             case let .success(seasonMap):
-              await self.storeSeasonStreams(
+              self.storeSeasonStreams(
                 seasonMap,
                 sourceID: sourceID,
                 tvID: context.canonicalID.tmdbID,
