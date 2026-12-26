@@ -66,13 +66,12 @@ nonisolated struct WatchProgress: Identifiable, Hashable, Sendable {
   }
 }
 
-/// 收藏 / 想看 / 本片偏好源值模型
+/// 片单 / 本片偏好源值模型
 nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
   var id: String { canonicalID.storageKey }
   let canonicalID: CanonicalMediaID
   let titleSnapshot: String
   let posterPathSnapshot: String?
-  let isFavorite: Bool
   let isInWatchlist: Bool
   let preferredSourceID: UUID?
   let preferredAudioLanguage: String?
@@ -85,7 +84,6 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
     canonicalID: CanonicalMediaID,
     titleSnapshot: String,
     posterPathSnapshot: String? = nil,
-    isFavorite: Bool = false,
     isInWatchlist: Bool = false,
     preferredSourceID: UUID? = nil,
     preferredAudioLanguage: String? = nil,
@@ -97,7 +95,6 @@ nonisolated struct WatchlistEntry: Identifiable, Hashable, Sendable {
     self.canonicalID = canonicalID
     self.titleSnapshot = titleSnapshot
     self.posterPathSnapshot = posterPathSnapshot
-    self.isFavorite = isFavorite
     self.isInWatchlist = isInWatchlist
     self.preferredSourceID = preferredSourceID
     self.preferredAudioLanguage = preferredAudioLanguage

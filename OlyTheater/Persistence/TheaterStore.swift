@@ -9,6 +9,7 @@ final class TheaterStore {
   init(modelContext: ModelContext, vault: CredentialVault) {
     self.modelContext = modelContext
     self.vault = vault
+    try? migrateLegacyFavoritesIntoWatchlist()
   }
 
   // MARK: - Media Sources
@@ -400,11 +401,7 @@ final class TheaterStore {
   }
 
   func fetchWatchlistItems() throws -> [WatchlistEntry] {
-    let descriptor = FetchDescriptor<WatchlistRecord>(
-      predicate: #Predicate { $0.isInWatchlist || $0.isFavorite },
-      sortBy: [SortDescriptor(\WatchlistRecord.updatedAt, order: .reverse)]
-    )
-    return try modelContext.fetch(descriptor).map { $0.toValue() }
+    try fetchWatchlistOnly()
   }
 
   func fetchWatchlistOnly() throws -> [WatchlistEntry] {
@@ -415,46 +412,18 @@ final class TheaterStore {
     return try modelContext.fetch(descriptor).map { $0.toValue() }
   }
 
-  func fetchFavorites() throws -> [WatchlistEntry] {
+  /// 将历史“喜爱”记录一次性并入片单，避免合并功能后丢失旧数据
+  func migrateLegacyFavoritesIntoWatchlist() throws {
     let descriptor = FetchDescriptor<WatchlistRecord>(
-      predicate: #Predicate { $0.isFavorite },
-      sortBy: [SortDescriptor(\WatchlistRecord.updatedAt, order: .reverse)]
+      predicate: #Predicate { $0.isFavorite }
     )
-    return try modelContext.fetch(descriptor).map { $0.toValue() }
-  }
-
-  @discardableResult
-  func setFavorite(
-    _ isFavorite: Bool,
-    for canonicalID: CanonicalMediaID,
-    titleSnapshot: String,
-    posterPathSnapshot: String? = nil
-  ) throws -> WatchlistEntry {
-    let key = canonicalID.storageKey
-    var descriptor = FetchDescriptor<WatchlistRecord>(
-      predicate: #Predicate { $0.canonicalKey == key }
-    )
-    descriptor.fetchLimit = 1
-
-    let record: WatchlistRecord
-    if let existing = try modelContext.fetch(descriptor).first {
-      existing.isFavorite = isFavorite
-      existing.titleSnapshot = titleSnapshot
-      existing.posterPathSnapshot = posterPathSnapshot
-      existing.updatedAt = .now
-      record = existing
-    } else {
-      let created = WatchlistRecord(
-        canonicalID: canonicalID,
-        titleSnapshot: titleSnapshot,
-        posterPathSnapshot: posterPathSnapshot,
-        isFavorite: isFavorite
-      )
-      modelContext.insert(created)
-      record = created
+    let legacyRecords = try modelContext.fetch(descriptor)
+    guard !legacyRecords.isEmpty else { return }
+    for record in legacyRecords {
+      record.isInWatchlist = true
+      record.isFavorite = false
     }
     try modelContext.save()
-    return record.toValue()
   }
 
   @discardableResult

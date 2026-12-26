@@ -4,7 +4,6 @@ import SwiftUI
 struct WatchlistView: View {
   private enum LibraryTab: String, CaseIterable, Identifiable {
     case watchlist
-    case favorites
     case history
 
     var id: String { rawValue }
@@ -12,7 +11,6 @@ struct WatchlistView: View {
     var title: String {
       switch self {
       case .watchlist: L10n.t("Watchlist")
-      case .favorites: L10n.t("Favorites")
       case .history: L10n.t("History")
       }
     }
@@ -20,7 +18,6 @@ struct WatchlistView: View {
     var systemImage: String {
       switch self {
       case .watchlist: "bookmark"
-      case .favorites: "heart"
       case .history: "clock.arrow.circlepath"
       }
     }
@@ -37,7 +34,6 @@ struct WatchlistView: View {
   @State private var selectedTab: LibraryTab = .watchlist
   @State private var continueWatching: [WatchProgress] = []
   @State private var watchlist: [WatchlistEntry] = []
-  @State private var favorites: [WatchlistEntry] = []
   @State private var watchHistory: [WatchProgress] = []
   @State private var quickPlayAlertMessage: String?
   #if os(iOS)
@@ -119,16 +115,7 @@ struct WatchlistView: View {
               entries: watchlist,
               emptyIcon: "bookmark",
               emptyTitle: L10n.t("No Saved Watchlist Titles"),
-              emptyDescription: L10n.t("Bookmark movies or TV shows to build your watchlist."),
-              isFavoriteTab: false
-            )
-          case .favorites:
-            entryGridSection(
-              entries: favorites,
-              emptyIcon: "heart",
-              emptyTitle: L10n.t("No Favorite Titles Yet"),
-              emptyDescription: L10n.t("Tap the heart button on any title to keep your favorites here."),
-              isFavoriteTab: true
+              emptyDescription: L10n.t("Bookmark movies or TV shows to build your watchlist.")
             )
           case .history:
             historySection
@@ -277,7 +264,6 @@ struct WatchlistView: View {
   private func countForTab(_ tab: LibraryTab) -> Int {
     switch tab {
     case .watchlist: watchlist.count
-    case .favorites: favorites.count
     case .history: watchHistory.count
     }
   }
@@ -287,8 +273,7 @@ struct WatchlistView: View {
     entries: [WatchlistEntry],
     emptyIcon: String,
     emptyTitle: String,
-    emptyDescription: String,
-    isFavoriteTab: Bool
+    emptyDescription: String
   ) -> some View {
     if entries.isEmpty {
       VStack(spacing: 10) {
@@ -344,18 +329,10 @@ struct WatchlistView: View {
 
             Divider()
 
-            if isFavoriteTab {
-              Button(role: .destructive) {
-                removeFavorite(entry)
-              } label: {
-                Label(L10n.t("Remove from Favorites"), systemImage: "heart.slash")
-              }
-            } else {
-              Button(role: .destructive) {
-                removeFromWatchlist(entry)
-              } label: {
-                Label(L10n.t("Remove from Watchlist"), systemImage: "bookmark.slash")
-              }
+            Button(role: .destructive) {
+              removeFromWatchlist(entry)
+            } label: {
+              Label(L10n.t("Remove from Watchlist"), systemImage: "bookmark.slash")
             }
           }
         }
@@ -508,22 +485,11 @@ struct WatchlistView: View {
   private func reload() async {
     continueWatching = await container.loadMergedContinueWatching(limit: 20)
     watchlist = (try? container.store.fetchWatchlistOnly()) ?? []
-    favorites = (try? container.store.fetchFavorites()) ?? []
     watchHistory = (try? container.store.fetchWatchHistory(limit: 60)) ?? []
   }
 
   private func removeFromWatchlist(_ entry: WatchlistEntry) {
     _ = try? container.store.setWatchlist(
-      false,
-      for: entry.canonicalID,
-      titleSnapshot: entry.titleSnapshot,
-      posterPathSnapshot: entry.posterPathSnapshot
-    )
-    container.notifyWatchDataChanged()
-  }
-
-  private func removeFavorite(_ entry: WatchlistEntry) {
-    _ = try? container.store.setFavorite(
       false,
       for: entry.canonicalID,
       titleSnapshot: entry.titleSnapshot,

@@ -177,24 +177,33 @@ struct TheaterStoreTests {
     #expect(afterEdit[0].enablePlayableIndex == true)
   }
 
-  @Test func favoritesWatchlistHistoryAndMarkUnwatchedWorkIndependently() throws {
+  @Test func watchlistLegacyFavoriteMigrationHistoryAndMarkUnwatchedWork() throws {
     let harness = try makeStore()
     let store = harness.store
     let dune = CanonicalMediaID(kind: .movie, tmdbID: 693134)
     let got = CanonicalMediaID(kind: .tv, tmdbID: 1399)
 
-    // Watchlist 与 Favorite 独立维护
+    // 片单增删
     _ = try store.setWatchlist(true, for: dune, titleSnapshot: "Dune: Part Two")
-    _ = try store.setFavorite(true, for: got, titleSnapshot: "Game of Thrones")
-    _ = try store.setFavorite(true, for: dune, titleSnapshot: "Dune: Part Two")
-
     #expect(try store.fetchWatchlistOnly().map(\.canonicalID) == [dune])
-    #expect(Set(try store.fetchFavorites().map(\.canonicalID)) == Set([dune, got]))
 
-    // 取消 Watchlist 不影响 Favorite
+    // 历史 isFavorite 记录迁移并入片单并清零旧标记
+    let legacyFavorite = WatchlistRecord(
+      canonicalID: got,
+      titleSnapshot: "Game of Thrones",
+      isFavorite: true,
+      isInWatchlist: false
+    )
+    harness.container.mainContext.insert(legacyFavorite)
+    try harness.container.mainContext.save()
+
+    try store.migrateLegacyFavoritesIntoWatchlist()
+    #expect(Set(try store.fetchWatchlistOnly().map(\.canonicalID)) == Set([dune, got]))
+    #expect(legacyFavorite.isFavorite == false)
+    #expect(legacyFavorite.isInWatchlist == true)
+
     _ = try store.setWatchlist(false, for: dune, titleSnapshot: "Dune: Part Two")
-    #expect(try store.fetchWatchlistOnly().isEmpty)
-    #expect(Set(try store.fetchFavorites().map(\.canonicalID)) == Set([dune, got]))
+    #expect(try store.fetchWatchlistOnly().map(\.canonicalID) == [got])
 
     // 观看历史按 lastPlayedAt 倒序返回，且 markUnwatched 清除已看与断点
     let t1 = Date(timeIntervalSince1970: 1_750_000_000)

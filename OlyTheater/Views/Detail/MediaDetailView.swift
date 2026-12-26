@@ -37,7 +37,6 @@ struct MediaDetailView: View {
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
   @State private var isInWatchlist = false
-  @State private var isFavorite = false
   @State private var isLoading = false
   @State private var isLoadingSeason = false
   @State private var errorMessage: String?
@@ -148,7 +147,6 @@ struct MediaDetailView: View {
       if let loaded = detail {
         let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
         isInWatchlist = entry?.isInWatchlist ?? false
-        isFavorite = entry?.isFavorite ?? false
         preferredSourceID = entry?.preferredSourceID
       }
     }
@@ -658,16 +656,6 @@ struct MediaDetailView: View {
             }
             .buttonStyle(CinemaGlassButtonStyle(isActive: isInWatchlist, onBackdrop: true))
 
-            Button {
-              toggleFavorite(detail: detail)
-            } label: {
-              Image(systemName: isFavorite ? "heart.fill" : "heart")
-                .font(.system(size: 13.5, weight: .medium))
-                .frame(width: 16, height: 16)
-            }
-            .buttonStyle(CinemaGlassButtonStyle(compact: true, isActive: isFavorite, onBackdrop: true))
-            .help(isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"))
-
             if detail.canonicalID.kind == .movie {
               let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
               Button {
@@ -720,14 +708,6 @@ struct MediaDetailView: View {
           .foregroundStyle(isInWatchlist ? activeTint : Color.primary)
       }
       .accessibilityLabel(isInWatchlist ? L10n.t("Saved") : L10n.t("Watchlist"))
-
-      Button {
-        toggleFavorite(detail: detail)
-      } label: {
-        Image(systemName: isFavorite ? "heart.fill" : "heart")
-          .foregroundStyle(isFavorite ? activeTint : Color.primary)
-      }
-      .accessibilityLabel(isFavorite ? L10n.t("Favorited") : L10n.t("Favorite"))
 
       if detail.canonicalID.kind == .movie {
         let movieWatched = progressByKey[detail.canonicalID.progressKey()]?.isWatched == true
@@ -1268,7 +1248,6 @@ struct MediaDetailView: View {
       let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
       preferredSourceID = entry?.preferredSourceID
       isInWatchlist = entry?.isInWatchlist ?? false
-      isFavorite = entry?.isFavorite ?? false
       refreshLocalProgress()
 
       if loaded.canonicalID.kind == .movie {
@@ -1489,18 +1468,6 @@ struct MediaDetailView: View {
     let next = !isInWatchlist
     isInWatchlist = next
     _ = try? container.store.setWatchlist(
-      next,
-      for: detail.canonicalID,
-      titleSnapshot: detail.title,
-      posterPathSnapshot: detail.posterPath
-    )
-    container.notifyWatchDataChanged()
-  }
-
-  private func toggleFavorite(detail: MediaDetail) {
-    let next = !isFavorite
-    isFavorite = next
-    _ = try? container.store.setFavorite(
       next,
       for: detail.canonicalID,
       titleSnapshot: detail.title,

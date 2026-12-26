@@ -8,7 +8,8 @@ final class WatchlistRecord {
   var tmdbID: Int
   var titleSnapshot: String
   var posterPathSnapshot: String?
-  var isFavorite: Bool
+  /// 保留历史字段以兼容 SwiftData 轻量迁移；启动时会并入 isInWatchlist 并清零
+  var isFavorite: Bool = false
   var isInWatchlist: Bool
   /// 本片/本剧手动锁定的偏好播放源
   var preferredSourceID: UUID?
@@ -56,7 +57,6 @@ final class WatchlistRecord {
       canonicalID: canonicalID,
       titleSnapshot: titleSnapshot,
       posterPathSnapshot: posterPathSnapshot,
-      isFavorite: isFavorite,
       isInWatchlist: isInWatchlist,
       preferredSourceID: preferredSourceID,
       preferredAudioLanguage: preferredAudioLanguage,
