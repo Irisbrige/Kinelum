@@ -33,7 +33,6 @@ struct MediaDetailView: View {
   @State private var reauthSourceMode: EmbySourceEditorSheet.Mode?
   @State private var isResolvingQuickEpisode = false
   @State private var quickPlayAlertMessage: String?
-  @State private var showingHeroSourcePopover = false
   #if os(iOS)
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
@@ -84,7 +83,7 @@ struct MediaDetailView: View {
 
       ScrollView {
         if let detail {
-          VStack(alignment: .leading, spacing: 32) {
+          VStack(alignment: .leading, spacing: 20) {
             heroHeader(detail)
 
             #if os(macOS)
@@ -180,7 +179,8 @@ struct MediaDetailView: View {
                   Task { await resolveEpisodeSources(for: detail, episode: episode, forceRefresh: true) }
                 }
               },
-              onReauthenticateSource: { openReauthSheet(for: $0) }
+              onReauthenticateSource: { openReauthSheet(for: $0) },
+              layout: .vertical
             )
             .padding(24)
           }
@@ -235,7 +235,7 @@ struct MediaDetailView: View {
   private func macDetailBody(_ detail: MediaDetail) -> some View {
     HStack(alignment: .top, spacing: 52) {
       // 主内容列（片源 / 分集 / 合理阅读列宽简介 / 演职员 / 推荐）
-      VStack(alignment: .leading, spacing: 38) {
+      VStack(alignment: .leading, spacing: 28) {
         if let quickPlayAlertMessage {
           HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle")
@@ -687,7 +687,7 @@ struct MediaDetailView: View {
           .padding(.top, 6)
         }
         .padding(.horizontal, horizontalPadding)
-        .padding(.bottom, 32)
+        .padding(.bottom, 24)
       }
       .frame(width: width, height: stretchedHeight)
       .clipped()
@@ -709,76 +709,12 @@ struct MediaDetailView: View {
           return L10n.format("Play · %@", best.sourceName)
         }()
 
-        #if os(macOS)
-        if streams.count > 1 {
-          // 「静谧画廊」标志性双段式雕塑播放按钮：左半直接播，右半 ⌄ 弹出通透选源浮层
-          HStack(spacing: 0) {
-            Button {
-              launchMoviePlayback(best, detail: detail)
-            } label: {
-              HStack(spacing: 7) {
-                Image(systemName: "play.fill")
-                  .font(.system(size: 11.5, weight: .semibold))
-                Text(playTitle)
-                  .font(.system(size: 13.5, weight: .medium))
-              }
-              .foregroundStyle(Color(red: 0.08, green: 0.08, blue: 0.10))
-              .padding(.leading, 18)
-              .padding(.trailing, 14)
-              .frame(height: 38)
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Rectangle()
-              .fill(Color.black.opacity(0.14))
-              .frame(width: 0.5, height: 18)
-
-            Button {
-              showingHeroSourcePopover.toggle()
-            } label: {
-              Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color(red: 0.08, green: 0.08, blue: 0.10).opacity(0.82))
-                .padding(.leading, 11)
-                .padding(.trailing, 14)
-                .frame(height: 38)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t("Switch Source"))
-            .popover(isPresented: $showingHeroSourcePopover, arrowEdge: .bottom) {
-              MacHeroSourcePopoverView(
-                streams: streams,
-                preferredSourceID: preferredSourceID,
-                onPlayStream: { stream in
-                  showingHeroSourcePopover = false
-                  launchMoviePlayback(stream, detail: detail)
-                },
-                onTogglePreferredSource: { sourceID in
-                  togglePreferredSource(sourceID, detail: detail)
-                }
-              )
-            }
-          }
-          .background(Capsule().fill(Color.white.opacity(0.95)))
-          .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
-        } else {
-          Button {
-            launchMoviePlayback(best, detail: detail)
-          } label: {
-            Label(playTitle, systemImage: "play.fill")
-          }
-          .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
-        }
-        #else
         Button {
           launchMoviePlayback(best, detail: detail)
         } label: {
           Label(playTitle, systemImage: "play.fill")
         }
         .buttonStyle(CinemaPrimaryButtonStyle(onBackdrop: true))
-        #endif
       } else if movieSourceSnapshot?.isFinished == false {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small).tint(.black)

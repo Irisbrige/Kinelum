@@ -642,4 +642,53 @@ struct EmbyAndAggregatorTests {
     #expect(searchSnap?.items.count == 1)
     #expect(searchSnap?.sourceStates[expiredID] == .unauthorized)
   }
+
+  @Test func streamResolutionGroupSplitsSameSourceAcrossResolutions() {
+    let sourceA = UUID()
+    let sourceB = UUID()
+
+    func makeStream(
+      id: String,
+      sourceID: UUID,
+      sourceName: String,
+      width: Int?,
+      height: Int?
+    ) -> ResolvedStream {
+      ResolvedStream(
+        id: id,
+        sourceID: sourceID,
+        sourceName: sourceName,
+        sourceKind: .emby,
+        remoteItemID: id,
+        mediaSourceID: id,
+        displayLabel: id,
+        container: "mkv",
+        width: width,
+        height: height,
+        videoCodec: "hevc",
+        hdrFormat: nil,
+        audioSummary: nil,
+        bitRate: nil,
+        fileSizeBytes: nil,
+        latencyMs: 20
+      )
+    }
+
+    let streams: [ResolvedStream] = [
+      makeStream(id: "a-4k", sourceID: sourceA, sourceName: "NAS", width: 3840, height: 1600),
+      makeStream(id: "a-1080", sourceID: sourceA, sourceName: "NAS", width: 1920, height: 800),
+      makeStream(id: "b-1080", sourceID: sourceB, sourceName: "Backup", width: 1920, height: 1080),
+      makeStream(id: "a-720", sourceID: sourceA, sourceName: "NAS", width: 1280, height: 720),
+      makeStream(id: "b-sd", sourceID: sourceB, sourceName: "Backup", width: 720, height: 480),
+      makeStream(id: "b-unknown", sourceID: sourceB, sourceName: "Backup", width: nil, height: nil),
+    ]
+
+    let groups = StreamResolutionGroup.group(streams)
+    #expect(groups.map(\.category) == [.uhd4K, .fhd1080p, .hd720p, .sd, .other])
+    #expect(groups[0].streams.map(\.id) == ["a-4k"])
+    #expect(groups[1].streams.map(\.id) == ["a-1080", "b-1080"])
+    #expect(groups[2].streams.map(\.id) == ["a-720"])
+    #expect(groups[3].streams.map(\.id) == ["b-sd"])
+    #expect(groups[4].streams.map(\.id) == ["b-unknown"])
+  }
 }
