@@ -129,6 +129,27 @@ actor EmbyAPIClient {
     return try decode(EmbyItemsResponseDTO.self, from: data).items
   }
 
+  func fetchGenres(
+    baseURL: URL,
+    userID: String,
+    parentID: String?,
+    secret: MediaSourceSecret
+  ) async throws -> [EmbyItemDTO] {
+    var queryItems = [
+      URLQueryItem(name: "UserId", value: userID),
+      URLQueryItem(name: "Recursive", value: "true"),
+      URLQueryItem(name: "SortBy", value: "SortName"),
+      URLQueryItem(name: "SortOrder", value: "Ascending"),
+    ]
+    if let parentID {
+      queryItems.append(URLQueryItem(name: "ParentId", value: parentID))
+    }
+    let url = try buildURL(baseURL: baseURL, path: "/emby/Genres", queryItems: queryItems)
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemsResponseDTO.self, from: data).items
+  }
+
   func fetchItemsPage(
     baseURL: URL,
     userID: String,

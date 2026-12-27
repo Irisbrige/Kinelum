@@ -56,7 +56,7 @@ enum CatalogRoute: Hashable {
   case person(Int)
   case collection(Int)
   case categoryList(HomeCategory)
-  case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String)
+  case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String, parentKind: SourceBrowseItemKind? = nil)
 }
 
 struct ContentView: View {
@@ -355,14 +355,22 @@ private struct MacGalleryRootView: View {
         category: category,
         onSelectMedia: { path.append(CatalogRoute.media($0)) }
       )
-    case let .sourceBrowse(source, parentID, title):
+    case let .sourceBrowse(source, parentID, title, parentKind):
       SourceBrowseView(
         source: source,
         parentID: parentID,
+        parentKind: parentKind,
         navigationTitleText: title,
         onSelectMedia: { path.append(CatalogRoute.media($0)) },
         onOpenContainer: { item in
-          path.append(CatalogRoute.sourceBrowse(source: source, parentID: item.remoteItemID, title: item.title))
+          path.append(
+            CatalogRoute.sourceBrowse(
+              source: source,
+              parentID: item.remoteItemID,
+              title: item.title,
+              parentKind: item.kind
+            )
+          )
         }
       )
     }
@@ -625,15 +633,21 @@ private struct IOSRootTabView: View {
         category: category,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
       )
-    case let .sourceBrowse(source, parentID, title):
+    case let .sourceBrowse(source, parentID, title, parentKind):
       SourceBrowseView(
         source: source,
         parentID: parentID,
+        parentKind: parentKind,
         navigationTitleText: title,
         onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
         onOpenContainer: { item in
           path.wrappedValue.append(
-            CatalogRoute.sourceBrowse(source: source, parentID: item.remoteItemID, title: item.title)
+            CatalogRoute.sourceBrowse(
+              source: source,
+              parentID: item.remoteItemID,
+              title: item.title,
+              parentKind: item.kind
+            )
           )
         }
       )

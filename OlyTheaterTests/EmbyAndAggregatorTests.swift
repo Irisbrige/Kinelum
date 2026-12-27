@@ -691,4 +691,262 @@ struct EmbyAndAggregatorTests {
     #expect(groups[3].streams.map(\.id) == ["b-sd"])
     #expect(groups[4].streams.map(\.id) == ["b-unknown"])
   }
+
+  @Test func embyBrowseItemsPagePaginatesWithStartIndexAndLimit() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [EmbyMockURLProtocol.self]
+    let session = URLSession(configuration: config)
+    let client = EmbyAPIClient(session: session, deviceID: "test-device")
+    let provider = EmbySourceProvider(apiClient: client)
+
+    let sourceConfig = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Paged Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    let secret = MediaSourceSecret(accessToken: "tok", userID: "user-1")
+
+    let allItems = (0..<5).map { idx in
+      #"{"Id": "m\#(idx)", "Name": "Movie \#(idx)", "Type": "Movie"}"#
+    }
+    var capturedQueries: [[String: String]] = []
+
+    EmbyMockURLProtocol.handler = { request in
+      let url = request.url!
+      let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+      let queryMap = Dictionary(
+        uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+      )
+      capturedQueries.append(queryMap)
+      let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+
+      if comps.path == "/emby/Users/user-1/Views" {
+        let json = #"{"Items": [{"Id": "lib-1", "Name": "Movies", "CollectionType": "movies"}]}"#
+        return (resp, Data(json.utf8))
+      }
+
+      if comps.path == "/emby/Users/user-1/Items" {
+        let start = Int(queryMap["StartIndex"] ?? "0") ?? 0
+        let limit = Int(queryMap["Limit"] ?? "100") ?? 100
+        let slice = Array(allItems.dropFirst(start).prefix(limit))
+        let includeTotal = queryMap["ParentId"] == "lib-with-total"
+        let totalField = includeTotal ? #", "TotalRecordCount": \#(allItems.count)"# : ""
+        let json = #"{"Items": [\#(slice.joined(separator: ","))]\#(totalField)}"#
+        return (resp, Data(json.utf8))
+      }
+
+      return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+    }
+    defer { EmbyMockURLProtocol.handler = nil }
+
+    // 1. 顶层媒体库不分页，startIndex > 0 返回空
+    let topPage = try await provider.browseItemsPage(
+      parentID: nil,
+      startIndex: 0,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(topPage.items.count == 1)
+    #expect(topPage.totalCount == 1)
+    #expect(topPage.hasMore == false)
+
+    let topSecondPage = try await provider.browseItemsPage(
+      parentID: nil,
+      startIndex: 2,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(topSecondPage.items.isEmpty)
+    #expect(topSecondPage.hasMore == false)
+
+    // 2. 带 TotalRecordCount 的分类分页（5 条，每页 2 条）
+    let page1 = try await provider.browseItemsPage(
+      parentID: "lib-with-total",
+      startIndex: 0,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(page1.items.map(\.remoteItemID) == ["m0", "m1"])
+    #expect(page1.startIndex == 0)
+    #expect(page1.totalCount == 5)
+    #expect(page1.hasMore == true)
+
+    let page2 = try await provider.browseItemsPage(
+      parentID: "lib-with-total",
+      startIndex: 2,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(page2.items.map(\.remoteItemID) == ["m2", "m3"])
+    #expect(page2.startIndex == 2)
+    #expect(page2.totalCount == 5)
+    #expect(page2.hasMore == true)
+
+    let page3 = try await provider.browseItemsPage(
+      parentID: "lib-with-total",
+      startIndex: 4,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(page3.items.map(\.remoteItemID) == ["m4"])
+    #expect(page3.startIndex == 4)
+    #expect(page3.totalCount == 5)
+    #expect(page3.hasMore == false)
+
+    let itemQueries = capturedQueries.filter { $0["ParentId"] == "lib-with-total" }
+    #expect(itemQueries.map { $0["StartIndex"] } == ["0", "2", "4"])
+    #expect(itemQueries.map { $0["Limit"] } == ["2", "2", "2"])
+
+    // 3. 服务端未返回 TotalRecordCount 时回退为 fetchedCount >= limit
+    let noTotalPage1 = try await provider.browseItemsPage(
+      parentID: "lib-no-total",
+      startIndex: 0,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(noTotalPage1.items.count == 2)
+    #expect(noTotalPage1.totalCount == nil)
+    #expect(noTotalPage1.hasMore == true)
+
+    let noTotalPage3 = try await provider.browseItemsPage(
+      parentID: "lib-no-total",
+      startIndex: 4,
+      limit: 2,
+      config: sourceConfig,
+      secret: secret
+    )
+    #expect(noTotalPage3.items.count == 1)
+    #expect(noTotalPage3.totalCount == nil)
+    #expect(noTotalPage3.hasMore == false)
+  }
+
+  @Test func embyBrowseFilterQueryItemsAndGenres() async throws {
+    // 默认无筛选：不开启 Recursive 与 IncludeItemTypes，保持原生目录结构
+    let defaultQuery = Dictionary(
+      uniqueKeysWithValues: EmbySourceProvider.browseQueryItems(
+        parentID: "lib-movies",
+        parentKind: .library,
+        startIndex: 0,
+        limit: 100,
+        filter: .default,
+        referenceYear: 2026
+      ).map { ($0.name, $0.value ?? "") }
+    )
+    #expect(defaultQuery["SortBy"] == "IsFolder,SortName")
+    #expect(defaultQuery["SortOrder"] == "Ascending")
+    #expect(defaultQuery["Recursive"] == nil)
+    #expect(defaultQuery["IncludeItemTypes"] == nil)
+    #expect(defaultQuery["Filters"] == nil)
+
+    // 媒体库启用组合筛选：开启 Recursive + IncludeItemTypes，映射排序/状态/类型/年代/评分
+    let filtered = SourceBrowseFilter(
+      sort: .topRated,
+      watchState: .unwatched,
+      genre: "Sci-Fi",
+      era: .decade2020s,
+      rating: .eight
+    )
+    let filteredQuery = Dictionary(
+      uniqueKeysWithValues: EmbySourceProvider.browseQueryItems(
+        parentID: "lib-movies",
+        parentKind: .library,
+        startIndex: 100,
+        limit: 100,
+        filter: filtered,
+        referenceYear: 2026
+      ).map { ($0.name, $0.value ?? "") }
+    )
+    #expect(filteredQuery["SortBy"] == "CommunityRating,SortName")
+    #expect(filteredQuery["SortOrder"] == "Descending")
+    #expect(filteredQuery["Recursive"] == "true")
+    #expect(filteredQuery["IncludeItemTypes"] == "Movie,Series,Video,MusicVideo")
+    #expect(filteredQuery["Filters"] == "IsUnplayed")
+    #expect(filteredQuery["Genres"] == "Sci-Fi")
+    #expect(filteredQuery["Years"] == "2020,2021,2022,2023,2024,2025,2026,2027,2028,2029")
+    #expect(filteredQuery["MinCommunityRating"] == "8.0")
+    #expect(filteredQuery["StartIndex"] == "100")
+
+    // 经典年代使用 MaxPremiereDate
+    let classicQuery = Dictionary(
+      uniqueKeysWithValues: EmbySourceProvider.browseQueryItems(
+        parentID: "lib-movies",
+        parentKind: .library,
+        startIndex: 0,
+        limit: 100,
+        filter: SourceBrowseFilter(era: .classic),
+        referenceYear: 2026
+      ).map { ($0.name, $0.value ?? "") }
+    )
+    #expect(classicQuery["MaxPremiereDate"] == "1989-12-31")
+
+    // 剧集/季容器内筛选：不强制追加 IncludeItemTypes，避免过滤掉分集
+    let seasonQuery = Dictionary(
+      uniqueKeysWithValues: EmbySourceProvider.browseQueryItems(
+        parentID: "season-1",
+        parentKind: .season,
+        startIndex: 0,
+        limit: 100,
+        filter: SourceBrowseFilter(sort: .recentlyAdded, watchState: .watched),
+        referenceYear: 2026
+      ).map { ($0.name, $0.value ?? "") }
+    )
+    #expect(seasonQuery["Recursive"] == nil)
+    #expect(seasonQuery["IncludeItemTypes"] == nil)
+    #expect(seasonQuery["SortBy"] == "DateCreated,SortName")
+    #expect(seasonQuery["Filters"] == "IsPlayed")
+
+    // fetchBrowseGenres 请求 /emby/Genres 并去重去空
+    let sessionConfig = URLSessionConfiguration.ephemeral
+    sessionConfig.protocolClasses = [EmbyMockURLProtocol.self]
+    let session = URLSession(configuration: sessionConfig)
+    let client = EmbyAPIClient(session: session, deviceID: "test-device")
+    let provider = EmbySourceProvider(apiClient: client)
+    let sourceConfig = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Genre Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    let secret = MediaSourceSecret(accessToken: "tok", userID: "user-1")
+    var capturedGenresQuery: [String: String]?
+
+    EmbyMockURLProtocol.handler = { request in
+      let url = request.url!
+      let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+      let queryMap = Dictionary(
+        uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+      )
+      if comps.path == "/emby/Genres" {
+        capturedGenresQuery = queryMap
+        let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let json = #"{"Items": [{"Id": "g1", "Name": "Action"}, {"Id": "g2", "Name": "Action"}, {"Id": "g3", "Name": " "}, {"Id": "g4", "Name": "Drama"}]}"#
+        return (resp, Data(json.utf8))
+      }
+      return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+    }
+    defer { EmbyMockURLProtocol.handler = nil }
+
+    let genres = try await provider.fetchBrowseGenres(parentID: "lib-movies", config: sourceConfig, secret: secret)
+    #expect(genres == ["Action", "Drama"])
+    #expect(capturedGenresQuery?["UserId"] == "user-1")
+    #expect(capturedGenresQuery?["ParentId"] == "lib-movies")
+    #expect(capturedGenresQuery?["Recursive"] == "true")
+  }
 }

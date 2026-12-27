@@ -115,6 +115,92 @@ nonisolated struct SourceBrowseItem: Identifiable, Hashable, Sendable {
   }
 }
 
+/// 协议无关的源直览排序方式
+nonisolated enum SourceBrowseSort: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case defaultOrder
+  case recentlyAdded
+  case newest
+  case topRated
+  case name
+
+  var id: String { rawValue }
+}
+
+/// 协议无关的源直览观看状态筛选
+nonisolated enum SourceBrowseWatchFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case all
+  case unwatched
+  case watched
+  case favorite
+
+  var id: String { rawValue }
+}
+
+/// 协议无关的源直览年代筛选
+nonisolated enum SourceBrowseEraFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case all
+  case currentYear
+  case lastYear
+  case decade2020s
+  case decade2010s
+  case decade2000s
+  case decade1990s
+  case classic
+
+  var id: String { rawValue }
+}
+
+/// 协议无关的源直览评分筛选
+nonisolated enum SourceBrowseRatingFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case all
+  case seven
+  case eight
+  case eightFive
+
+  var id: String { rawValue }
+
+  var minRating: Double? {
+    switch self {
+    case .all: nil
+    case .seven: 7.0
+    case .eight: 8.0
+    case .eightFive: 8.5
+    }
+  }
+}
+
+/// 协议无关的源直览筛选与排序条件
+nonisolated struct SourceBrowseFilter: Equatable, Hashable, Sendable {
+  var sort: SourceBrowseSort = .defaultOrder
+  var watchState: SourceBrowseWatchFilter = .all
+  var genre: String?
+  var era: SourceBrowseEraFilter = .all
+  var rating: SourceBrowseRatingFilter = .all
+
+  static let `default` = SourceBrowseFilter()
+
+  var hasActiveFilters: Bool {
+    sort != .defaultOrder
+      || watchState != .all
+      || (genre?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+      || era != .all
+      || rating != .all
+  }
+
+  /// 是否需要穿透子文件夹递归查询（避免非默认排序或筛选仅作用于顶层目录）
+  var requiresRecursive: Bool {
+    hasActiveFilters
+  }
+}
+
+/// 协议无关的源直览分页结果
+nonisolated struct SourceBrowsePage: Equatable, Sendable {
+  let items: [SourceBrowseItem]
+  let startIndex: Int
+  let totalCount: Int?
+  let hasMore: Bool
+}
+
 /// 单个 Emby（或未来协议）解析出的可播线路
 nonisolated struct ResolvedStream: Identifiable, Hashable, Sendable {
   let id: String

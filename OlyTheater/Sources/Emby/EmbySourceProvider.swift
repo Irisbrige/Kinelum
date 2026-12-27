@@ -339,30 +339,71 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     config: MediaSourceConfig,
     secret: MediaSourceSecret
   ) async throws -> [SourceBrowseItem] {
+    try await browseItemsPage(
+      parentID: parentID,
+      parentKind: nil,
+      startIndex: 0,
+      limit: 200,
+      filter: .default,
+      config: config,
+      secret: secret
+    ).items
+  }
+
+  func browseItemsPage(
+    parentID: String?,
+    parentKind: SourceBrowseItemKind?,
+    startIndex: Int,
+    limit: Int,
+    filter: SourceBrowseFilter,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> SourceBrowsePage {
+    let safeStartIndex = max(startIndex, 0)
+    let safeLimit = max(limit, 1)
+
     let userID = try await resolveUserID(config: config, secret: secret)
     let headers = await apiClient.authHeaders(secret: secret)
     let start = Date.now
 
     let rawItems: [EmbyItemDTO]
+    let totalCount: Int?
+    let hasMore: Bool
     if let parentID {
-      rawItems = try await apiClient.fetchItems(
+      let queryItems = Self.browseQueryItems(
+        parentID: parentID,
+        parentKind: parentKind,
+        startIndex: safeStartIndex,
+        limit: safeLimit,
+        filter: filter
+      )
+      let page = try await apiClient.fetchItemsPage(
         baseURL: config.baseURL,
         userID: userID,
         secret: secret,
-        queryItems: [
-          URLQueryItem(name: "ParentId", value: parentID),
-          URLQueryItem(name: "SortBy", value: "IsFolder,SortName"),
-          URLQueryItem(name: "SortOrder", value: "Ascending"),
-          URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,Overview,Path,ChildCount"),
-          URLQueryItem(name: "Limit", value: "200"),
-        ]
+        queryItems: queryItems
       )
+      rawItems = page.items
+      totalCount = page.totalRecordCount
+      let nextStartIndex = safeStartIndex + rawItems.count
+      if rawItems.isEmpty {
+        hasMore = false
+      } else if let totalCount {
+        hasMore = nextStartIndex < totalCount
+      } else {
+        hasMore = rawItems.count >= safeLimit
+      }
     } else {
+      guard safeStartIndex == 0 else {
+        return SourceBrowsePage(items: [], startIndex: safeStartIndex, totalCount: nil, hasMore: false)
+      }
       rawItems = try await apiClient.fetchUserViews(
         baseURL: config.baseURL,
         userID: userID,
         secret: secret
       )
+      totalCount = rawItems.count
+      hasMore = false
     }
 
     let latencyMs = max(Int(Date.now.timeIntervalSince(start) * 1000), 1)
@@ -378,7 +419,119 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       )
       results.append(mapped)
     }
-    return results
+    return SourceBrowsePage(
+      items: results,
+      startIndex: safeStartIndex,
+      totalCount: totalCount,
+      hasMore: hasMore
+    )
+  }
+
+  func fetchBrowseGenres(
+    parentID: String?,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [String] {
+    let userID = try await resolveUserID(config: config, secret: secret)
+    let items = try await apiClient.fetchGenres(
+      baseURL: config.baseURL,
+      userID: userID,
+      parentID: parentID,
+      secret: secret
+    )
+    var seen = Set<String>()
+    var names: [String] = []
+    names.reserveCapacity(items.count)
+    for item in items {
+      let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+      names.append(trimmed)
+    }
+    return names
+  }
+
+  nonisolated static func browseQueryItems(
+    parentID: String,
+    parentKind: SourceBrowseItemKind?,
+    startIndex: Int,
+    limit: Int,
+    filter: SourceBrowseFilter,
+    referenceYear: Int = Calendar.current.component(.year, from: .now)
+  ) -> [URLQueryItem] {
+    let sortBy: String
+    let sortOrder: String
+    switch filter.sort {
+    case .defaultOrder:
+      sortBy = "IsFolder,SortName"
+      sortOrder = "Ascending"
+    case .recentlyAdded:
+      sortBy = "DateCreated,SortName"
+      sortOrder = "Descending"
+    case .newest:
+      sortBy = "ProductionYear,SortName"
+      sortOrder = "Descending"
+    case .topRated:
+      sortBy = "CommunityRating,SortName"
+      sortOrder = "Descending"
+    case .name:
+      sortBy = "SortName"
+      sortOrder = "Ascending"
+    }
+
+    var queryItems = [
+      URLQueryItem(name: "ParentId", value: parentID),
+      URLQueryItem(name: "SortBy", value: sortBy),
+      URLQueryItem(name: "SortOrder", value: sortOrder),
+      URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,Overview,Path,ChildCount"),
+      URLQueryItem(name: "StartIndex", value: String(startIndex)),
+      URLQueryItem(name: "Limit", value: String(limit)),
+    ]
+
+    let isLibraryOrFolder = parentKind == nil || parentKind == .library || parentKind == .folder
+    if isLibraryOrFolder && filter.requiresRecursive {
+      queryItems.append(URLQueryItem(name: "Recursive", value: "true"))
+      queryItems.append(URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Video,MusicVideo"))
+    }
+
+    switch filter.watchState {
+    case .all:
+      break
+    case .unwatched:
+      queryItems.append(URLQueryItem(name: "Filters", value: "IsUnplayed"))
+    case .watched:
+      queryItems.append(URLQueryItem(name: "Filters", value: "IsPlayed"))
+    case .favorite:
+      queryItems.append(URLQueryItem(name: "Filters", value: "IsFavorite"))
+    }
+
+    if let genre = filter.genre?.trimmingCharacters(in: .whitespacesAndNewlines), !genre.isEmpty {
+      queryItems.append(URLQueryItem(name: "Genres", value: genre))
+    }
+
+    switch filter.era {
+    case .all:
+      break
+    case .currentYear:
+      queryItems.append(URLQueryItem(name: "Years", value: String(referenceYear)))
+    case .lastYear:
+      queryItems.append(URLQueryItem(name: "Years", value: String(referenceYear - 1)))
+    case .decade2020s:
+      queryItems.append(URLQueryItem(name: "Years", value: (2020...2029).map(String.init).joined(separator: ",")))
+    case .decade2010s:
+      queryItems.append(URLQueryItem(name: "Years", value: (2010...2019).map(String.init).joined(separator: ",")))
+    case .decade2000s:
+      queryItems.append(URLQueryItem(name: "Years", value: (2000...2009).map(String.init).joined(separator: ",")))
+    case .decade1990s:
+      queryItems.append(URLQueryItem(name: "Years", value: (1990...1999).map(String.init).joined(separator: ",")))
+    case .classic:
+      queryItems.append(URLQueryItem(name: "MaxPremiereDate", value: "1989-12-31"))
+    }
+
+    if let minRating = filter.rating.minRating {
+      queryItems.append(URLQueryItem(name: "MinCommunityRating", value: String(minRating)))
+    }
+
+    return queryItems
   }
 
   func searchDirectItems(

@@ -60,6 +60,24 @@ nonisolated protocol MediaSourceProvider: Sendable {
     secret: MediaSourceSecret
   ) async throws -> [SourceBrowseItem]
 
+  /// 分页直览播放源原始媒体库与目录结构（parentID 为 nil 时返回顶层媒体库）
+  func browseItemsPage(
+    parentID: String?,
+    parentKind: SourceBrowseItemKind?,
+    startIndex: Int,
+    limit: Int,
+    filter: SourceBrowseFilter,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> SourceBrowsePage
+
+  /// 获取直览目录内可用的题材/类型列表（供筛选菜单使用）
+  func fetchBrowseGenres(
+    parentID: String?,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [String]
+
   /// 在单个播放源中直接检索（覆盖未刮削或小众片源）
   func searchDirectItems(
     query: String,
@@ -109,6 +127,48 @@ extension MediaSourceProvider {
     config: MediaSourceConfig,
     secret: MediaSourceSecret
   ) async throws -> [SourceBrowseItem] {
+    []
+  }
+
+  nonisolated func browseItemsPage(
+    parentID: String?,
+    parentKind: SourceBrowseItemKind?,
+    startIndex: Int,
+    limit: Int,
+    filter: SourceBrowseFilter,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> SourceBrowsePage {
+    guard startIndex == 0 else {
+      return SourceBrowsePage(items: [], startIndex: startIndex, totalCount: nil, hasMore: false)
+    }
+    let items = try await browseItems(parentID: parentID, config: config, secret: secret)
+    return SourceBrowsePage(items: items, startIndex: 0, totalCount: items.count, hasMore: false)
+  }
+
+  nonisolated func browseItemsPage(
+    parentID: String?,
+    startIndex: Int,
+    limit: Int,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> SourceBrowsePage {
+    try await browseItemsPage(
+      parentID: parentID,
+      parentKind: nil,
+      startIndex: startIndex,
+      limit: limit,
+      filter: .default,
+      config: config,
+      secret: secret
+    )
+  }
+
+  nonisolated func fetchBrowseGenres(
+    parentID: String?,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async throws -> [String] {
     []
   }
 

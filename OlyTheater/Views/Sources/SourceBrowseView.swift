@@ -12,18 +12,55 @@ struct SourceBrowseView: View {
 
   let source: MediaSourceConfig
   let parentID: String?
+  var parentKind: SourceBrowseItemKind? = nil
   let navigationTitleText: String
   let onSelectMedia: (CanonicalMediaID) -> Void
   let onOpenContainer: (SourceBrowseItem) -> Void
 
+  private let pageSize = 100
+
   @State private var items: [SourceBrowseItem] = []
+  @State private var availableGenres: [String] = []
+  @State private var filter = SourceBrowseFilter.default
+  @State private var seenItemIDs = Set<String>()
+  @State private var nextStartIndex = 0
+  @State private var totalCount: Int?
+  @State private var hasMore = false
   @State private var isLoading = false
+  @State private var isLoadingMore = false
   @State private var isUnauthorized = false
   @State private var errorMessage: String?
+  @State private var loadMoreErrorMessage: String?
+  @State private var loadGeneration = 0
+  @State private var loadTask: Task<Void, Never>?
+  @State private var loadedScopeKey: String?
   @State private var reauthMode: EmbySourceEditorSheet.Mode?
   #if os(iOS)
   @State private var activePlayback: PlaybackLaunchRequest?
   #endif
+
+  private var scopeKey: String {
+    "\(source.id.uuidString)-\(parentID ?? "root")"
+  }
+
+  private var canFilter: Bool {
+    parentID != nil
+  }
+
+  private var isLibraryOrFolder: Bool {
+    parentKind == nil || parentKind == .library || parentKind == .folder
+  }
+
+  private var headerSubtitle: String? {
+    guard !items.isEmpty else { return nil }
+    if parentID == nil {
+      return L10n.format("%lld libraries", items.count)
+    }
+    if let totalCount, totalCount > 0 {
+      return L10n.format("%lld items", totalCount)
+    }
+    return L10n.format("%lld items", items.count)
+  }
 
   private var appearanceMode: AppearanceMode {
     AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
@@ -64,12 +101,16 @@ struct SourceBrowseView: View {
           #if os(macOS)
           MacGalleryPageHeader(
             title: parentID == nil ? source.displayName : navigationTitleText,
-            subtitle: items.isEmpty
-              ? nil
-              : (parentID == nil
-                  ? L10n.format("%lld libraries", items.count)
-                  : L10n.format("%lld items", items.count))
-          )
+            subtitle: headerSubtitle
+          ) {
+            if canFilter {
+              macFilterControls
+            }
+          }
+          #else
+          if canFilter {
+            iosFilterBar
+          }
           #endif
 
           if isLoading && items.isEmpty {
@@ -81,19 +122,31 @@ struct SourceBrowseView: View {
           } else if let errorMessage, items.isEmpty {
             errorView(errorMessage)
           } else if items.isEmpty {
-            ContentUnavailableView(
-              L10n.t("Empty Folder"),
-              systemImage: "folder",
-              description: Text(L10n.t("No items found in this location."))
-            )
-            .frame(maxWidth: .infinity, minHeight: 300)
+            if filter.hasActiveFilters {
+              ContentUnavailableView {
+                Label(L10n.t("No Titles Match Current Filters"), systemImage: "line.3.horizontal.decrease.circle")
+              } description: {
+                Text(L10n.t("Try resetting your filters."))
+              } actions: {
+                Button(L10n.t("Reset Filters")) {
+                  filter = .default
+                }
+                .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+              }
+              .frame(maxWidth: .infinity, minHeight: 300)
+            } else {
+              ContentUnavailableView(
+                L10n.t("Empty Folder"),
+                systemImage: "folder",
+                description: Text(L10n.t("No items found in this location."))
+              )
+              .frame(maxWidth: .infinity, minHeight: 300)
+            }
           } else {
             #if !os(macOS)
             CinemaSectionHeader(
               title: parentID == nil ? source.displayName : navigationTitleText,
-              subtitle: parentID == nil
-                ? L10n.format("%lld libraries", items.count)
-                : L10n.format("%lld items", items.count)
+              subtitle: headerSubtitle
             )
             #endif
 
@@ -108,7 +161,36 @@ struct SourceBrowseView: View {
                 .contextMenu {
                   contextMenuItems(for: item)
                 }
+                .onAppear {
+                  if item.id == items.last?.id,
+                     hasMore,
+                     !isLoading,
+                     !isLoadingMore,
+                     loadMoreErrorMessage == nil
+                  {
+                    Task { await loadMoreItems() }
+                  }
+                }
               }
+            }
+
+            if isLoadingMore {
+              ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else if let loadMoreErrorMessage {
+              VStack(spacing: 10) {
+                Text(loadMoreErrorMessage)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(TheaterTheme.textSecondary)
+                  .multilineTextAlignment(.center)
+                Button(L10n.t("Retry")) {
+                  Task { await loadMoreItems() }
+                }
+                .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 20)
             }
           }
         }
@@ -128,11 +210,29 @@ struct SourceBrowseView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    .task(id: "\(source.id.uuidString)-\(parentID ?? "root")") {
+    .task(id: scopeKey) {
+      let currentScope = scopeKey
+      let isNewScope = loadedScopeKey != currentScope
+      if isNewScope {
+        loadedScopeKey = currentScope
+        availableGenres = []
+        filter = .default
+        resetListState()
+      }
       await loadItems()
+      if isNewScope, canFilter, isLibraryOrFolder {
+        await loadGenres()
+      }
+    }
+    .onChange(of: filter) { _, _ in
+      guard loadedScopeKey == scopeKey else { return }
+      scheduleReload(clearExistingItems: true)
     }
     .onChange(of: container.catalogRefreshRevision) { _, _ in
-      Task { await loadItems() }
+      scheduleReload(clearExistingItems: false)
+    }
+    .onDisappear {
+      loadTask?.cancel()
     }
     .sheet(item: $reauthMode) { mode in
       EmbySourceEditorSheet(mode: mode) {
@@ -237,25 +337,524 @@ struct SourceBrowseView: View {
     #endif
   }
 
+  // MARK: - Filter Controls
+
+  #if os(macOS)
+  private var macFilterControls: some View {
+    HStack(spacing: 16) {
+      Menu {
+        ForEach(SourceBrowseSort.allCases) { option in
+          Button {
+            filter.sort = option
+          } label: {
+            if filter.sort == option {
+              Label(option.title, systemImage: "checkmark")
+            } else {
+              Text(option.title)
+            }
+          }
+        }
+      } label: {
+        GalleryInlineMenuLabel(
+          title: filter.sort.title,
+          isActive: filter.sort != .defaultOrder
+        )
+      }
+      .menuStyle(.borderlessButton)
+      .fixedSize()
+
+      Rectangle()
+        .fill(TheaterTheme.borderSubtle)
+        .frame(width: 0.5, height: 13)
+
+      if isLibraryOrFolder, !availableGenres.isEmpty {
+        Menu {
+          Button {
+            filter.genre = nil
+          } label: {
+            if filter.genre == nil {
+              Label(L10n.t("All Genres"), systemImage: "checkmark")
+            } else {
+              Text(L10n.t("All Genres"))
+            }
+          }
+
+          Divider()
+
+          ForEach(availableGenres, id: \.self) { genre in
+            Button {
+              filter.genre = genre
+            } label: {
+              if filter.genre == genre {
+                Label(genre, systemImage: "checkmark")
+              } else {
+                Text(genre)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(
+            title: filter.genre ?? L10n.t("All Genres"),
+            isActive: filter.genre != nil
+          )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+      }
+
+      if isLibraryOrFolder {
+        Menu {
+          ForEach(SourceBrowseEraFilter.allCases) { era in
+            Button {
+              filter.era = era
+            } label: {
+              if filter.era == era {
+                Label(era.title, systemImage: "checkmark")
+              } else {
+                Text(era.title)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(
+            title: filter.era.title,
+            isActive: filter.era != .all
+          )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+
+        Menu {
+          ForEach(SourceBrowseRatingFilter.allCases) { rating in
+            Button {
+              filter.rating = rating
+            } label: {
+              if filter.rating == rating {
+                Label(rating.title, systemImage: "checkmark")
+              } else {
+                Text(rating.title)
+              }
+            }
+          }
+        } label: {
+          GalleryInlineMenuLabel(
+            title: filter.rating.title,
+            isActive: filter.rating != .all
+          )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+      }
+
+      Menu {
+        ForEach(SourceBrowseWatchFilter.allCases) { state in
+          Button {
+            filter.watchState = state
+          } label: {
+            if filter.watchState == state {
+              Label(state.title, systemImage: "checkmark")
+            } else {
+              Text(state.title)
+            }
+          }
+        }
+      } label: {
+        GalleryInlineMenuLabel(
+          title: filter.watchState.title,
+          isActive: filter.watchState != .all
+        )
+      }
+      .menuStyle(.borderlessButton)
+      .fixedSize()
+
+      if filter.hasActiveFilters {
+        Button(L10n.t("Reset Filters")) {
+          filter = .default
+        }
+        .font(.system(size: 12, weight: .regular))
+        .foregroundStyle(TheaterTheme.textTertiary)
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(.trailing, 40)
+  }
+  #endif
+
+  #if !os(macOS)
+  private var iosFilterBar: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        Menu {
+          ForEach(SourceBrowseSort.allCases) { option in
+            Button {
+              filter.sort = option
+            } label: {
+              if filter.sort == option {
+                Label(option.title, systemImage: "checkmark")
+              } else {
+                Text(option.title)
+              }
+            }
+          }
+        } label: {
+          browseFilterPill(
+            icon: "arrow.up.arrow.down",
+            title: filter.sort.title,
+            isActive: filter.sort != .defaultOrder
+          )
+        }
+        .buttonStyle(.plain)
+
+        Menu {
+          ForEach(SourceBrowseWatchFilter.allCases) { state in
+            Button {
+              filter.watchState = state
+            } label: {
+              if filter.watchState == state {
+                Label(state.title, systemImage: "checkmark")
+              } else {
+                Text(state.title)
+              }
+            }
+          }
+        } label: {
+          browseFilterPill(
+            icon: "eye",
+            title: filter.watchState.title,
+            isActive: filter.watchState != .all
+          )
+        }
+        .buttonStyle(.plain)
+
+        if isLibraryOrFolder, !availableGenres.isEmpty {
+          Menu {
+            Button {
+              filter.genre = nil
+            } label: {
+              if filter.genre == nil {
+                Label(L10n.t("All Genres"), systemImage: "checkmark")
+              } else {
+                Text(L10n.t("All Genres"))
+              }
+            }
+            Divider()
+            ForEach(availableGenres, id: \.self) { genre in
+              Button {
+                filter.genre = genre
+              } label: {
+                if filter.genre == genre {
+                  Label(genre, systemImage: "checkmark")
+                } else {
+                  Text(genre)
+                }
+              }
+            }
+          } label: {
+            browseFilterPill(
+              icon: "theatermasks",
+              title: filter.genre ?? L10n.t("All Genres"),
+              isActive: filter.genre != nil
+            )
+          }
+          .buttonStyle(.plain)
+        }
+
+        if isLibraryOrFolder {
+          Menu {
+            ForEach(SourceBrowseEraFilter.allCases) { era in
+              Button {
+                filter.era = era
+              } label: {
+                if filter.era == era {
+                  Label(era.title, systemImage: "checkmark")
+                } else {
+                  Text(era.title)
+                }
+              }
+            }
+          } label: {
+            browseFilterPill(
+              icon: "calendar",
+              title: filter.era.title,
+              isActive: filter.era != .all
+            )
+          }
+          .buttonStyle(.plain)
+
+          Menu {
+            ForEach(SourceBrowseRatingFilter.allCases) { rating in
+              Button {
+                filter.rating = rating
+              } label: {
+                if filter.rating == rating {
+                  Label(rating.title, systemImage: "checkmark")
+                } else {
+                  Text(rating.title)
+                }
+              }
+            }
+          } label: {
+            browseFilterPill(
+              icon: "star",
+              title: filter.rating.title,
+              isActive: filter.rating != .all
+            )
+          }
+          .buttonStyle(.plain)
+        }
+
+        if filter.hasActiveFilters {
+          Button {
+            filter = .default
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+              Text(L10n.t("Reset Filters"))
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+            }
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(TheaterTheme.surfaceCard, in: Capsule())
+            .overlay(Capsule().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.7))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+  }
+
+  private func browseFilterPill(icon: String, title: String, isActive: Bool) -> some View {
+    HStack(spacing: 5) {
+      Image(systemName: icon)
+        .font(.system(size: 10.5, weight: .semibold))
+      Text(title)
+        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .lineLimit(1)
+      Image(systemName: "chevron.down")
+        .font(.system(size: 9, weight: .bold))
+        .opacity(0.65)
+    }
+    .foregroundStyle(isActive ? .white : TheaterTheme.textSecondary)
+    .padding(.horizontal, 11)
+    .padding(.vertical, 6)
+    .background(
+      Capsule()
+        .fill(isActive ? theaterAccent : TheaterTheme.surfaceCard)
+        .overlay(
+          Capsule()
+            .strokeBorder(isActive ? Color.white.opacity(0.24) : TheaterTheme.borderSubtle, lineWidth: 0.8)
+        )
+    )
+  }
+  #endif
+
+  // MARK: - Data Loading
+
+  private func resetListState() {
+    items = []
+    seenItemIDs = []
+    nextStartIndex = 0
+    totalCount = nil
+    hasMore = false
+    loadMoreErrorMessage = nil
+  }
+
+  private func scheduleReload(clearExistingItems: Bool) {
+    loadTask?.cancel()
+    if clearExistingItems {
+      resetListState()
+    }
+    loadTask = Task {
+      await loadItems()
+    }
+  }
+
+  private func loadGenres() async {
+    let targetScope = scopeKey
+    guard let provider = container.sourceRegistry.provider(for: source.kind),
+          let secret = try? await container.store.loadSecret(for: source.id)
+    else { return }
+    guard let genres = try? await provider.fetchBrowseGenres(
+      parentID: parentID,
+      config: source,
+      secret: secret
+    ), !Task.isCancelled, loadedScopeKey == targetScope else { return }
+    availableGenres = genres
+  }
+
   private func loadItems() async {
+    loadGeneration += 1
+    let generation = loadGeneration
+    let activeFilter = filter
     isLoading = true
+    isLoadingMore = false
     isUnauthorized = false
     errorMessage = nil
-    defer { isLoading = false }
+    loadMoreErrorMessage = nil
+    defer {
+      if generation == loadGeneration {
+        isLoading = false
+      }
+    }
 
     guard let provider = container.sourceRegistry.provider(for: source.kind),
           let secret = try? await container.store.loadSecret(for: source.id)
     else {
+      guard generation == loadGeneration, !Task.isCancelled else { return }
       isUnauthorized = true
       return
     }
     do {
-      items = try await provider.browseItems(parentID: parentID, config: source, secret: secret)
+      let page = try await provider.browseItemsPage(
+        parentID: parentID,
+        parentKind: parentKind,
+        startIndex: 0,
+        limit: pageSize,
+        filter: activeFilter,
+        config: source,
+        secret: secret
+      )
+      guard generation == loadGeneration, !Task.isCancelled else { return }
+      var seen = Set<String>()
+      var uniqueItems: [SourceBrowseItem] = []
+      uniqueItems.reserveCapacity(page.items.count)
+      for item in page.items where seen.insert(item.id).inserted {
+        uniqueItems.append(item)
+      }
+      items = uniqueItems
+      seenItemIDs = seen
+      nextStartIndex = page.startIndex + page.items.count
+      totalCount = page.totalCount
+      hasMore = !page.items.isEmpty && page.hasMore
       try? container.store.updateSourceLastConnected(id: source.id, date: .now)
+    } catch is CancellationError {
+      return
     } catch let authError as any MediaSourceAuthClassifiable where authError.isAuthenticationExpired {
+      guard generation == loadGeneration, !Task.isCancelled else { return }
       isUnauthorized = true
     } catch {
+      guard generation == loadGeneration, !Task.isCancelled else { return }
       errorMessage = error.localizedDescription
+    }
+  }
+
+  private func loadMoreItems() async {
+    guard !isLoading, !isLoadingMore, hasMore else { return }
+    let generation = loadGeneration
+    let activeFilter = filter
+    isLoadingMore = true
+    loadMoreErrorMessage = nil
+    defer {
+      if generation == loadGeneration {
+        isLoadingMore = false
+      }
+    }
+
+    guard let provider = container.sourceRegistry.provider(for: source.kind),
+          let secret = try? await container.store.loadSecret(for: source.id)
+    else {
+      guard generation == loadGeneration, !Task.isCancelled else { return }
+      isUnauthorized = true
+      return
+    }
+
+    var emptyNewPages = 0
+    while hasMore, !Task.isCancelled, generation == loadGeneration {
+      do {
+        let page = try await provider.browseItemsPage(
+          parentID: parentID,
+          parentKind: parentKind,
+          startIndex: nextStartIndex,
+          limit: pageSize,
+          filter: activeFilter,
+          config: source,
+          secret: secret
+        )
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        var appendedCount = 0
+        for item in page.items where seenItemIDs.insert(item.id).inserted {
+          items.append(item)
+          appendedCount += 1
+        }
+        nextStartIndex = page.startIndex + page.items.count
+        if let pageTotal = page.totalCount {
+          totalCount = pageTotal
+        }
+        hasMore = !page.items.isEmpty && page.hasMore
+
+        if appendedCount > 0 || !hasMore {
+          break
+        }
+        emptyNewPages += 1
+        if emptyNewPages >= 3 {
+          break
+        }
+      } catch is CancellationError {
+        return
+      } catch let authError as any MediaSourceAuthClassifiable where authError.isAuthenticationExpired {
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        isUnauthorized = true
+        break
+      } catch {
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+        loadMoreErrorMessage = error.localizedDescription
+        break
+      }
+    }
+  }
+}
+
+private extension SourceBrowseSort {
+  var title: String {
+    switch self {
+    case .defaultOrder: L10n.t("Default")
+    case .recentlyAdded: L10n.t("Recently Added")
+    case .newest: L10n.t("Newest")
+    case .topRated: L10n.t("Top Rated")
+    case .name: L10n.t("A-Z")
+    }
+  }
+}
+
+private extension SourceBrowseWatchFilter {
+  var title: String {
+    switch self {
+    case .all: L10n.t("All")
+    case .unwatched: L10n.t("Unwatched")
+    case .watched: L10n.t("Watched")
+    case .favorite: L10n.t("Favorite")
+    }
+  }
+}
+
+private extension SourceBrowseEraFilter {
+  private static var thisYear: Int {
+    Calendar.current.component(.year, from: .now)
+  }
+
+  var title: String {
+    switch self {
+    case .all: L10n.t("All Years")
+    case .currentYear: String(Self.thisYear)
+    case .lastYear: String(Self.thisYear - 1)
+    case .decade2020s: "2020s"
+    case .decade2010s: "2010s"
+    case .decade2000s: "2000s"
+    case .decade1990s: "1990s"
+    case .classic: L10n.t("Classic (<1990)")
+    }
+  }
+}
+
+private extension SourceBrowseRatingFilter {
+  var title: String {
+    switch self {
+    case .all: L10n.t("Any Rating")
+    case .seven: "7.0+"
+    case .eight: "8.0+"
+    case .eightFive: "8.5+"
     }
   }
 }
