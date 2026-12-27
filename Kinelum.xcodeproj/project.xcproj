@@ -23,7 +23,7 @@
   "packages": [
     {
       "kind": "local",
-      "path": "../OlyPlaybackCore",
+      "path": "../KineCore",
     },
   ],
   "files": [
@@ -61,11 +61,11 @@
       ],
       "package-product-members": [
         {
-          "package": "OlyPlaybackCore",
+          "package": "KineCore",
           "product-name": "KineCore",
           "build-phase": { "build-phase": "frameworks" },
         }, {
-          "package": "OlyPlaybackCore",
+          "package": "KineCore",
           "product-name": "KineModel",
           "build-phase": { "build-phase": "frameworks" },
         },
