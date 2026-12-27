@@ -11,6 +11,7 @@ nonisolated enum RelayClientError: Error, LocalizedError, Equatable, Sendable {
   case nonceReplayed
   case pathNotAllowed
   case rateLimited(retryAfterSeconds: Int?)
+  case imdbUnavailable(retryAfterSeconds: Int?)
   case upstreamUnavailable(statusCode: Int, message: String)
   case decodingFailed(String)
   case networkFailure(String)
@@ -32,6 +33,12 @@ nonisolated enum RelayClientError: Error, LocalizedError, Equatable, Sendable {
         "Rate limited by Relay. Please retry after \(retryAfter)s."
       } else {
         "Rate limited by Relay. Please try again shortly."
+      }
+    case let .imdbUnavailable(retryAfter):
+      if let retryAfter {
+        "IMDb ratings dataset is unavailable on Relay. Please retry after \(retryAfter)s."
+      } else {
+        "IMDb ratings dataset is unavailable on Relay."
       }
     case let .upstreamUnavailable(statusCode, message):
       "Relay upstream error (\(statusCode)): \(message)"
@@ -69,6 +76,27 @@ private nonisolated struct CatalogDiskCacheEnvelope: Codable {
   let payload: Data
 }
 
+nonisolated struct RelayIMDbDatasetStatus: Decodable, Equatable, Sendable {
+  let ready: Bool
+  let titles: Int
+  let updatedAt: TimeInterval
+}
+
+nonisolated struct RelayHealthStatus: Decodable, Equatable, Sendable {
+  let status: String
+  let ts: TimeInterval
+  let imdb: RelayIMDbDatasetStatus?
+}
+
+private nonisolated struct IMDbBatchRatingsResponseDTO: Decodable, Sendable {
+  struct Entry: Decodable, Sendable {
+    let averageRating: Double
+    let numVotes: Int
+  }
+
+  let ratings: [String: Entry]
+}
+
 /// 并发安全的 OlyTheaterRelay HTTP 客户端：
 /// - 统一注入 HMAC-SHA256 防重放签名头
 /// - 遇到 401 ERR_TIMESTAMP_EXPIRED 自动校准本地时钟偏移并以全新 Nonce 静默重试 1 次
@@ -78,6 +106,15 @@ actor RelayCatalogClient {
     let data: Data
     let expiresAt: Date
   }
+
+  private struct IMDbCacheEntry {
+    let rating: IMDbRating?
+    let expiresAt: Date
+  }
+
+  static let defaultIMDbPositiveCacheTTL: TimeInterval = 12 * 3600
+  static let defaultIMDbNegativeCacheTTL: TimeInterval = 24 * 3600
+  static let maxIMDbBatchSize = 100
 
   let configuration: RelayConfiguration
   private let session: URLSession
@@ -90,6 +127,7 @@ actor RelayCatalogClient {
   private var cachedClientID: String?
   private var clockOffsetSeconds: TimeInterval = 0
   private var memoryCache: [String: CacheEntry] = [:]
+  private var imdbMemoryCache: [String: IMDbCacheEntry] = [:]
   private var diskWritesSincePrune = 0
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
@@ -227,8 +265,160 @@ actor RelayCatalogClient {
     }
   }
 
+  /// 校验 IMDb tconst 是否符合服务端路由约束（^tt\d{5,12}$）
+  static func isValidIMDbID(_ raw: String) -> Bool {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("tt") else { return false }
+    let digits = trimmed.dropFirst(2)
+    guard (5...12).contains(digits.count) else { return false }
+    return digits.allSatisfy { $0.isASCII && $0.isNumber }
+  }
+
+  /// 查询单条 IMDb 评分（命中 `/v1/imdb/ratings/{tconst}`）：
+  /// - 非法 ID 或 404 未收录返回 nil，并对 404 做负缓存
+  /// - 成功响应不会清除 TMDB 目录的离线降级状态
+  func fetchIMDbRating(
+    id: String,
+    cacheTTL: TimeInterval = RelayCatalogClient.defaultIMDbPositiveCacheTTL,
+    negativeCacheTTL: TimeInterval = RelayCatalogClient.defaultIMDbNegativeCacheTTL
+  ) async throws -> IMDbRating? {
+    let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard Self.isValidIMDbID(trimmed) else { return nil }
+    guard configuration.isConfigured else {
+      throw RelayClientError.missingSigningSecret
+    }
+
+    if cacheTTL > 0 || negativeCacheTTL > 0,
+       let cached = imdbMemoryCache[trimmed],
+       cached.expiresAt > .now
+    {
+      return cached.rating
+    }
+
+    guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false) else {
+      throw RelayClientError.invalidURL
+    }
+    components.path = "/v1/imdb/ratings/\(trimmed)"
+    guard let url = components.url else {
+      throw RelayClientError.invalidURL
+    }
+
+    do {
+      let data = try await performSignedRequest(url: url, allowClockRetry: true, logNotFoundAsDebug: true)
+      let rating = try decode(IMDbRating.self, from: data)
+      if cacheTTL > 0 {
+        imdbMemoryCache[trimmed] = IMDbCacheEntry(
+          rating: rating,
+          expiresAt: Date.now.addingTimeInterval(cacheTTL)
+        )
+        pruneIMDbCacheIfNeeded()
+      }
+      return rating
+    } catch let error as RelayClientError {
+      if case .upstreamUnavailable(statusCode: 404, _) = error {
+        if negativeCacheTTL > 0 {
+          imdbMemoryCache[trimmed] = IMDbCacheEntry(
+            rating: nil,
+            expiresAt: Date.now.addingTimeInterval(negativeCacheTTL)
+          )
+          pruneIMDbCacheIfNeeded()
+        }
+        return nil
+      }
+      throw error
+    }
+  }
+
+  /// 批量查询 IMDb 评分（命中 `/v1/imdb/ratings?ids=...`）：
+  /// - 自动过滤非法 ID、去重并按服务端上限 100 切批
+  /// - 缺失 ID 会写入负缓存，避免重复请求
+  /// - 成功响应不会清除 TMDB 目录的离线降级状态
+  func fetchIMDbRatings(
+    ids: [String],
+    cacheTTL: TimeInterval = RelayCatalogClient.defaultIMDbPositiveCacheTTL,
+    negativeCacheTTL: TimeInterval = RelayCatalogClient.defaultIMDbNegativeCacheTTL
+  ) async throws -> [String: IMDbRating] {
+    var seen = Set<String>()
+    var validIDs: [String] = []
+    validIDs.reserveCapacity(ids.count)
+    for raw in ids {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard Self.isValidIMDbID(trimmed), seen.insert(trimmed).inserted else { continue }
+      validIDs.append(trimmed)
+    }
+    guard !validIDs.isEmpty else { return [:] }
+    guard configuration.isConfigured else {
+      throw RelayClientError.missingSigningSecret
+    }
+
+    let now = Date.now
+    var results: [String: IMDbRating] = [:]
+    var missingIDs: [String] = []
+
+    for id in validIDs {
+      if (cacheTTL > 0 || negativeCacheTTL > 0),
+         let cached = imdbMemoryCache[id],
+         cached.expiresAt > now
+      {
+        if let rating = cached.rating {
+          results[id] = rating
+        }
+      } else {
+        missingIDs.append(id)
+      }
+    }
+
+    guard !missingIDs.isEmpty else { return results }
+
+    var startIndex = 0
+    while startIndex < missingIDs.count {
+      let endIndex = min(startIndex + Self.maxIMDbBatchSize, missingIDs.count)
+      let batch = Array(missingIDs[startIndex..<endIndex])
+      startIndex = endIndex
+
+      guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false) else {
+        throw RelayClientError.invalidURL
+      }
+      components.path = "/v1/imdb/ratings"
+      components.queryItems = [URLQueryItem(name: "ids", value: batch.joined(separator: ","))]
+      guard let url = components.url else {
+        throw RelayClientError.invalidURL
+      }
+
+      let data = try await performSignedRequest(url: url, allowClockRetry: true)
+      let response = try decode(IMDbBatchRatingsResponseDTO.self, from: data)
+      let storedAt = Date.now
+
+      for id in batch {
+        if let entry = response.ratings[id] {
+          let rating = IMDbRating(id: id, averageRating: entry.averageRating, numVotes: entry.numVotes)
+          results[id] = rating
+          if cacheTTL > 0 {
+            imdbMemoryCache[id] = IMDbCacheEntry(
+              rating: rating,
+              expiresAt: storedAt.addingTimeInterval(cacheTTL)
+            )
+          }
+        } else if negativeCacheTTL > 0 {
+          imdbMemoryCache[id] = IMDbCacheEntry(
+            rating: nil,
+            expiresAt: storedAt.addingTimeInterval(negativeCacheTTL)
+          )
+        }
+      }
+    }
+
+    pruneIMDbCacheIfNeeded()
+    return results
+  }
+
   /// 检查 Relay 健康状态并返回服务端 Unix 时间戳
   func checkHealth() async throws -> TimeInterval {
+    try await checkHealthStatus().ts
+  }
+
+  /// 检查 Relay 健康状态（包含可选的 IMDb 数据集就绪信息，兼容旧版 Relay）
+  func checkHealthStatus() async throws -> RelayHealthStatus {
     guard let url = URL(string: "/health", relativeTo: configuration.baseURL)?.absoluteURL else {
       throw RelayClientError.invalidURL
     }
@@ -239,11 +429,10 @@ actor RelayCatalogClient {
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
       throw RelayClientError.upstreamUnavailable(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "Health check failed")
     }
-    struct HealthPayload: Decodable { let status: String; let ts: TimeInterval }
-    let payload = try decode(HealthPayload.self, from: data)
+    let payload = try decode(RelayHealthStatus.self, from: data)
     clockOffsetSeconds = payload.ts - Date.now.timeIntervalSince1970
     updateOfflineState(false)
-    return payload.ts
+    return payload
   }
 
   func updateClockOffset(serverTime: TimeInterval) {
@@ -273,6 +462,7 @@ actor RelayCatalogClient {
 
   func clearDiskCache() {
     memoryCache.removeAll()
+    imdbMemoryCache.removeAll()
     guard let dir = diskCacheDirectory else { return }
     try? FileManager.default.removeItem(at: dir)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -347,7 +537,11 @@ actor RelayCatalogClient {
     }
   }
 
-  private func performSignedRequest(url: URL, allowClockRetry: Bool) async throws -> Data {
+  private func performSignedRequest(
+    url: URL,
+    allowClockRetry: Bool,
+    logNotFoundAsDebug: Bool = false
+  ) async throws -> Data {
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.timeoutInterval = 15
@@ -375,15 +569,25 @@ actor RelayCatalogClient {
     let code = envelope?.error?.code
     let message = envelope?.error?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
     let reqID = http.value(forHTTPHeaderField: "X-Oly-Request-Id") ?? "-"
-    relayClientLogger.error(
-      "GET \(url.path, privacy: .public) failed: status=\(http.statusCode), code=\(code ?? "none", privacy: .public), message=\(message, privacy: .public), requestId=\(reqID, privacy: .public)"
-    )
+    if logNotFoundAsDebug && http.statusCode == 404 {
+      relayClientLogger.debug(
+        "GET \(url.path, privacy: .public) -> 404 [code=\(code ?? "none", privacy: .public), requestId=\(reqID, privacy: .public)]"
+      )
+    } else {
+      relayClientLogger.error(
+        "GET \(url.path, privacy: .public) failed: status=\(http.statusCode), code=\(code ?? "none", privacy: .public), message=\(message, privacy: .public), requestId=\(reqID, privacy: .public)"
+      )
+    }
 
     if http.statusCode == 401, code == "ERR_TIMESTAMP_EXPIRED", allowClockRetry {
       let headerServerTime = http.value(forHTTPHeaderField: "X-Oly-Server-Time").flatMap(TimeInterval.init)
       if let serverTime = envelope?.error?.serverTime ?? headerServerTime {
         clockOffsetSeconds = serverTime - Date.now.timeIntervalSince1970
-        return try await performSignedRequest(url: url, allowClockRetry: false)
+        return try await performSignedRequest(
+          url: url,
+          allowClockRetry: false,
+          logNotFoundAsDebug: logNotFoundAsDebug
+        )
       }
     }
 
@@ -397,6 +601,9 @@ actor RelayCatalogClient {
     case (429, _):
       let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
       throw RelayClientError.rateLimited(retryAfterSeconds: retryAfter)
+    case (503, "ERR_IMDB_UNAVAILABLE"):
+      let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+      throw RelayClientError.imdbUnavailable(retryAfterSeconds: retryAfter)
     default:
       throw RelayClientError.upstreamUnavailable(statusCode: http.statusCode, message: message)
     }
@@ -431,5 +638,11 @@ actor RelayCatalogClient {
     guard memoryCache.count > 200 else { return }
     let now = Date.now
     memoryCache = memoryCache.filter { $0.value.expiresAt > now }
+  }
+
+  private func pruneIMDbCacheIfNeeded() {
+    guard imdbMemoryCache.count > 2_000 else { return }
+    let now = Date.now
+    imdbMemoryCache = imdbMemoryCache.filter { $0.value.expiresAt > now }
   }
 }

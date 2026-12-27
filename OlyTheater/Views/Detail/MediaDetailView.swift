@@ -21,6 +21,7 @@ struct MediaDetailView: View {
   var onSelectCollection: ((Int) -> Void)? = nil
 
   @State private var detail: MediaDetail?
+  @State private var imdbRating: IMDbRating?
   @State private var selectedSeasonNumber: Int?
   @State private var seasonDetail: SeasonDetail?
   @State private var seasonSourceSnapshot: SeasonSourceResolutionSnapshot?
@@ -142,6 +143,9 @@ struct MediaDetailView: View {
     #endif
     .task(id: "\(mediaID.storageKey)-\(appLanguageRaw)") {
       await loadDetail()
+    }
+    .task(id: "\(mediaID.storageKey)|\(detail?.imdbID ?? "")") {
+      await loadIMDbRatingIfNeeded()
     }
     .onChange(of: container.watchDataRevision) { _, _ in
       refreshLocalProgress()
@@ -540,6 +544,28 @@ struct MediaDetailView: View {
               Text("·").opacity(0.42)
               Text("★ \(String(format: "%.1f", rating))")
             }
+            if let imdb = imdbRating, imdb.averageRating > 0 {
+              Text("·").opacity(0.42)
+              Button {
+                if let url = imdb.imdbURL { openURL(url) }
+              } label: {
+                HStack(spacing: 4) {
+                  Text("IMDb")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.09).opacity(0.95))
+                  Text(String(format: "%.1f", imdb.averageRating))
+                    .foregroundStyle(Color.white.opacity(0.86))
+                }
+              }
+              .buttonStyle(.plain)
+              .help(
+                String(
+                  format: L10n.t("IMDb %@ (%@ votes)"),
+                  String(format: "%.1f", imdb.averageRating),
+                  imdb.formattedVotes
+                )
+              )
+            }
             if let best = movieSourceSnapshot?.streams.first {
               let spec = [best.resolutionBadge, best.hdrFormat].compactMap { $0 }.joined(separator: " ")
               if !spec.isEmpty {
@@ -579,6 +605,17 @@ struct MediaDetailView: View {
             HStack(spacing: 8) {
               if let rating = detail.voteAverage, rating > 0 {
                 CinemaSpecBadge(text: "★ \(String(format: "%.1f", rating))", tint: Color(red: 0.98, green: 0.78, blue: 0.32))
+              }
+              if let imdb = imdbRating, imdb.averageRating > 0 {
+                Button {
+                  if let url = imdb.imdbURL { openURL(url) }
+                } label: {
+                  CinemaSpecBadge(
+                    text: "IMDb \(String(format: "%.1f", imdb.averageRating))",
+                    tint: Color(red: 0.96, green: 0.77, blue: 0.09)
+                  )
+                }
+                .buttonStyle(.plain)
               }
               if let year = detail.releaseYear {
                 CinemaSpecBadge(text: String(year), tint: .white)
@@ -1131,6 +1168,7 @@ struct MediaDetailView: View {
     isLoading = true
     errorMessage = nil
     quickPlayAlertMessage = nil
+    imdbRating = nil
     seasonDetail = nil
     episodePages = []
     selectedEpisode = nil
@@ -1162,6 +1200,17 @@ struct MediaDetailView: View {
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+
+  private func loadIMDbRatingIfNeeded() async {
+    guard let loaded = detail,
+          loaded.canonicalID == mediaID,
+          let imdbID = loaded.imdbID,
+          !imdbID.isEmpty
+    else { return }
+    let fetched = await container.catalogProvider.fetchIMDbRating(imdbID: imdbID)
+    guard !Task.isCancelled, detail?.canonicalID == loaded.canonicalID else { return }
+    imdbRating = fetched
   }
 
   private func refreshLocalProgress() {

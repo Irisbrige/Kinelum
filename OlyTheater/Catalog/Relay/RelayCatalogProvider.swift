@@ -221,4 +221,12 @@ nonisolated final class RelayCatalogProvider: CatalogProvider {
       people: people
     )
   }
+
+  func fetchIMDbRating(imdbID: String) async -> IMDbRating? {
+    try? await client.fetchIMDbRating(id: imdbID)
+  }
+
+  func fetchIMDbRatings(imdbIDs: [String]) async -> [String: IMDbRating] {
+    (try? await client.fetchIMDbRatings(ids: imdbIDs)) ?? [:]
+  }
 }

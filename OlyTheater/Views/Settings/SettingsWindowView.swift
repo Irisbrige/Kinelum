@@ -819,10 +819,13 @@ struct SettingsWindowView: View {
       }
       .gallerySculptedSurface(cornerRadius: 14)
 
-      Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
-        .font(.system(size: 11.5))
-        .foregroundStyle(TheaterTheme.textTertiary)
-        .padding(.horizontal, 4)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
+        Text(L10n.t("IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only."))
+      }
+      .font(.system(size: 11.5))
+      .foregroundStyle(TheaterTheme.textTertiary)
+      .padding(.horizontal, 4)
     }
   }
 
@@ -1367,9 +1370,12 @@ struct SettingsWindowView: View {
 
   private var iosAboutSection: some View {
     iosSettingsCard(title: "OlyTheater", subtitle: appVersionString) {
-      Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
-        .font(.caption)
-        .foregroundStyle(TheaterTheme.textTertiary)
+      VStack(alignment: .leading, spacing: 6) {
+        Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
+        Text(L10n.t("IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only."))
+      }
+      .font(.caption)
+      .foregroundStyle(TheaterTheme.textTertiary)
     }
   }
 

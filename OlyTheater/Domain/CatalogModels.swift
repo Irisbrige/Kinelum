@@ -14,6 +14,27 @@ nonisolated struct MediaGenre: Identifiable, Hashable, Codable, Sendable {
   let name: String
 }
 
+/// 来自 OlyTheaterRelay IMDb 数据集的评分信息
+nonisolated struct IMDbRating: Hashable, Codable, Sendable {
+  let id: String
+  let averageRating: Double
+  let numVotes: Int
+
+  var imdbURL: URL? {
+    URL(string: "https://www.imdb.com/title/\(id)/")
+  }
+
+  var formattedVotes: String {
+    if numVotes >= 1_000_000 {
+      return String(format: "%.1fM", Double(numVotes) / 1_000_000.0)
+    } else if numVotes >= 1_000 {
+      let k = Double(numVotes) / 1_000.0
+      return k >= 100 ? String(format: "%.0fK", k) : String(format: "%.1fK", k)
+    }
+    return String(numVotes)
+  }
+}
+
 nonisolated struct MediaSummary: Identifiable, Hashable, Codable, Sendable {
   var id: String { canonicalID.storageKey }
   let canonicalID: CanonicalMediaID

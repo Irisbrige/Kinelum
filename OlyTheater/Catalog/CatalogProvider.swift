@@ -12,10 +12,20 @@ nonisolated protocol CatalogProvider: Sendable {
   func fetchPersonDetail(personID: Int) async throws -> PersonDetail
   func fetchGenres(kind: MediaKind) async throws -> [MediaGenre]
   func search(query: String, page: Int) async throws -> PagedSearchResult
+  func fetchIMDbRating(imdbID: String) async -> IMDbRating?
+  func fetchIMDbRatings(imdbIDs: [String]) async -> [String: IMDbRating]
 }
 
 extension CatalogProvider {
   nonisolated func fetchCollectionDetail(collectionID: Int) async throws -> CollectionDetail {
     throw URLError(.unsupportedURL)
+  }
+
+  nonisolated func fetchIMDbRating(imdbID: String) async -> IMDbRating? {
+    nil
+  }
+
+  nonisolated func fetchIMDbRatings(imdbIDs: [String]) async -> [String: IMDbRating] {
+    [:]
   }
 }

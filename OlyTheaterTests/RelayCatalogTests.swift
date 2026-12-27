@@ -27,6 +27,27 @@ private final class RelayMockURLProtocol: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
+private final class LockedValue<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: Value
+
+  init(_ initial: Value) {
+    self.storage = initial
+  }
+
+  var value: Value {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func withLock<R>(_ body: (inout Value) -> R) -> R {
+    lock.lock()
+    defer { lock.unlock() }
+    return body(&storage)
+  }
+}
+
 @Suite(.serialized)
 struct RelayCatalogTests {
   private func makeMockSession() -> URLSession {
@@ -612,5 +633,258 @@ struct RelayCatalogTests {
     let col = try await provider.fetchCollectionDetail(collectionID: 726871)
     #expect(col.name == "Dune Collection")
     #expect(col.parts.map(\.canonicalID.tmdbID) == [438631, 693134])
+  }
+
+  @Test func imdbSingleRatingSignsCachesAndNegativelyCaches404() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-imdb"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "imdb-client")
+    )
+
+    let requestCount = LockedValue<Int>(0)
+    let requestedPaths = LockedValue<[String]>([])
+    RelayMockURLProtocol.handler = { request in
+      requestCount.withLock { $0 += 1 }
+      let path = request.url?.path ?? ""
+      requestedPaths.withLock { $0.append(path) }
+
+      #expect(request.value(forHTTPHeaderField: "X-Oly-Key-Id") == "v1")
+      #expect(request.value(forHTTPHeaderField: "X-Oly-Signature")?.isEmpty == false)
+      #expect(request.value(forHTTPHeaderField: "X-Oly-Nonce")?.isEmpty == false)
+      #expect(request.value(forHTTPHeaderField: "X-Oly-Client-Id") == "imdb-client")
+
+      if path == "/v1/imdb/ratings/tt0111161" {
+        let json = #"{"id":"tt0111161","averageRating":9.3,"numVotes":2900000}"#
+        let resp = HTTPURLResponse(
+          url: request.url!,
+          statusCode: 200,
+          httpVersion: nil,
+          headerFields: ["X-Oly-Cache": "HIT-MEM"]
+        )!
+        return (resp, Data(json.utf8))
+      }
+
+      let notFoundJSON = #"{"error":{"code":"ERR_NOT_FOUND","message":"IMDb rating not found","serverTime":1798115000}}"#
+      let resp = HTTPURLResponse(
+        url: request.url!,
+        statusCode: 404,
+        httpVersion: nil,
+        headerFields: ["X-Oly-Cache": "HIT-MEM"]
+      )!
+      return (resp, Data(notFoundJSON.utf8))
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    // 非法 ID 在客户端直接拦截，不发网络请求
+    let invalid = try await client.fetchIMDbRating(id: "not-an-imdb-id")
+    #expect(invalid == nil)
+    #expect(try await client.fetchIMDbRating(id: "tt1234") == nil)
+    #expect(requestCount.value == 0)
+
+    // 命中 200 并缓存
+    let rating = try await client.fetchIMDbRating(id: "tt0111161")
+    #expect(rating?.id == "tt0111161")
+    #expect(rating?.averageRating == 9.3)
+    #expect(rating?.numVotes == 2_900_000)
+    #expect(rating?.formattedVotes == "2.9M")
+    #expect(rating?.imdbURL?.absoluteString == "https://www.imdb.com/title/tt0111161/")
+
+    let cachedRating = try await client.fetchIMDbRating(id: "tt0111161")
+    #expect(cachedRating == rating)
+    #expect(requestCount.value == 1)
+
+    // 404 负缓存，重复请求不回源
+    let missing1 = try await client.fetchIMDbRating(id: "tt9999999")
+    let missing2 = try await client.fetchIMDbRating(id: "tt9999999")
+    #expect(missing1 == nil)
+    #expect(missing2 == nil)
+    #expect(requestCount.value == 2)
+    #expect(requestedPaths.value == ["/v1/imdb/ratings/tt0111161", "/v1/imdb/ratings/tt9999999"])
+  }
+
+  @Test func imdbUnavailableDoesNotToggleCatalogOfflineState() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("oly-imdb-offline-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-imdb-503"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "imdb-503-client"),
+      diskCacheDirectory: tempDir
+    )
+
+    RelayMockURLProtocol.handler = { request in
+      let path = request.url?.path ?? ""
+      if path == "/v1/imdb/ratings/tt0111161" {
+        let json = #"{"error":{"code":"ERR_IMDB_UNAVAILABLE","message":"IMDb ratings dataset not ready","serverTime":1798115000}}"#
+        let resp = HTTPURLResponse(
+          url: request.url!,
+          statusCode: 503,
+          httpVersion: nil,
+          headerFields: ["Retry-After": "60"]
+        )!
+        return (resp, Data(json.utf8))
+      }
+      if path == "/v1/imdb/ratings/tt0068646" {
+        let json = #"{"id":"tt0068646","averageRating":9.2,"numVotes":2000000}"#
+        let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (resp, Data(json.utf8))
+      }
+      if path == "/v1/tmdb/trending/all/week" {
+        let resp = HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!
+        return (resp, Data())
+      }
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+      return (resp, Data())
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    // 503 ERR_IMDB_UNAVAILABLE 返回专属错误且不置离线状态
+    do {
+      _ = try await client.fetchIMDbRating(id: "tt0111161")
+      Issue.record("Expected imdbUnavailable error")
+    } catch let error as RelayClientError {
+      #expect(error == .imdbUnavailable(retryAfterSeconds: 60))
+      #expect(error.isTransientOrOffline == false)
+    }
+    #expect(await client.currentOfflineFallbackState() == false)
+
+    // RelayCatalogProvider 对 503 优雅降级返回 nil
+    let provider = RelayCatalogProvider(client: client, languageCode: "en-US")
+    #expect(await provider.fetchIMDbRating(imdbID: "tt0111161") == nil)
+
+    // 验证当 TMDB 目录处于 stale 离线降级状态时，IMDb 200 不会错误清除 offline 标记
+    let sampleTMDB = #"{"page":1,"total_pages":1,"total_results":1,"results":[{"id":693134,"media_type":"movie","title":"Dune: Part Two"}]}"#
+    let cacheKey = "/v1/tmdb/trending/all/week?language=en-US&page=1"
+    let digest = SHA256.hash(data: Data(cacheKey.utf8)).map { String(format: "%02x", $0) }.joined()
+    // 使用较新的 storedAt（1 小时前）确保处于 stale 回退窗口内
+    let oneHourAgo = Date.now.addingTimeInterval(-3600)
+    let encoder = JSONEncoder()
+    struct SeedEnvelope: Encodable {
+      let storedAt: Date
+      let ttlSeconds: TimeInterval
+      let payload: Data
+    }
+    let envData = try encoder.encode(SeedEnvelope(storedAt: oneHourAgo, ttlSeconds: 60, payload: Data(sampleTMDB.utf8)))
+    try envData.write(to: tempDir.appendingPathComponent("\(digest).cache"))
+
+    _ = try await provider.fetchTrending(kind: nil, timeWindow: "week", page: 1)
+    #expect(await client.currentOfflineFallbackState() == true)
+
+    let godfather = try await client.fetchIMDbRating(id: "tt0068646")
+    #expect(godfather?.averageRating == 9.2)
+    #expect(await client.currentOfflineFallbackState() == true)
+  }
+
+  @Test func imdbBatchQueryFiltersDuplicatesChunksAndEncodesCommasInSignature() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-batch"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "batch-client")
+    )
+
+    let batchSizes = LockedValue<[Int]>([])
+    RelayMockURLProtocol.handler = { request in
+      let url = try #require(request.url)
+      let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+      #expect(components.path == "/v1/imdb/ratings")
+      let idsRaw = components.queryItems?.first(where: { $0.name == "ids" })?.value ?? ""
+      let ids = idsRaw.split(separator: ",").map(String.init)
+      batchSizes.withLock { $0.append(ids.count) }
+
+      // 独立验签，确认逗号被编码为 %2C
+      let ts = request.value(forHTTPHeaderField: "X-Oly-Timestamp") ?? ""
+      let nonce = request.value(forHTTPHeaderField: "X-Oly-Nonce") ?? ""
+      let cid = request.value(forHTTPHeaderField: "X-Oly-Client-Id") ?? ""
+      let encodedIDs = idsRaw.replacingOccurrences(of: ",", with: "%2C")
+      let canonical = "GET\n/v1/imdb/ratings\nids=\(encodedIDs)\n\(ts)\n\(nonce)\n\(cid)"
+      let mac = HMAC<SHA256>.authenticationCode(
+        for: Data(canonical.utf8),
+        using: SymmetricKey(data: Data("secret-batch".utf8))
+      )
+      let expectedSig = Data(mac)
+        .base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      #expect(request.value(forHTTPHeaderField: "X-Oly-Signature") == expectedSig)
+
+      var ratingsMap: [String: [String: Any]] = [:]
+      for id in ids where id != "tt0000999" {
+        ratingsMap[id] = ["averageRating": 7.5, "numVotes": 1200]
+      }
+      let payload = try JSONSerialization.data(withJSONObject: ["ratings": ratingsMap])
+      let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      return (resp, payload)
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    // 构造 105 个唯一合法 ID + 重复项 + 非法项 -> 应分为 100 与 5 两批
+    var input = (0..<105).map { String(format: "tt%07d", $0 + 1) }
+    input.append("tt0000001")
+    input.append("invalid")
+    input[99] = "tt0000999" // 故意让一个缺失，验证负缓存
+
+    let first = try await client.fetchIMDbRatings(ids: input)
+    #expect(batchSizes.value == [100, 5])
+    #expect(first.count == 104)
+    #expect(first["tt0000999"] == nil)
+    #expect(first["tt0000001"]?.formattedVotes == "1.2K")
+
+    // 第二次全命中内存正/负缓存，不触发网络请求
+    let second = try await client.fetchIMDbRatings(ids: input)
+    #expect(second == first)
+    #expect(batchSizes.value == [100, 5])
+  }
+
+  @Test func healthStatusSupportsLegacyAndIMDbExtendedPayloads() async throws {
+    let config = RelayConfiguration(
+      baseURL: try #require(URL(string: "https://tmdb.pureding.org")),
+      signingKeyID: "v1",
+      signingSecretString: "secret-health"
+    )
+    let client = RelayCatalogClient(
+      configuration: config,
+      session: makeMockSession(),
+      clientIDProvider: StaticClientIDProvider(id: "health-client")
+    )
+
+    let mode = LockedValue<Bool>(false)
+    RelayMockURLProtocol.handler = { request in
+      let json: String
+      if mode.value {
+        json = #"{"status":"ok","ts":1798115000,"imdb":{"ready":true,"titles":1600000,"updatedAt":1798110000}}"#
+      } else {
+        json = #"{"status":"ok","ts":1798115000}"#
+      }
+      let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      return (resp, Data(json.utf8))
+    }
+    defer { RelayMockURLProtocol.handler = nil }
+
+    let legacy = try await client.checkHealthStatus()
+    #expect(legacy.status == "ok")
+    #expect(legacy.imdb == nil)
+
+    mode.withLock { $0 = true }
+    let extended = try await client.checkHealthStatus()
+    #expect(extended.imdb == RelayIMDbDatasetStatus(ready: true, titles: 1_600_000, updatedAt: 1_798_110_000))
   }
 }
