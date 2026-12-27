@@ -1608,16 +1608,6 @@
         }
       }
     },
-    "%lld. %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld. %2$@"
-          }
-        }
-      }
-    },
     "%lld%%" : {
 
     },
@@ -11343,6 +11333,7 @@
       }
     },
     "Favorite" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11413,6 +11404,7 @@
       }
     },
     "Favorited" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11483,6 +11475,7 @@
       }
     },
     "Favorites" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -18222,6 +18215,7 @@
       }
     },
     "No Favorite Titles Yet" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -23401,6 +23395,7 @@
       }
     },
     "Remove from Favorites" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -29958,6 +29953,7 @@
       }
     },
     "Tap the heart button on any title to keep your favorites here." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -30807,6 +30803,77 @@
         }
       }
     },
+    "Toggle playback when clicking empty areas of the player window." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe beim Klicken auf leere Bereiche des Player-Fensters umschalten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle playback when clicking empty areas of the player window."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alternar la reproducción al hacer clic en áreas vacías del reproductor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basculer la lecture en cliquant sur une zone vide du lecteur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva o metti in pausa la riproduzione facendo clic nelle aree vuote del lettore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再生画面の空白部分をクリックしたときに再生/一時停止を切り替えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플레이어 창의 빈 영역을 클릭할 때 재생/일시 정지를 전환합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alternar a reprodução ao clicar em áreas vazias do player."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển đổi phát/tạm dừng khi nhấp vào vùng trống của cửa sổ phát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启后，鼠标点击播放页面空白区域可切换暂停或播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟後，滑鼠點擊播放頁面空白區域可切換暫停或播放。"
+          }
+        }
+      }
+    },
     "Top Rated" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -31086,77 +31153,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繁體中文"
-          }
-        }
-      }
-    },
-    "Toggle playback when clicking empty areas of the player window." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wiedergabe beim Klicken auf leere Bereiche des Player-Fensters umschalten."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toggle playback when clicking empty areas of the player window."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alternar la reproducción al hacer clic en áreas vacías del reproductor."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Basculer la lecture en cliquant sur une zone vide du lecteur."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Attiva o metti in pausa la riproduzione facendo clic nelle aree vuote del lettore."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再生画面の空白部分をクリックしたときに再生/一時停止を切り替えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "플레이어 창의 빈 영역을 클릭할 때 재생/일시 정지를 전환합니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alternar a reprodução ao clicar em áreas vazias do player."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuyển đổi phát/tạm dừng khi nhấp vào vùng trống của cửa sổ phát."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开启后，鼠标点击播放页面空白区域可切换暂停或播放。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟後，滑鼠點擊播放頁面空白區域可切換暫停或播放。"
           }
         }
       }
