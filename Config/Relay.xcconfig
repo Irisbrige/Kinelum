@@ -1,4 +1,4 @@
-// OlyTheaterRelay 公共默认配置（已纳入 Git，请勿在此填写密钥）
+// KinelumRelay 公共默认配置（已纳入 Git，请勿在此填写密钥）
 // 本机密钥请直接编辑同目录下的 Relay.local.xcconfig（已被 .gitignore 忽略）
 OLY_RELAY_BASE_URL = https:/$()/tmdb.pureding.org
 OLY_RELAY_SIGNING_KEY_ID = v1

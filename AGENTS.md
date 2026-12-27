@@ -7,13 +7,13 @@
 - **名称与标识**：Kinelum（`com.irisbrige.Kinelum`）——面向 Apple 生态的全球影视目录驱动、多播放源聚合影院客户端（类 Rex / Reflix 形态）。
 - **生态分工**：
   - **`../KineCore`**：共享播放核心 Swift Package（三层引擎：`AVFoundation` / `DirectSampleBuffer` / `libmpv` + MoltenVK、字幕、截图、缩略图）。
-  - **`../OlyTheaterRelay`**：官方 Cloudflare Workers 影视目录中转与边缘缓存服务（负责隐藏 TMDB Key、多级缓存与防重放）。
+  - **`../KinelumRelay`**：官方 Cloudflare Workers 影视目录中转与边缘缓存服务（负责隐藏 TMDB Key、多级缓存与防重放）。
   - **`Kinelum`（本仓库）**：完整电影/剧集库浏览、多 Emby 播放源并发聚合与选源、跨源统一进度、影院级播放壳层与 App 内凭据加密保险库。
 - **平台与语言**：macOS 首发主力端（工程已预置 iOS / iPadOS / visionOS 多端目标），目标升级至 Swift `6.0`（开启 `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` 与 `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES`）。
 - **工程格式**：`Kinelum.xcodeproj/project.xcproj`（现代 JSON 格式 `.xcproj`，`Kinelum/`、`KinelumTests/`、`KinelumUITests/` 均使用 `"kind": "folder"` 自动同步，**增删 Swift 文件无需手改工程索引**）。
 - **设计文档**：
   - [docs/PRODUCT_DESIGN.md](docs/PRODUCT_DESIGN.md)：完整产品规格、页面交互与 V1.0 验收标准。
-  - [docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md)：四层架构、协议定义、`OlyTheaterRelay` 对接、多源聚合引擎、Emby REST 对接、`CredentialVault` 加密保险库与 SwiftData Schema。
+  - [docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md)：四层架构、协议定义、`KinelumRelay` 对接、多源聚合引擎、Emby REST 对接、`CredentialVault` 加密保险库与 SwiftData Schema。
 
 ## 构建与测试
 
@@ -48,7 +48,7 @@ xcodebuild -project Kinelum.xcodeproj -scheme Kinelum -destination 'platform=mac
    - `SourceAggregator` 通过 `AsyncStream` 增量推送多 Emby 源解析结果，单源超时独立控制（默认 5s），任一源离线或慢响应绝不能阻塞其他在线源展示与起播。
 3. **凭据 App 内加密储存**：
    - 所有 Emby 凭据（Token / 密码 / 自定义头）必须通过 `CredentialVault`（`CryptoKit` AES-256-GCM）加密后落盘；256-bit 主密钥由 `LocalSandboxMasterKeyStore` 存于应用沙盒（`Application Support/Kinelum/.vault-master-v1.key`，权限 `0600` + `HKDF<SHA256>` 派生），不依赖系统 Keychain。
-   - **严禁在客户端存储或请求任何 TMDB API Key**（目录访问统一走已部署的 `OlyTheaterRelay`），且严禁将明文 Emby Token/密码写入 SwiftData、UserDefaults 或 `OSLog` 日志。
+   - **严禁在客户端存储或请求任何 TMDB API Key**（目录访问统一走已部署的 `KinelumRelay`），且严禁将明文 Emby Token/密码写入 SwiftData、UserDefaults 或 `OSLog` 日志。
 4. **复用 `KineCore` 规范**：
    - 链接 `../KineCore` 时同时链接 `KineCore` 与 `KineModel`；访问 `KineModel` 类型成员的源文件必须显式 `import KineModel`（受 `MemberImportVisibility` 约束）。
    - 视频宿主交互一律通过 `PlaybackInteractiveView` 协议绑定；向 `KineCore` 传递带鉴权头的流时统一使用 `PlaybackSource(url:httpHeaders:preferredBackend:)`。

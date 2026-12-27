@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// OlyTheaterRelay 请求签名器（严格遵循 OlyTheaterRelay CLIENT_INTEGRATION.md）
+/// KinelumRelay 请求签名器（严格遵循 KinelumRelay CLIENT_INTEGRATION.md）
 nonisolated enum RelayRequestSigner {
-  /// 为 URLRequest 注入 X-Oly-* 防重放签名头
+  /// 为 URLRequest 注入 X-Kinelum-* 防重放签名头
   static func sign(
     request: inout URLRequest,
     configuration: RelayConfiguration,
@@ -32,11 +32,11 @@ nonisolated enum RelayRequestSigner {
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
 
-    request.setValue(configuration.signingKeyID, forHTTPHeaderField: "X-Oly-Key-Id")
-    request.setValue(timestamp, forHTTPHeaderField: "X-Oly-Timestamp")
-    request.setValue(nonce, forHTTPHeaderField: "X-Oly-Nonce")
-    request.setValue(clientID, forHTTPHeaderField: "X-Oly-Client-Id")
-    request.setValue(signature, forHTTPHeaderField: "X-Oly-Signature")
+    request.setValue(configuration.signingKeyID, forHTTPHeaderField: "X-Kinelum-Key-Id")
+    request.setValue(timestamp, forHTTPHeaderField: "X-Kinelum-Timestamp")
+    request.setValue(nonce, forHTTPHeaderField: "X-Kinelum-Nonce")
+    request.setValue(clientID, forHTTPHeaderField: "X-Kinelum-Client-Id")
+    request.setValue(signature, forHTTPHeaderField: "X-Kinelum-Signature")
   }
 
   /// 按 key 升序（同 key 按 value 升序）RFC 3986 编码生成规范 Query 串
@@ -56,7 +56,7 @@ nonisolated enum RelayRequestSigner {
       .joined(separator: "&")
   }
 
-  /// 将系统/用户语言代码归一化为 OlyTheaterRelay 标准缓存分桶语言码
+  /// 将系统/用户语言代码归一化为 KinelumRelay 标准缓存分桶语言码
   static func normalizedLanguageCode(_ raw: String? = Locale.preferredLanguages.first) -> String {
     guard let raw, !raw.isEmpty else { return "zh-CN" }
     let lower = raw.lowercased()

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 管理持久化的安装实例 UUID（X-Oly-Client-Id），用于 Relay 防重放分片与限流
+/// 管理持久化的安装实例 UUID（X-Kinelum-Client-Id），用于 Relay 防重放分片与限流
 nonisolated protocol ClientIDProvider: Sendable {
   func loadOrCreateClientID() -> String
 }

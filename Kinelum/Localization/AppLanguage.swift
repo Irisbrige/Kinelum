@@ -64,7 +64,7 @@ nonisolated enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     return Locale(identifier: resolved.rawValue)
   }
 
-  /// Normalized TMDB / OlyTheaterRelay cache-bucket language code.
+  /// Normalized TMDB / KinelumRelay cache-bucket language code.
   var relayLanguageCode: String {
     switch Self.effective(for: self) {
     case .system, .english: "en-US"

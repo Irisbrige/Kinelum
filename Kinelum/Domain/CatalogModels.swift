@@ -1,6 +1,6 @@
 import Foundation
 
-/// 海报/剧照白名单尺寸（严格与 OlyTheaterRelay 对齐，禁用 original 原图）
+/// 海报/剧照白名单尺寸（严格与 KinelumRelay 对齐，禁用 original 原图）
 nonisolated enum CatalogImageSize: String, Codable, Sendable {
   case w185
   case w342
@@ -14,7 +14,7 @@ nonisolated struct MediaGenre: Identifiable, Hashable, Codable, Sendable {
   let name: String
 }
 
-/// 来自 OlyTheaterRelay IMDb 数据集的评分信息
+/// 来自 KinelumRelay IMDb 数据集的评分信息
 nonisolated struct IMDbRating: Hashable, Codable, Sendable {
   let id: String
   let averageRating: Double

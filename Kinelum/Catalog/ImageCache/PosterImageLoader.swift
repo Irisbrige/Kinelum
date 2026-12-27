@@ -12,7 +12,7 @@ typealias PlatformImage = UIImage
 #endif
 
 /// 海报/剧照多级缓存加载器：
-/// - 严格仅请求 OlyTheaterRelay 白名单尺寸（w185/w342/w500/w780/w1280）
+/// - 严格仅请求 KinelumRelay 白名单尺寸（w185/w342/w500/w780/w1280）
 /// - 内存 LRU (NSCache) + 磁盘 LRU 缓存（默认上限 2GB）+ ImageIO 下采样解码
 /// - 合并并发相同图片请求，避免海报墙快速滚动产生重复下载
 actor PosterImageLoader {
@@ -168,7 +168,7 @@ actor PosterImageLoader {
     }
 
     if http.statusCode == 401, allowClockRetry,
-       let serverTime = http.value(forHTTPHeaderField: "X-Oly-Server-Time").flatMap(TimeInterval.init)
+       let serverTime = http.value(forHTTPHeaderField: "X-Kinelum-Server-Time").flatMap(TimeInterval.init)
     {
       await client.updateClockOffset(serverTime: serverTime)
       return await downloadSignedImage(cleanPath: cleanPath, size: size, allowClockRetry: false)

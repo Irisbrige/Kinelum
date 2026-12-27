@@ -64,7 +64,7 @@ OlyTheater/
 ├── Catalog/
 │   ├── CatalogProvider.swift            # 目录层统一协议（预留 Trakt / 豆瓣扩展）
 │   ├── Relay/
-│   │   ├── RelayConfiguration.swift     # 官方 OlyTheaterRelay 端点与签名版本配置（无 TMDB Key）
+│   │   ├── RelayConfiguration.swift     # 官方 KinelumRelay 端点与签名版本配置（无 TMDB Key）
 │   │   ├── RelayRequestSigner.swift     # HMAC-SHA256 防重放签名 + 时钟偏移自动校准
 │   │   ├── RelayCatalogClient.swift     # actor：目录请求、语言回退、限流退避与本地缓存
 │   │   ├── TMDBDTOs.swift               # TMDB v3 JSON 解码模型
@@ -245,17 +245,17 @@ public protocol MediaSourceProvider: Sendable {
 
 ---
 
-## 4. 影视目录层与 `OlyTheaterRelay` 对接设计
+## 4. 影视目录层与 `KinelumRelay` 对接设计
 
-`OlyTheaterRelay` 作为已部署的官方边缘中转与缓存服务（协议细节见 [OlyTheaterRelay CLIENT_INTEGRATION.md](../../OlyTheaterRelay/docs/CLIENT_INTEGRATION.md)），承接 `OlyTheater` 全部影视目录与海报请求。**客户端不再内置、也不要求用户输入或存储任何 TMDB API Key**，显著简化设置与安全面。
+`KinelumRelay` 作为已部署的官方边缘中转与缓存服务（协议细节见 [KinelumRelay CLIENT_INTEGRATION.md](../../KinelumRelay/docs/CLIENT_INTEGRATION.md)），承接 `OlyTheater` 全部影视目录与海报请求。**客户端不再内置、也不要求用户输入或存储任何 TMDB API Key**，显著简化设置与安全面。
 
 ### 4.1 统一 Relay 接入配置（`RelayConfiguration`）
 
 ```swift
 public nonisolated struct RelayConfiguration: Sendable {
-  /// 官方部署的 OlyTheaterRelay 根地址，例如 https://relay.olytheater.xxx
+  /// 官方部署的 KinelumRelay 根地址，例如 https://relay.olytheater.xxx
   public let baseURL: URL
-  /// 当前客户端使用的签名密钥版本（对应 X-Oly-Key-Id，如 "v1"）
+  /// 当前客户端使用的签名密钥版本（对应 X-Kinelum-Key-Id，如 "v1"）
   public let signingKeyID: String
   /// 客户端签名密钥字节（仅用于向 Relay 鉴权，非 TMDB Key）
   public let signingSecret: Data
@@ -268,8 +268,8 @@ public nonisolated struct RelayConfiguration: Sendable {
 
 ### 4.2 防重放签名与时钟自校准（`RelayRequestSigner`）
 - **适用范围**：全部 `/v1/tmdb/*` 与 `/v1/img/*` 请求。
-- **签名头**：每次请求注入 `X-Oly-Key-Id`、`X-Oly-Timestamp`、`X-Oly-Nonce`（单次随机 UUIDv4）、`X-Oly-Client-Id`（安装级持久 UUID，存 Keychain）与 `X-Oly-Signature`（Base64URL 无填充 `HMAC-SHA256`）。
-- **时钟偏移恢复**：若服务端返回 `401` 且错误码为 `ERR_TIMESTAMP_EXPIRED`，读取响应体 `error.serverTime`（或响应头 `X-Oly-Server-Time`）更新内存中的 `clockOffsetSeconds`，**使用全新 Nonce 重新签名并静默重试 1 次**。
+- **签名头**：每次请求注入 `X-Kinelum-Key-Id`、`X-Kinelum-Timestamp`、`X-Kinelum-Nonce`（单次随机 UUIDv4）、`X-Kinelum-Client-Id`（安装级持久 UUID，存 Keychain）与 `X-Kinelum-Signature`（Base64URL 无填充 `HMAC-SHA256`）。
+- **时钟偏移恢复**：若服务端返回 `401` 且错误码为 `ERR_TIMESTAMP_EXPIRED`，读取响应体 `error.serverTime`（或响应头 `X-Kinelum-Server-Time`）更新内存中的 `clockOffsetSeconds`，**使用全新 Nonce 重新签名并静默重试 1 次**。
 - **语言与图片尺寸收敛（配合服务端高缓存命中率）**：
   - 语言参数统一归一为标准码（`zh-CN` / `zh-TW` / `en-US` 等），与服务端分桶规则一致；
   - `PosterImageLoader` 严格仅请求白名单尺寸（头像 `w185`、海报墙 `w342`、详情海报 `w500`、分集剧照 `w780`、Hero 背景 `w1280`），禁止请求 `original`，并在本地维护内存 + 磁盘多级缓存（默认上限 `2 GB`）。

@@ -75,10 +75,10 @@ struct RelayCatalogTests {
       nonce: "nonce-fixed-001"
     )
 
-    #expect(request.value(forHTTPHeaderField: "X-Oly-Key-Id") == "v1")
-    #expect(request.value(forHTTPHeaderField: "X-Oly-Timestamp") == "1798115000")
-    #expect(request.value(forHTTPHeaderField: "X-Oly-Nonce") == "nonce-fixed-001")
-    #expect(request.value(forHTTPHeaderField: "X-Oly-Client-Id") == "client-uuid-1")
+    #expect(request.value(forHTTPHeaderField: "X-Kinelum-Key-Id") == "v1")
+    #expect(request.value(forHTTPHeaderField: "X-Kinelum-Timestamp") == "1798115000")
+    #expect(request.value(forHTTPHeaderField: "X-Kinelum-Nonce") == "nonce-fixed-001")
+    #expect(request.value(forHTTPHeaderField: "X-Kinelum-Client-Id") == "client-uuid-1")
 
     // 手工独立复算规范串，确保协议 100% 一致
     let expectedCanonical = [
@@ -98,7 +98,7 @@ struct RelayCatalogTests {
       .replacingOccurrences(of: "+", with: "-")
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
-    #expect(request.value(forHTTPHeaderField: "X-Oly-Signature") == expectedSig)
+    #expect(request.value(forHTTPHeaderField: "X-Kinelum-Signature") == expectedSig)
 
     // 语言归一化验证
     #expect(RelayRequestSigner.normalizedLanguageCode("zh-Hans-CN") == "zh-CN")
@@ -125,15 +125,15 @@ struct RelayCatalogTests {
     let shiftedServerTime = Date.now.timeIntervalSince1970 + 600
 
     RelayMockURLProtocol.handler = { request in
-      capturedNonces.append(request.value(forHTTPHeaderField: "X-Oly-Nonce") ?? "")
-      capturedTimestamps.append(Int(request.value(forHTTPHeaderField: "X-Oly-Timestamp") ?? "0") ?? 0)
+      capturedNonces.append(request.value(forHTTPHeaderField: "X-Kinelum-Nonce") ?? "")
+      capturedTimestamps.append(Int(request.value(forHTTPHeaderField: "X-Kinelum-Timestamp") ?? "0") ?? 0)
 
       if capturedNonces.count == 1 {
         let resp = HTTPURLResponse(
           url: request.url!,
           statusCode: 401,
           httpVersion: nil,
-          headerFields: ["X-Oly-Server-Time": String(Int(shiftedServerTime))]
+          headerFields: ["X-Kinelum-Server-Time": String(Int(shiftedServerTime))]
         )!
         let body = """
         {"error":{"code":"ERR_TIMESTAMP_EXPIRED","message":"Clock skew","serverTime":\(Int(shiftedServerTime))}}
@@ -654,10 +654,10 @@ struct RelayCatalogTests {
       let path = request.url?.path ?? ""
       requestedPaths.withLock { $0.append(path) }
 
-      #expect(request.value(forHTTPHeaderField: "X-Oly-Key-Id") == "v1")
-      #expect(request.value(forHTTPHeaderField: "X-Oly-Signature")?.isEmpty == false)
-      #expect(request.value(forHTTPHeaderField: "X-Oly-Nonce")?.isEmpty == false)
-      #expect(request.value(forHTTPHeaderField: "X-Oly-Client-Id") == "imdb-client")
+      #expect(request.value(forHTTPHeaderField: "X-Kinelum-Key-Id") == "v1")
+      #expect(request.value(forHTTPHeaderField: "X-Kinelum-Signature")?.isEmpty == false)
+      #expect(request.value(forHTTPHeaderField: "X-Kinelum-Nonce")?.isEmpty == false)
+      #expect(request.value(forHTTPHeaderField: "X-Kinelum-Client-Id") == "imdb-client")
 
       if path == "/v1/imdb/ratings/tt0111161" {
         let json = #"{"id":"tt0111161","averageRating":9.3,"numVotes":2900000}"#
@@ -665,7 +665,7 @@ struct RelayCatalogTests {
           url: request.url!,
           statusCode: 200,
           httpVersion: nil,
-          headerFields: ["X-Oly-Cache": "HIT-MEM"]
+          headerFields: ["X-Kinelum-Cache": "HIT-MEM"]
         )!
         return (resp, Data(json.utf8))
       }
@@ -675,7 +675,7 @@ struct RelayCatalogTests {
         url: request.url!,
         statusCode: 404,
         httpVersion: nil,
-        headerFields: ["X-Oly-Cache": "HIT-MEM"]
+        headerFields: ["X-Kinelum-Cache": "HIT-MEM"]
       )!
       return (resp, Data(notFoundJSON.utf8))
     }
@@ -810,9 +810,9 @@ struct RelayCatalogTests {
       batchSizes.withLock { $0.append(ids.count) }
 
       // 独立验签，确认逗号被编码为 %2C
-      let ts = request.value(forHTTPHeaderField: "X-Oly-Timestamp") ?? ""
-      let nonce = request.value(forHTTPHeaderField: "X-Oly-Nonce") ?? ""
-      let cid = request.value(forHTTPHeaderField: "X-Oly-Client-Id") ?? ""
+      let ts = request.value(forHTTPHeaderField: "X-Kinelum-Timestamp") ?? ""
+      let nonce = request.value(forHTTPHeaderField: "X-Kinelum-Nonce") ?? ""
+      let cid = request.value(forHTTPHeaderField: "X-Kinelum-Client-Id") ?? ""
       let encodedIDs = idsRaw.replacingOccurrences(of: ",", with: "%2C")
       let canonical = "GET\n/v1/imdb/ratings\nids=\(encodedIDs)\n\(ts)\n\(nonce)\n\(cid)"
       let mac = HMAC<SHA256>.authenticationCode(
@@ -824,7 +824,7 @@ struct RelayCatalogTests {
         .replacingOccurrences(of: "+", with: "-")
         .replacingOccurrences(of: "/", with: "_")
         .replacingOccurrences(of: "=", with: "")
-      #expect(request.value(forHTTPHeaderField: "X-Oly-Signature") == expectedSig)
+      #expect(request.value(forHTTPHeaderField: "X-Kinelum-Signature") == expectedSig)
 
       var ratingsMap: [String: [String: Any]] = [:]
       for id in ids where id != "tt0000999" {

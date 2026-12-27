@@ -3,7 +3,7 @@ import OSLog
 
 private nonisolated let relayConfigLogger = Logger(subsystem: "com.irisbrige.Kinelum", category: "relay-config")
 
-/// OlyTheaterRelay 客户端接入配置（通过 Config/Relay.xcconfig 注入到 Info.plist）
+/// KinelumRelay 客户端接入配置（通过 Config/Relay.xcconfig 注入到 Info.plist）
 nonisolated struct RelayConfiguration: Equatable, Sendable {
   let baseURL: URL
   let signingKeyID: String

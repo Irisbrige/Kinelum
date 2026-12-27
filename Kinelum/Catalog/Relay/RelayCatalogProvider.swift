@@ -1,6 +1,6 @@
 import Foundation
 
-/// 通过 OlyTheaterRelay 提供的完整全球电影/剧集目录实现
+/// 通过 KinelumRelay 提供的完整全球电影/剧集目录实现
 nonisolated final class RelayCatalogProvider: CatalogProvider {
   private let client: RelayCatalogClient
   private let languageCodeProvider: @Sendable () -> String

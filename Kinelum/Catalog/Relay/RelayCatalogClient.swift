@@ -97,7 +97,7 @@ private nonisolated struct IMDbBatchRatingsResponseDTO: Decodable, Sendable {
   let ratings: [String: Entry]
 }
 
-/// 并发安全的 OlyTheaterRelay HTTP 客户端：
+/// 并发安全的 KinelumRelay HTTP 客户端：
 /// - 统一注入 HMAC-SHA256 防重放签名头
 /// - 遇到 401 ERR_TIMESTAMP_EXPIRED 自动校准本地时钟偏移并以全新 Nonce 静默重试 1 次
 /// - 维护内存 + 磁盘二级 JSON 缓存，并在 Relay 暂时不可达时优雅降级返回本地 stale 磁盘缓存
@@ -560,7 +560,7 @@ actor RelayCatalogClient {
     }
 
     if (200..<300).contains(http.statusCode) {
-      let cacheStatus = http.value(forHTTPHeaderField: "X-Oly-Cache") ?? "unknown"
+      let cacheStatus = http.value(forHTTPHeaderField: "X-Kinelum-Cache") ?? "unknown"
       relayClientLogger.debug("GET \(url.path, privacy: .public) -> \(http.statusCode) [cache=\(cacheStatus, privacy: .public)]")
       return data
     }
@@ -568,7 +568,7 @@ actor RelayCatalogClient {
     let envelope = try? decoder.decode(RelayErrorEnvelope.self, from: data)
     let code = envelope?.error?.code
     let message = envelope?.error?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-    let reqID = http.value(forHTTPHeaderField: "X-Oly-Request-Id") ?? "-"
+    let reqID = http.value(forHTTPHeaderField: "X-Kinelum-Request-Id") ?? "-"
     if logNotFoundAsDebug && http.statusCode == 404 {
       relayClientLogger.debug(
         "GET \(url.path, privacy: .public) -> 404 [code=\(code ?? "none", privacy: .public), requestId=\(reqID, privacy: .public)]"
@@ -580,7 +580,7 @@ actor RelayCatalogClient {
     }
 
     if http.statusCode == 401, code == "ERR_TIMESTAMP_EXPIRED", allowClockRetry {
-      let headerServerTime = http.value(forHTTPHeaderField: "X-Oly-Server-Time").flatMap(TimeInterval.init)
+      let headerServerTime = http.value(forHTTPHeaderField: "X-Kinelum-Server-Time").flatMap(TimeInterval.init)
       if let serverTime = envelope?.error?.serverTime ?? headerServerTime {
         clockOffsetSeconds = serverTime - Date.now.timeIntervalSince1970
         return try await performSignedRequest(
