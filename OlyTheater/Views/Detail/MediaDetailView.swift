@@ -28,8 +28,9 @@ struct MediaDetailView: View {
   @State private var sourceNames: [UUID: String] = [:]
   @State private var preferredSourceID: UUID?
   @State private var progressByKey: [String: WatchProgress] = [:]
-  @State private var activeEpisodeForPicker: EpisodeDetail?
-  @State private var episodeSourceSnapshot: SourceResolutionSnapshot?
+  @State private var selectedEpisode: EpisodeDetail?
+  @State private var selectedEpisodePageIndex = 0
+  @State private var episodePages: [EpisodePage] = []
   @State private var reauthSourceMode: EmbySourceEditorSheet.Mode?
   @State private var isResolvingQuickEpisode = false
   @State private var quickPlayAlertMessage: String?
@@ -157,52 +158,6 @@ struct MediaDetailView: View {
       guard let season = newValue, mediaID.kind == .tv else { return }
       Task { await loadSeason(tvID: mediaID.tmdbID, seasonNumber: season) }
     }
-    .sheet(item: $activeEpisodeForPicker) { episode in
-      NavigationStack {
-        ZStack {
-          TheaterCanvasBackground()
-          ScrollView {
-            SourcePickerSection(
-              snapshot: episodeSourceSnapshot,
-              sourceNames: sourceNames,
-              preferredSourceID: preferredSourceID,
-              onPlayStream: { stream in
-                activeEpisodeForPicker = nil
-                if let detail {
-                  launchEpisodePlayback(stream, detail: detail, episode: episode)
-                }
-              },
-              onTogglePreferredSource: { sourceID in
-                if let detail {
-                  togglePreferredSource(sourceID, detail: detail)
-                }
-              },
-              onRefresh: {
-                if let detail {
-                  Task { await resolveEpisodeSources(for: detail, episode: episode, forceRefresh: true) }
-                }
-              },
-              onReauthenticateSource: { openReauthSheet(for: $0) },
-              layout: .vertical
-            )
-            .padding(24)
-          }
-        }
-        .navigationTitle("S\(episode.seasonNumber) · E\(episode.episodeNumber) \(episode.name)")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button(L10n.t("Close")) { activeEpisodeForPicker = nil }
-          }
-        }
-      }
-      .preferredColorScheme(appearanceMode.preferredColorScheme)
-      #if os(macOS)
-      .frame(minWidth: 520, minHeight: 380)
-      #endif
-    }
     .sheet(item: $reauthSourceMode) { mode in
       EmbySourceEditorSheet(mode: mode) {
         if let detail {
@@ -211,9 +166,6 @@ struct MediaDetailView: View {
               await resolveMovieSources(for: detail, forceRefresh: true)
             } else if let season = selectedSeasonNumber {
               await resolveSeasonSources(for: detail, seasonNumber: season, forceRefresh: true)
-              if let ep = activeEpisodeForPicker {
-                await resolveEpisodeSources(for: detail, episode: ep, forceRefresh: true)
-              }
             }
           }
         }
@@ -852,217 +804,157 @@ struct MediaDetailView: View {
         }
       }
 
-      // 季切换栏（macOS 采用纯文字内联标签，iOS 保持轻胶囊）
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 16) {
-          ForEach(detail.seasons) { season in
-            let isSelected = (selectedSeasonNumber ?? detail.seasons.first?.seasonNumber) == season.seasonNumber
-            #if os(macOS)
-            GalleryTextTabButton(title: season.name, isActive: isSelected) {
-              selectedSeasonNumber = season.seasonNumber
+      // 季切换栏 + 分集分页栏（紧邻分组，macOS 采用纯文字内联标签，iOS 保持轻胶囊）
+      VStack(alignment: .leading, spacing: 6) {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 16) {
+            ForEach(detail.seasons) { season in
+              let isSelected = (selectedSeasonNumber ?? detail.seasons.first?.seasonNumber) == season.seasonNumber
+              #if os(macOS)
+              GalleryTextTabButton(title: season.name, isActive: isSelected) {
+                selectedSeasonNumber = season.seasonNumber
+              }
+              #else
+              Button {
+                selectedSeasonNumber = season.seasonNumber
+              } label: {
+                Text(season.name)
+                  .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                  .foregroundStyle(isSelected ? TheaterTheme.canvasTop : TheaterTheme.textPrimary.opacity(0.84))
+                  .padding(.horizontal, 14)
+                  .padding(.vertical, 7)
+                  .background(
+                    Capsule()
+                      .fill(isSelected ? TheaterTheme.textPrimary : TheaterTheme.surfaceCard)
+                      .overlay(
+                        Capsule().strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
+                      )
+                  )
+              }
+              .buttonStyle(.plain)
+              #endif
             }
-            #else
-            Button {
-              selectedSeasonNumber = season.seasonNumber
-            } label: {
-              Text(season.name)
-                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(isSelected ? TheaterTheme.canvasTop : TheaterTheme.textPrimary.opacity(0.84))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(
-                  Capsule()
-                    .fill(isSelected ? TheaterTheme.textPrimary : TheaterTheme.surfaceCard)
-                    .overlay(
-                      Capsule().strokeBorder(isSelected ? .clear : TheaterTheme.borderSubtle, lineWidth: 0.8)
-                    )
-                )
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+
+        if !isLoadingSeason, episodePages.count > 1 {
+          let safePageIndex = episodePages.indices.contains(selectedEpisodePageIndex)
+            ? selectedEpisodePageIndex
+            : 0
+          EpisodePageTabBar(
+            pages: episodePages,
+            activePageIndex: safePageIndex
+          ) { newIndex in
+            withAnimation(.easeOut(duration: 0.16)) {
+              selectedEpisodePageIndex = newIndex
             }
-            .buttonStyle(.plain)
-            #endif
           }
         }
       }
 
       if isLoadingSeason {
         ProgressView()
-          .frame(maxWidth: .infinity, minHeight: 100)
-      } else if let episodes = seasonDetail?.episodes {
-        VStack(spacing: 0) {
-          ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
-            episodeRow(episode, detail: detail)
-            if index < episodes.count - 1 {
-              GalleryHairline()
-            }
-          }
-        }
-      }
-    }
-  }
+          .frame(maxWidth: .infinity, minHeight: EpisodeCarouselCard.carouselHeight(showsOverview: false))
+      } else if !episodePages.isEmpty {
+        let safePageIndex = episodePages.indices.contains(selectedEpisodePageIndex)
+          ? selectedEpisodePageIndex
+          : 0
+        let activePage = episodePages[safePageIndex]
+        let pageShowsOverview = EpisodeCarouselCard.pageHasOverview(activePage.episodes)
 
-  private func episodeRow(_ episode: EpisodeDetail, detail: MediaDetail) -> some View {
-    let key = detail.canonicalID.progressKey(season: episode.seasonNumber, episode: episode.episodeNumber)
-    let progress = progressByKey[key]
-    let thumbWidth: CGFloat = {
-      #if os(iOS)
-      132
-      #else
-      176
-      #endif
-    }()
+        let activeScrollTarget: AnyHashable? = {
+          guard let selectedEpisode,
+                activePage.episodes.contains(where: { $0.id == selectedEpisode.id })
+          else { return nil }
+          return selectedEpisode.id
+        }()
 
-    return HStack(alignment: .center, spacing: 16) {
-      Button {
-        Task { await quickPlayEpisode(episode, detail: detail) }
-      } label: {
-        ZStack(alignment: .bottomLeading) {
-          RelayImageView(path: episode.stillPath ?? detail.backdropPath, size: .w780, placeholderSymbol: "play.rectangle")
-            .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
-
-          if let progress, !progress.isWatched, progress.positionSeconds > 5 {
-            GeometryReader { geo in
-              ZStack(alignment: .leading) {
-                Rectangle().fill(Color.white.opacity(0.24))
-                Rectangle()
-                  .fill(Color.white.opacity(0.94))
-                  .frame(width: max(geo.size.width * progress.progressFraction, 4))
+        HorizontalScrollCarousel(
+          horizontalPadding: 2,
+          verticalPadding: EpisodeCarouselCard.carouselVerticalPadding,
+          cardGap: 14,
+          artworkHeight: EpisodeCarouselCard.thumbnailHeight,
+          contentHeight: EpisodeCarouselCard.carouselHeight(showsOverview: pageShowsOverview),
+          initialScrollID: activeScrollTarget
+        ) {
+          ForEach(activePage.episodes) { episode in
+            let key = detail.canonicalID.progressKey(season: episode.seasonNumber, episode: episode.episodeNumber)
+            let isSelected = selectedEpisode?.id == episode.id
+            EpisodeCarouselCard(
+              episode: episode,
+              fallbackBackdropPath: detail.backdropPath,
+              progress: progressByKey[key],
+              sourceSummary: EpisodeSourceSummary.from(
+                episodeNumber: episode.episodeNumber,
+                snapshot: seasonSourceSnapshot
+              ),
+              isSelected: isSelected,
+              isBusyPlaying: isSelected && isResolvingQuickEpisode,
+              showsOverview: pageShowsOverview,
+              onTap: {
+                handleEpisodeTap(episode, detail: detail)
+              },
+              onPlayNow: {
+                selectedEpisode = episode
+                Task { await quickPlayEpisode(episode, detail: detail) }
+              },
+              onToggleWatched: { watched in
+                markEpisodeWatched(episode, detail: detail, watched: watched)
               }
-            }
-            .frame(height: 2.5)
+            )
+            .id(episode.id)
           }
         }
-        .frame(width: thumbWidth, height: thumbWidth * 9 / 16)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.5)
-        )
-      }
-      .buttonStyle(.plain)
+        .id("\(selectedSeasonNumber ?? detail.seasons.first?.seasonNumber ?? 0)-\(safePageIndex)")
 
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text("\(episode.episodeNumber). \(episode.name)")
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(TheaterTheme.textPrimary)
-            .lineLimit(1)
-
-          if let runtime = episode.runtimeMinutes, runtime > 0 {
-            Text("\(runtime)m")
-              .font(.system(size: 11.5).monospacedDigit())
-              .foregroundStyle(TheaterTheme.textTertiary)
-          }
-
-          if progress?.isWatched == true {
-            Image(systemName: "checkmark")
-              .font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(TheaterTheme.successGreen)
-          }
-
-          Spacer(minLength: 8)
-        }
-
-        if let overview = episode.overview, !overview.isEmpty {
-          Text(overview)
-            .font(.system(size: 12.5))
-            .lineSpacing(3)
-            .foregroundStyle(TheaterTheme.textSecondary)
-            .lineLimit(2)
-        }
-
-        episodeSourceLabel(for: episode)
-      }
-
-      HStack(spacing: 8) {
-        Button {
-          Task { await quickPlayEpisode(episode, detail: detail) }
-        } label: {
-          Label(L10n.t("Play"), systemImage: "play.fill")
-        }
-        .buttonStyle(CinemaGlassButtonStyle(compact: true))
-        .disabled(isResolvingQuickEpisode)
-
-        Button {
-          openEpisodeSourcePicker(episode, detail: detail)
-        } label: {
-          Image(systemName: "ellipsis")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(TheaterTheme.textSecondary)
-            .frame(width: 28, height: 28)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(L10n.t("Sources"))
-      }
-    }
-    .padding(.vertical, 14)
-    .contextMenu {
-      Button {
-        Task { await quickPlayEpisode(episode, detail: detail) }
-      } label: {
-        Label(L10n.t("Play"), systemImage: "play.fill")
-      }
-
-      Button {
-        openEpisodeSourcePicker(episode, detail: detail)
-      } label: {
-        Label(L10n.t("Sources"), systemImage: "server.rack")
-      }
-
-      Divider()
-
-      if progress?.isWatched == true {
-        Button {
-          markEpisodeWatched(episode, detail: detail, watched: false)
-        } label: {
-          Label(L10n.t("Mark as Unwatched"), systemImage: "eye.slash")
-        }
-      } else {
-        Button {
-          markEpisodeWatched(episode, detail: detail, watched: true)
-        } label: {
-          Label(L10n.t("Mark as Watched"), systemImage: "checkmark.circle")
+        if let selectedEpisode {
+          SourcePickerSection(
+            snapshot: episodeSnapshot(for: selectedEpisode),
+            sourceNames: sourceNames,
+            preferredSourceID: preferredSourceID,
+            onPlayStream: { stream in
+              launchEpisodePlayback(stream, detail: detail, episode: selectedEpisode)
+            },
+            onTogglePreferredSource: { togglePreferredSource($0, detail: detail) },
+            onRefresh: {
+              Task {
+                await resolveSeasonSources(
+                  for: detail,
+                  seasonNumber: selectedEpisode.seasonNumber,
+                  forceRefresh: true
+                )
+              }
+            },
+            onReauthenticateSource: { openReauthSheet(for: $0) },
+            contextLabel: "S\(selectedEpisode.seasonNumber) · E\(selectedEpisode.episodeNumber)"
+          )
+          .id(selectedEpisode.id)
         }
       }
     }
   }
 
-  private func openEpisodeSourcePicker(_ episode: EpisodeDetail, detail: MediaDetail) {
-    activeEpisodeForPicker = episode
-    if let snap = seasonSourceSnapshot, snap.isFinished,
-       let cachedStreams = snap.streamsByEpisode[episode.episodeNumber]
-    {
-      episodeSourceSnapshot = SourceResolutionSnapshot(
-        streams: cachedStreams,
-        sourceStates: snap.sourceStates,
-        isFinished: true
-      )
+  private func handleEpisodeTap(_ episode: EpisodeDetail, detail: MediaDetail) {
+    if selectedEpisode?.id == episode.id {
+      Task { await quickPlayEpisode(episode, detail: detail) }
     } else {
-      Task { await resolveEpisodeSources(for: detail, episode: episode) }
+      quickPlayAlertMessage = nil
+      withAnimation(.easeOut(duration: 0.16)) {
+        selectedEpisode = episode
+      }
     }
   }
 
-  @ViewBuilder
-  private func episodeSourceLabel(for episode: EpisodeDetail) -> some View {
-    if let snap = seasonSourceSnapshot {
-      let streams = snap.streamsByEpisode[episode.episodeNumber] ?? []
-      if !streams.isEmpty {
-        let best = streams[0]
-        let spec = [best.resolutionBadge, best.hdrFormat].compactMap { $0 }.joined(separator: " ")
-        let label = spec.isEmpty
-          ? L10n.format("%lld src", streams.count)
-          : "\(L10n.format("%lld src", streams.count)) · \(spec)"
-        Text(label)
-          .font(.system(size: 11.5, weight: .regular).monospacedDigit())
-          .foregroundStyle(TheaterTheme.textTertiary)
-      } else if !snap.isFinished {
-        ProgressView().controlSize(.mini)
-      } else if !snap.sourceStates.isEmpty {
-        Text(L10n.t("No source"))
-          .font(.system(size: 11.5))
-          .foregroundStyle(TheaterTheme.textTertiary)
-      }
-    }
+  private func episodeSnapshot(for episode: EpisodeDetail) -> SourceResolutionSnapshot? {
+    guard let snap = seasonSourceSnapshot,
+          episode.seasonNumber == (selectedSeasonNumber ?? episode.seasonNumber)
+    else { return nil }
+    return SourceResolutionSnapshot(
+      streams: snap.streamsByEpisode[episode.episodeNumber] ?? [],
+      sourceStates: snap.sourceStates,
+      isFinished: snap.isFinished
+    )
   }
 
   // MARK: - Cast, Recommendations & iOS Helpers
@@ -1240,6 +1132,9 @@ struct MediaDetailView: View {
     errorMessage = nil
     quickPlayAlertMessage = nil
     seasonDetail = nil
+    episodePages = []
+    selectedEpisode = nil
+    selectedEpisodePageIndex = 0
     defer { isLoading = false }
 
     do {
@@ -1295,12 +1190,27 @@ struct MediaDetailView: View {
   private func loadSeason(tvID: Int, seasonNumber: Int) async {
     isLoadingSeason = true
     seasonSourceSnapshot = nil
+    episodePages = []
+    selectedEpisode = nil
+    selectedEpisodePageIndex = 0
     defer { isLoadingSeason = false }
-    seasonDetail = try? await container.catalogProvider.fetchSeasonDetail(
+
+    let loadedSeason = try? await container.catalogProvider.fetchSeasonDetail(
       tvID: tvID,
       seasonNumber: seasonNumber
     )
+    guard !Task.isCancelled, selectedSeasonNumber == seasonNumber else { return }
+
+    seasonDetail = loadedSeason
+    let pages = EpisodePagination.pages(for: loadedSeason?.episodes ?? [])
+    episodePages = pages
+
     if let detail {
+      let initial = recommendedTVEpisode(for: detail)
+      selectedEpisode = initial
+      if let initial, let pageIdx = EpisodePagination.pageIndex(containing: initial.id, in: pages) {
+        selectedEpisodePageIndex = pageIdx
+      }
       await resolveSeasonSources(for: detail, seasonNumber: seasonNumber, forceRefresh: false)
     }
   }
@@ -1333,24 +1243,6 @@ struct MediaDetailView: View {
     for await snapshot in stream {
       guard !Task.isCancelled else { break }
       movieSourceSnapshot = snapshot
-    }
-  }
-
-  private func resolveEpisodeSources(for detail: MediaDetail, episode: EpisodeDetail, forceRefresh: Bool = false) async {
-    episodeSourceSnapshot = nil
-    let pairs = await container.loadEnabledSourceCredentials()
-    sourceNames = Dictionary(uniqueKeysWithValues: pairs.map { ($0.config.id, $0.config.displayName) })
-    let stream = await container.sourceAggregator.resolveStreams(
-      context: detail.lookupContext,
-      season: episode.seasonNumber,
-      episode: episode.episodeNumber,
-      sources: pairs,
-      preferredSourceID: preferredSourceID,
-      forceRefresh: forceRefresh
-    )
-    for await snapshot in stream {
-      guard !Task.isCancelled else { break }
-      episodeSourceSnapshot = snapshot
     }
   }
 
@@ -1442,7 +1334,7 @@ struct MediaDetailView: View {
   }
 
   private func launchEpisodePlayback(_ stream: ResolvedStream, detail: MediaDetail, episode: EpisodeDetail) {
-    let allStreams = episodeSourceSnapshot?.streams ?? [stream]
+    let allStreams = episodeSnapshot(for: episode)?.streams ?? [stream]
     let request = PlaybackLaunchRequest(
       media: detail,
       seasonNumber: episode.seasonNumber,

@@ -98,6 +98,7 @@ struct SourcePickerSection: View {
   let onTogglePreferredSource: (UUID) -> Void
   let onRefresh: () -> Void
   var onReauthenticateSource: ((UUID) -> Void)? = nil
+  var contextLabel: String? = nil
   var layout: LayoutMode = .horizontal
 
   @State private var selectedResolution: StreamResolutionCategory?
@@ -215,6 +216,13 @@ struct SourcePickerSection: View {
         .foregroundStyle(TheaterTheme.textPrimary)
         .layoutPriority(1)
 
+      if let contextLabel, !contextLabel.isEmpty {
+        Text(contextLabel)
+          .font(.system(size: 12, weight: .regular).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textTertiary)
+          .layoutPriority(1)
+      }
+
       if let snapshot, !snapshot.isFinished {
         ProgressView()
           .controlSize(.small)
@@ -278,6 +286,12 @@ struct SourcePickerSection: View {
       Text(L10n.t("Available Sources"))
         .font(.system(size: 18, weight: .bold, design: .rounded))
         .foregroundStyle(TheaterTheme.textPrimary)
+
+      if let contextLabel, !contextLabel.isEmpty {
+        Text(contextLabel)
+          .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+          .foregroundStyle(TheaterTheme.textSecondary)
+      }
 
       if let snapshot, !snapshot.isFinished {
         ProgressView()

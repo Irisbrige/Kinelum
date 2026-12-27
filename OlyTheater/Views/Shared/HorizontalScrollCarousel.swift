@@ -125,6 +125,10 @@ struct HorizontalScrollCarousel<Content: View>: View {
   let cardGap: CGFloat
   /// 封面图高度（macOS 用于让翻页按钮垂直居中于封面而非标题下方）
   var artworkHeight: CGFloat? = nil
+  /// 显式锁定横向滚动容器高度（防止 macOS ScrollView + LazyHStack 嵌套在纵向 ScrollView 中出现高度塌缩/截断）
+  var contentHeight: CGFloat? = nil
+  /// 首次挂载时自动滚动至指定元素 ID（用于剧集页面自动定位到上次观看/推荐集）
+  var initialScrollID: AnyHashable? = nil
   @ViewBuilder let content: () -> Content
 
   #if os(macOS)
@@ -137,13 +141,34 @@ struct HorizontalScrollCarousel<Content: View>: View {
 
   var body: some View {
     #if os(macOS)
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: cardGap) {
+    macCarouselBody
+      .overlay(alignment: .top) {
+        edgeControls
+          .padding(.horizontal, 12)
+          .padding(.top, buttonTopPadding)
+      }
+      .onHover { hovering in
+        withAnimation(.easeOut(duration: 0.16)) {
+          isHoveringRow = hovering
+        }
+      }
+    #else
+    iosCarouselBody
+    #endif
+  }
+
+  #if os(macOS)
+  @ViewBuilder
+  private var macCarouselBody: some View {
+    let scrollContent = ScrollView(.horizontal, showsIndicators: false) {
+      LazyHStack(alignment: .top, spacing: cardGap) {
         content()
       }
       .padding(.horizontal, horizontalPadding)
       .padding(.vertical, verticalPadding)
+      .frame(height: contentHeight, alignment: .top)
     }
+    .frame(height: contentHeight)
     .scrollPosition($scrollPosition)
     .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
       ScrollMetrics(
@@ -156,26 +181,45 @@ struct HorizontalScrollCarousel<Content: View>: View {
         metrics = newMetrics
       }
     }
-    .overlay(alignment: .top) {
-      edgeControls
-        .padding(.horizontal, 12)
-        .padding(.top, buttonTopPadding)
-    }
-    .onHover { hovering in
-      withAnimation(.easeOut(duration: 0.16)) {
-        isHoveringRow = hovering
+
+    if let initialScrollID {
+      ScrollViewReader { proxy in
+        scrollContent
+          .onAppear {
+            proxy.scrollTo(initialScrollID, anchor: .center)
+          }
       }
+      .frame(height: contentHeight)
+    } else {
+      scrollContent
     }
-    #else
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: cardGap) {
+  }
+  #else
+  @ViewBuilder
+  private var iosCarouselBody: some View {
+    let scrollContent = ScrollView(.horizontal, showsIndicators: false) {
+      LazyHStack(alignment: .top, spacing: cardGap) {
         content()
       }
       .padding(.horizontal, horizontalPadding)
       .padding(.vertical, verticalPadding)
+      .frame(height: contentHeight, alignment: .top)
     }
-    #endif
+    .frame(height: contentHeight)
+
+    if let initialScrollID {
+      ScrollViewReader { proxy in
+        scrollContent
+          .onAppear {
+            proxy.scrollTo(initialScrollID, anchor: .center)
+          }
+      }
+      .frame(height: contentHeight)
+    } else {
+      scrollContent
+    }
   }
+  #endif
 
   #if os(macOS)
   private var buttonTopPadding: CGFloat {
