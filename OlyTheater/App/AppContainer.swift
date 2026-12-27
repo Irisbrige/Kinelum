@@ -18,6 +18,7 @@ final class AppContainer {
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
   let sourceImageLoader: SourceImageLoader
+  let homeSnapshotStore: HomeSnapshotStore
 
   /// 观看进度、继续观看与片单数据版本号（供 macOS 多窗口与跨页实时刷新监听）
   var watchDataRevision: Int = 0
@@ -59,7 +60,8 @@ final class AppContainer {
     embyProvider: EmbySourceProvider = EmbySourceProvider(),
     sourceRegistry: MediaSourceRegistry? = nil,
     relayConfiguration: RelayConfiguration = .fromBundle(),
-    catalogProvider: (any CatalogProvider)? = nil
+    catalogProvider: (any CatalogProvider)? = nil,
+    homeSnapshotStore: HomeSnapshotStore? = nil
   ) {
     self.modelContainer = modelContainer
     self.vault = vault
@@ -76,6 +78,7 @@ final class AppContainer {
     self.catalogProvider = catalogProvider ?? RelayCatalogProvider(client: client)
     self.imageLoader = PosterImageLoader(client: client)
     self.sourceImageLoader = SourceImageLoader()
+    self.homeSnapshotStore = homeSnapshotStore ?? HomeSnapshotStore()
     reloadPlayableIndexCache()
     Task { [weak self] in
       await client.setOfflineStateHandler { [weak self] offline in
@@ -89,12 +92,14 @@ final class AppContainer {
   func totalDiskCacheBytes() async -> Int64 {
     async let imgBytes = imageLoader.diskCacheSizeBytes()
     async let jsonBytes = relayClient.diskCacheSizeBytes()
-    return await (imgBytes + jsonBytes)
+    let homeBytes = homeSnapshotStore.diskCacheSizeBytes()
+    return await (imgBytes + jsonBytes) + homeBytes
   }
 
   func clearAllDiskCaches() async {
     await imageLoader.clearDiskCache()
     await relayClient.clearDiskCache()
+    homeSnapshotStore.clear()
   }
 
   /// 为首页 Hero 或任意标准影视 ID 快速解析最优播放源（电影直接解析，剧集自动定位首集/续播集）

@@ -7,11 +7,45 @@ import OlyPlaybackModel
 import SwiftUI
 
 struct HomeView: View {
-  private struct CuratedRowData: Identifiable {
+  private struct CuratedRowSpec {
+    let id: String
+    let category: HomeCategory
+    let filter: DiscoverFilter
+  }
+
+  private struct CuratedRowData: Identifiable, Equatable {
     let id: String
     let category: HomeCategory
     let items: [MediaSummary]
   }
+
+  private static let curatedPlatformSpecs: [CuratedRowSpec] = [
+    CuratedRowSpec(
+      id: "netflix",
+      category: .discover(id: "netflix", title: "Netflix", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [213])),
+      filter: DiscoverFilter(kind: .tv, networkIDs: [213])
+    ),
+    CuratedRowSpec(
+      id: "appletv",
+      category: .discover(id: "appletv", title: "Apple TV+", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2552])),
+      filter: DiscoverFilter(kind: .tv, networkIDs: [2552])
+    ),
+    CuratedRowSpec(
+      id: "hbo",
+      category: .discover(id: "hbo", title: "HBO", subtitleKey: "Prestige Drama", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [49])),
+      filter: DiscoverFilter(kind: .tv, networkIDs: [49])
+    ),
+    CuratedRowSpec(
+      id: "disney",
+      category: .discover(id: "disney", title: "Disney+", subtitleKey: "Family & Franchises", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2739])),
+      filter: DiscoverFilter(kind: .tv, networkIDs: [2739])
+    ),
+    CuratedRowSpec(
+      id: "anime",
+      category: .discover(id: "anime", title: "Anime Picks", subtitleKey: "Japanese Animation", isLocalizedTitle: true, filter: DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")),
+      filter: DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")
+    ),
+  ]
 
   private static let nowPlayingCategory = HomeCategory.movieList(
     category: "now_playing",
@@ -281,6 +315,7 @@ struct HomeView: View {
     .task(id: appLanguageRaw) {
       refreshLocalSourceAndWatchlistState()
       refreshContinueWatchingFromCache()
+      applyCachedHomeSnapshotIfAvailable()
       await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: false)
     }
     .onChange(of: container.watchDataRevision) { _, _ in
@@ -941,9 +976,46 @@ struct HomeView: View {
     _ = await (homeResult, continueResult)
   }
 
+  private var currentCatalogLanguageCode: String {
+    L10n.currentLanguage.relayLanguageCode
+  }
+
+  private func buildCuratedRows(from itemsByID: [String: [MediaSummary]]) -> [CuratedRowData] {
+    Self.curatedPlatformSpecs.compactMap { spec in
+      guard let items = itemsByID[spec.id], !items.isEmpty else { return nil }
+      return CuratedRowData(id: spec.id, category: spec.category, items: items)
+    }
+  }
+
+  private func applyCachedHomeSnapshotIfAvailable() {
+    guard let snapshot = container.homeSnapshotStore.loadSnapshot(languageCode: currentCatalogLanguageCode) else {
+      return
+    }
+    applySnapshotDiff(snapshot)
+    errorMessage = nil
+  }
+
+  private func applySnapshotDiff(_ snapshot: HomeCatalogSnapshot) {
+    if trending != snapshot.trending { trending = snapshot.trending }
+    if nowPlayingMovies != snapshot.nowPlayingMovies { nowPlayingMovies = snapshot.nowPlayingMovies }
+    if onTheAirTV != snapshot.onTheAirTV { onTheAirTV = snapshot.onTheAirTV }
+    if popularMovies != snapshot.popularMovies { popularMovies = snapshot.popularMovies }
+    if popularTV != snapshot.popularTV { popularTV = snapshot.popularTV }
+    if topRatedMovies != snapshot.topRatedMovies { topRatedMovies = snapshot.topRatedMovies }
+    if topRatedTV != snapshot.topRatedTV { topRatedTV = snapshot.topRatedTV }
+
+    let rows = buildCuratedRows(from: snapshot.curatedPlatformItemsByID)
+    if curatedPlatformRows != rows { curatedPlatformRows = rows }
+    if heroLogoPaths != snapshot.heroLogoPaths { heroLogoPaths = snapshot.heroLogoPaths }
+  }
+
   private func loadHome(force: Bool) async {
     guard force || !isLoading else { return }
-    isLoading = true
+    let languageCode = currentCatalogLanguageCode
+    let hasCachedContent = !trending.isEmpty || !popularMovies.isEmpty || !popularTV.isEmpty
+    if !hasCachedContent {
+      isLoading = true
+    }
     errorMessage = nil
     refreshLocalSourceAndWatchlistState()
     defer { isLoading = false }
@@ -957,34 +1029,102 @@ struct HomeView: View {
     async let popTVResult = fetchSafe { try await provider.fetchTVList(category: "popular", page: 1) }
     async let topMoviesResult = fetchSafe { try await provider.fetchMovieList(category: "top_rated", page: 1) }
     async let topTVResult = fetchSafe { try await provider.fetchTVList(category: "top_rated", page: 1) }
+    async let platformResult = fetchCuratedPlatformItems(provider: provider)
 
-    let (tRes, npRes, oaRes, pmRes, ptRes, trmRes, trtRes) = await (
-      trendingResult, nowPlayingResult, onAirResult, popMoviesResult, popTVResult, topMoviesResult, topTVResult
+    let (tRes, npRes, oaRes, pmRes, ptRes, trmRes, trtRes, fetchedPlatformItems) = await (
+      trendingResult, nowPlayingResult, onAirResult, popMoviesResult, popTVResult, topMoviesResult, topTVResult, platformResult
     )
 
+    guard !Task.isCancelled else { return }
+
     var firstFailure: String?
+    var nextTrending = trending
+    var nextNowPlaying = nowPlayingMovies
+    var nextOnTheAir = onTheAirTV
+    var nextPopularMovies = popularMovies
+    var nextPopularTV = popularTV
+    var nextTopRatedMovies = topRatedMovies
+    var nextTopRatedTV = topRatedTV
+
     switch tRes {
-    case let .success(page): trending = page.items
+    case let .success(page): nextTrending = page.items
     case let .failure(err): firstFailure = err.localizedDescription
     }
-    if case let .success(page) = npRes { nowPlayingMovies = page.items }
-    if case let .success(page) = oaRes { onTheAirTV = page.items }
-    if case let .success(page) = pmRes { popularMovies = page.items }
-    if case let .success(page) = ptRes { popularTV = page.items }
-    if case let .success(page) = trmRes { topRatedMovies = page.items }
-    if case let .success(page) = trtRes { topRatedTV = page.items }
+    if case let .success(page) = npRes { nextNowPlaying = page.items }
+    if case let .success(page) = oaRes { nextOnTheAir = page.items }
+    if case let .success(page) = pmRes { nextPopularMovies = page.items }
+    if case let .success(page) = ptRes { nextPopularTV = page.items }
+    if case let .success(page) = trmRes { nextTopRatedMovies = page.items }
+    if case let .success(page) = trtRes { nextTopRatedTV = page.items }
 
-    if trending.isEmpty && popularMovies.isEmpty && popularTV.isEmpty {
-      errorMessage = firstFailure
+    var nextPlatformItems = Dictionary(uniqueKeysWithValues: curatedPlatformRows.map { ($0.id, $0.items) })
+    for (id, items) in fetchedPlatformItems {
+      nextPlatformItems[id] = items
     }
 
-    let candidates = Array(trending.prefix(5))
-    Task { await loadHeroLogos(for: candidates) }
-    Task { await loadCuratedPlatformRows() }
+    let prelimSnapshot = HomeCatalogSnapshot(
+      languageCode: languageCode,
+      trending: nextTrending,
+      nowPlayingMovies: nextNowPlaying,
+      onTheAirTV: nextOnTheAir,
+      popularMovies: nextPopularMovies,
+      popularTV: nextPopularTV,
+      topRatedMovies: nextTopRatedMovies,
+      topRatedTV: nextTopRatedTV,
+      curatedPlatformItemsByID: nextPlatformItems,
+      heroLogoPaths: heroLogoPaths,
+      updatedAt: .now
+    )
+
+    if prelimSnapshot.isEmpty {
+      errorMessage = firstFailure
+      return
+    }
+
+    // 首次无缓存时先立刻渲染主列表，避免等 Hero Logo 详情接口拖慢首屏
+    if !hasCachedContent {
+      errorMessage = nil
+      applySnapshotDiff(prelimSnapshot)
+      isLoading = false
+    }
+
+    let candidates = Array(nextTrending.prefix(5))
+    let fetchedLogos = await fetchHeroLogos(for: candidates, provider: provider)
+    guard !Task.isCancelled else { return }
+
+    // 合并 Logo：保留已有缓存条目，仅在拉取到新路径或变更时更新
+    var nextLogos = heroLogoPaths
+    for (key, path) in fetchedLogos {
+      nextLogos[key] = path
+    }
+    // 仅保留当前候选 Hero 相关的 Logo，避免字典无限增长
+    let candidateKeys = Set(candidates.map(\.canonicalID.storageKey))
+    nextLogos = nextLogos.filter { candidateKeys.contains($0.key) }
+
+    let snapshot = HomeCatalogSnapshot(
+      languageCode: languageCode,
+      trending: nextTrending,
+      nowPlayingMovies: nextNowPlaying,
+      onTheAirTV: nextOnTheAir,
+      popularMovies: nextPopularMovies,
+      popularTV: nextPopularTV,
+      topRatedMovies: nextTopRatedMovies,
+      topRatedTV: nextTopRatedTV,
+      curatedPlatformItemsByID: nextPlatformItems,
+      heroLogoPaths: nextLogos,
+      updatedAt: .now
+    )
+
+    errorMessage = nil
+    // 静默对比：仅当实际展示数据与当前界面或已存快照存在差异时才更新 UI 与磁盘缓存
+    applySnapshotDiff(snapshot)
+    container.homeSnapshotStore.saveSnapshotIfChanged(snapshot)
   }
 
-  private func loadHeroLogos(for items: [MediaSummary]) async {
-    let provider = container.catalogProvider
+  private func fetchHeroLogos(
+    for items: [MediaSummary],
+    provider: any CatalogProvider
+  ) async -> [String: String] {
     await withTaskGroup(of: (String, String?).self) { group in
       for item in items {
         group.addTask {
@@ -992,63 +1132,36 @@ struct HomeView: View {
           return (item.canonicalID.storageKey, detail?.logoPath)
         }
       }
+      var collected: [String: String] = [:]
       for await (key, logoPath) in group {
         if let logoPath {
-          heroLogoPaths[key] = logoPath
+          collected[key] = logoPath
         }
-      }
-    }
-  }
-
-  private func loadCuratedPlatformRows() async {
-    let provider = container.catalogProvider
-    let specs: [(id: String, category: HomeCategory, filter: DiscoverFilter)] = [
-      (
-        "netflix",
-        .discover(id: "netflix", title: "Netflix", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [213])),
-        DiscoverFilter(kind: .tv, networkIDs: [213])
-      ),
-      (
-        "appletv",
-        .discover(id: "appletv", title: "Apple TV+", subtitleKey: "Streaming Originals", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2552])),
-        DiscoverFilter(kind: .tv, networkIDs: [2552])
-      ),
-      (
-        "hbo",
-        .discover(id: "hbo", title: "HBO", subtitleKey: "Prestige Drama", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [49])),
-        DiscoverFilter(kind: .tv, networkIDs: [49])
-      ),
-      (
-        "disney",
-        .discover(id: "disney", title: "Disney+", subtitleKey: "Family & Franchises", isLocalizedTitle: false, filter: DiscoverFilter(kind: .tv, networkIDs: [2739])),
-        DiscoverFilter(kind: .tv, networkIDs: [2739])
-      ),
-      (
-        "anime",
-        .discover(id: "anime", title: "Anime Picks", subtitleKey: "Japanese Animation", isLocalizedTitle: true, filter: DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")),
-        DiscoverFilter(kind: .tv, genreIDs: [16], originalLanguage: "ja")
-      ),
-    ]
-
-    let rows: [(Int, CuratedRowData?)] = await withTaskGroup(of: (Int, CuratedRowData?).self) { group in
-      for (index, spec) in specs.enumerated() {
-        group.addTask {
-          guard let page = try? await provider.discover(spec.filter), !page.items.isEmpty else {
-            return (index, nil)
-          }
-          return (index, CuratedRowData(id: spec.id, category: spec.category, items: page.items))
-        }
-      }
-      var collected: [(Int, CuratedRowData?)] = []
-      for await entry in group {
-        collected.append(entry)
       }
       return collected
     }
+  }
 
-    curatedPlatformRows = rows
-      .sorted { $0.0 < $1.0 }
-      .compactMap(\.1)
+  private func fetchCuratedPlatformItems(
+    provider: any CatalogProvider
+  ) async -> [String: [MediaSummary]] {
+    await withTaskGroup(of: (String, [MediaSummary]?).self) { group in
+      for spec in Self.curatedPlatformSpecs {
+        group.addTask {
+          guard let page = try? await provider.discover(spec.filter), !page.items.isEmpty else {
+            return (spec.id, nil)
+          }
+          return (spec.id, page.items)
+        }
+      }
+      var collected: [String: [MediaSummary]] = [:]
+      for await (id, items) in group {
+        if let items {
+          collected[id] = items
+        }
+      }
+      return collected
+    }
   }
 
   private func handleHeroWatchNow(for item: MediaSummary) async {
