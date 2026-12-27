@@ -73,7 +73,7 @@ struct OlyTheaterApp: App {
 
   var body: some Scene {
     #if os(macOS)
-    Window("OlyTheater", id: TheaterWindowID.main) {
+    Window("Kinelum", id: TheaterWindowID.main) {
       mainRootView
     }
     .modelContainer(container.modelContainer)

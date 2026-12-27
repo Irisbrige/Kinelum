@@ -49,7 +49,7 @@ actor EmbyAPIClient {
 
   func authorizationHeader(userID: String? = nil) -> String {
     var parts = [
-      #"MediaBrowser Client="OlyTheater""#,
+      #"MediaBrowser Client="Kinelum""#,
       #"Device="Apple""#,
       #"DeviceId="\#(deviceID)""#,
       #"Version="1.0""#,
@@ -231,7 +231,7 @@ actor EmbyAPIClient {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     let profilePayload: [String: Any] = [
       "DeviceProfile": [
-        "Name": "OlyTheater",
+        "Name": "Kinelum",
         "MaxStreamingBitrate": 140_000_000,
         "DirectPlayProfiles": [
           ["Type": "Video"],

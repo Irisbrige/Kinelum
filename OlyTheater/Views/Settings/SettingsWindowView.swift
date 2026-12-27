@@ -193,7 +193,7 @@ struct SettingsWindowView: View {
       VStack(spacing: 0) {
         macSettingRow(
           title: L10n.t("Theme Mode"),
-          subtitle: L10n.t("Choose how OlyTheater looks. Auto follows your system appearance.")
+          subtitle: L10n.t("Choose how Kinelum looks. Auto follows your system appearance.")
         ) {
           HStack(spacing: 14) {
             ForEach(AppearanceMode.allCases) { mode in
@@ -798,7 +798,7 @@ struct SettingsWindowView: View {
             )
 
           VStack(alignment: .leading, spacing: 2) {
-            Text("OlyTheater")
+            Text("Kinelum")
               .font(.system(size: 16, weight: .medium))
               .foregroundStyle(TheaterTheme.textPrimary)
             Text(appVersionString)
@@ -936,7 +936,7 @@ struct SettingsWindowView: View {
     VStack(spacing: 16) {
       iosSettingsCard(
         title: L10n.t("Theme Mode"),
-        subtitle: L10n.t("Choose how OlyTheater looks. Auto follows your system appearance.")
+        subtitle: L10n.t("Choose how Kinelum looks. Auto follows your system appearance.")
       ) {
         HStack(spacing: 10) {
           ForEach(AppearanceMode.allCases) { mode in
@@ -1369,7 +1369,7 @@ struct SettingsWindowView: View {
   }
 
   private var iosAboutSection: some View {
-    iosSettingsCard(title: "OlyTheater", subtitle: appVersionString) {
+    iosSettingsCard(title: "Kinelum", subtitle: appVersionString) {
       VStack(alignment: .leading, spacing: 6) {
         Text(L10n.t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
         Text(L10n.t("IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only."))

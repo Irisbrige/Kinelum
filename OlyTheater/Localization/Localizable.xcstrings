@@ -6438,73 +6438,73 @@
         }
       }
     },
-    "Choose how OlyTheater looks. Auto follows your system appearance." : {
+    "Choose how Kinelum looks. Auto follows your system appearance." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle das Aussehen von OlyTheater. Automatisch folgt dem System."
+            "value" : "Wähle das Aussehen von Kinelum. Automatisch folgt dem System."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose how OlyTheater looks. Auto follows your system appearance."
+            "value" : "Choose how Kinelum looks. Auto follows your system appearance."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige el aspecto de OlyTheater. Automático sigue el sistema."
+            "value" : "Elige el aspecto de Kinelum. Automático sigue el sistema."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez l'apparence d'OlyTheater. Auto suit le réglage système."
+            "value" : "Choisissez l'apparence de Kinelum. Auto suit le réglage système."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scegli l'aspetto di OlyTheater. Automatico segue il sistema."
+            "value" : "Scegli l'aspetto di Kinelum. Automatico segue il sistema."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OlyTheater の外観を選択します。「自動」はシステム設定に従います。"
+            "value" : "Kinelum の外観を選択します。「自動」はシステム設定に従います。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OlyTheater의 화면 모드를 선택합니다. 자동은 시스템 설정을 따릅니다."
+            "value" : "Kinelum의 화면 모드를 선택합니다. 자동은 시스템 설정을 따릅니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha a aparência do OlyTheater. Automático segue o sistema."
+            "value" : "Escolha a aparência do Kinelum. Automático segue o sistema."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chọn giao diện cho OlyTheater. Tự động sẽ theo cài đặt hệ thống."
+            "value" : "Chọn giao diện cho Kinelum. Tự động sẽ theo cài đặt hệ thống."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择 OlyTheater 的显示外观，“自动”将跟随系统明暗色切换。"
+            "value" : "选择 Kinelum 的显示外观，“自动”将跟随系统明暗色切换。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選擇 OlyTheater 的顯示外觀，「自動」將跟隨系統明暗色切換。"
+            "value" : "選擇 Kinelum 的顯示外觀，「自動」將跟隨系統明暗色切換。"
           }
         }
       }
@@ -14597,6 +14597,9 @@
         }
       }
     },
+    "Kinelum" : {
+
+    },
     "Known For" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19702,9 +19705,6 @@
           }
         }
       }
-    },
-    "OlyTheater" : {
-
     },
     "On Demand" : {
       "extractionState" : "manual",

@@ -47,7 +47,7 @@ final class SleepAssertionManager {
     }
     #if os(macOS)
     if shouldPreventSleep, !hasAssertion {
-      let reason = "OlyTheater video playback" as CFString
+      let reason = "Kinelum video playback" as CFString
       let result = IOPMAssertionCreateWithName(
         kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
         IOPMAssertionLevel(kIOPMAssertionLevelOn),
