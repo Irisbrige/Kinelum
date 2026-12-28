@@ -1,0 +1,2442 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>影聚图标工坊 · 三棱镜幕系列</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #06080e;
+    --panel: #0c101a;
+    --panel-2: #090c14;
+    --card: #121826;
+    --card-hover: #182033;
+    --border: rgba(255,255,255,0.08);
+    --border-strong: rgba(255,255,255,0.16);
+    --text: #f1f5fb;
+    --muted: #8492ac;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --radius: 12px;
+  }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 390px;
+    min-height: 100vh;
+  }
+
+  /* 左侧展示舞台 */
+  .stage {
+    padding: 20px 26px 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    background:
+      radial-gradient(ellipse 60% 45% at 22% 0%, rgba(56,189,248,0.09), transparent 65%),
+      radial-gradient(ellipse 55% 45% at 88% 100%, rgba(244,63,94,0.08), transparent 65%),
+      var(--bg);
+  }
+  .topbar {
+    width: 100%;
+    max-width: 840px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 0;
+    background: linear-gradient(135deg, #f43f5e, #8b5cf6 52%, #06b6d4);
+    box-shadow: 0 6px 22px rgba(139,92,246,0.38), inset 0 0 0 1px rgba(255,255,255,0.28);
+    display: grid;
+    place-items: center;
+  }
+  .brand-mark svg { width: 16px; height: 16px; fill: #fff; margin-left: 2px; }
+  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }
+  .brand p { font-size: 11px; color: var(--muted); }
+  .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* 严格直角 1:1 正方形主画布容器 */
+  .canvas-frame {
+    padding: 12px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.015));
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 32px 80px rgba(0,0,0,0.72), 0 0 0 1px rgba(0,0,0,0.4);
+    border-radius: 0;
+  }
+  .canvas-wrap {
+    width: min(490px, 76vw);
+    aspect-ratio: 1 / 1;
+    border-radius: 0;
+    overflow: hidden;
+    background: #070a12;
+  }
+  .canvas-wrap canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    border-radius: 0;
+  }
+
+  /* 多尺寸深浅双底校验条 */
+  .verify-bar {
+    width: 100%;
+    max-width: 840px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .verify-strip {
+    border-radius: 9px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .verify-strip.dark { background: #070a11; border: 1px solid rgba(255,255,255,0.08); color: #94a3b8; }
+  .verify-strip.light { background: #f1f5f9; border: 1px solid rgba(15,23,42,0.12); color: #475569; }
+  .verify-label { font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .size-group { display: flex; align-items: flex-end; gap: 12px; }
+  .size-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .size-item canvas { display: block; border-radius: 0; box-shadow: 0 3px 10px rgba(0,0,0,0.32); }
+
+  /* 8 款旗舰设计实时对比画廊 */
+  .gallery-box {
+    width: 100%;
+    max-width: 840px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+  }
+  .gallery-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .gallery-head strong { color: var(--text); font-size: 13px; letter-spacing: 0.2px; }
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .pat-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 7px;
+    cursor: pointer;
+    transition: border-color .16s, background .16s, transform .14s, box-shadow .16s;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pat-card:hover { background: var(--card-hover); border-color: var(--border-strong); transform: translateY(-2px); }
+  .pat-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent) inset, 0 8px 24px rgba(56,189,248,0.24);
+  }
+  .pat-card canvas {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    display: block;
+    border-radius: 0;
+    background: #070a12;
+  }
+  .pat-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+  }
+  .pat-name { font-size: 11px; font-weight: 700; color: var(--text); }
+  .pat-sub { font-size: 10px; color: var(--muted); }
+
+  /* 右侧参数控制台 */
+  .sidebar {
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 14px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color .15s, border-color .15s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tab-pane { display: none; flex-direction: column; gap: 12px; }
+  .tab-pane.active { display: flex; }
+
+  .group {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .group-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #dbe4f4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .btn {
+    background: #1a2234;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background .14s, filter .14s, transform .1s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .btn:hover { background: #25304a; }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary {
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 4px 16px rgba(14,165,233,0.28);
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-sm { padding: 5px 10px; font-size: 11px; }
+  .btn-block { width: 100%; padding: 9px 12px; font-weight: 600; }
+
+  .seg {
+    display: grid;
+    gap: 4px;
+    background: #0a0e17;
+    padding: 4px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+  .seg-2 { grid-template-columns: repeat(2, 1fr); }
+  .seg-3 { grid-template-columns: repeat(3, 1fr); }
+  .seg-4 { grid-template-columns: repeat(4, 1fr); }
+  .seg-5 { grid-template-columns: repeat(5, 1fr); }
+  .seg button {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 6px 4px;
+    border-radius: 6px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background .14s, color .14s;
+    white-space: nowrap;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { background: var(--accent); color: #05111d; font-weight: 700; }
+
+  .slider-row { display: flex; flex-direction: column; gap: 5px; }
+  .slider-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #c5d0e6;
+  }
+  .slider-label span:last-child { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 600; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  .preset-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .preset-card {
+    background: #0d1220;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color .14s, background .14s;
+  }
+  .preset-card:hover { background: #161f34; border-color: var(--border-strong); }
+  .preset-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .swatch-bar {
+    display: flex;
+    height: 16px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  .swatch-bar i { flex: 1; display: block; }
+  .preset-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .preset-name { font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preset-tag { font-size: 9px; color: var(--muted); background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+  .preset-nav { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+
+  .part-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .part-chip {
+    background: #0d1220;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 8px;
+    font-size: 11px;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: border-color .14s, color .14s, background .14s;
+  }
+  .part-chip.active { border-color: var(--accent); color: var(--text); background: #162036; font-weight: 600; }
+  .part-dot { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.3); }
+
+  .stop-row { display: flex; align-items: center; gap: 8px; }
+  .stop-row input[type="color"] {
+    width: 36px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: transparent; cursor: pointer;
+  }
+  .stop-row input[type="text"] {
+    width: 84px;
+    background: #090c14;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 5px 7px;
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .stop-row .stop-tag { font-size: 11px; color: var(--muted); margin-left: auto; }
+
+  .select-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: #c5d0e6;
+  }
+  select {
+    background: #090c14;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .field-label { font-size: 11px; color: var(--muted); }
+  .export-hint { font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: rgba(12, 18, 32, 0.96);
+    border: 1px solid var(--accent);
+    color: var(--text);
+    padding: 9px 18px;
+    border-radius: 9px;
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s, transform .18s;
+    z-index: 999;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 1020px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { height: auto; position: static; border-left: none; border-top: 1px solid var(--border); }
+    .verify-bar { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stage { padding: 12px; }
+    .size-group { gap: 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 左侧展示区 -->
+  <main class="stage">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg>
+        </div>
+        <div>
+          <h1>影聚图标工坊 · 三棱镜幕系列</h1>
+          <p>光学棱镜叠影 · 放映光束景深 · 严格直角 1:1 正方形</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-sm" id="btnTopRandom">🎲 随机灵感</button>
+        <button class="btn btn-sm" id="btnTopReset">↺ 重置</button>
+        <button class="btn btn-sm btn-primary" id="btnTopExport">⬇ 导出 PNG</button>
+      </div>
+    </header>
+
+    <div class="canvas-frame">
+      <div class="canvas-wrap">
+        <canvas id="mainCanvas" width="1000" height="1000"></canvas>
+      </div>
+    </div>
+
+    <!-- 多尺寸深浅双底清晰度校验条 -->
+    <section class="verify-bar" aria-label="多尺寸图标清晰度校验">
+      <div class="verify-strip dark">
+        <span class="verify-label">深色底</span>
+        <div class="size-group">
+          <div class="size-item"><canvas data-sz="128" width="128" height="128" style="width:56px;height:56px"></canvas><span>128px</span></div>
+          <div class="size-item"><canvas data-sz="64" width="64" height="64" style="width:44px;height:44px"></canvas><span>64px</span></div>
+          <div class="size-item"><canvas data-sz="48" width="48" height="48" style="width:36px;height:36px"></canvas><span>48px</span></div>
+          <div class="size-item"><canvas data-sz="32" width="32" height="32" style="width:28px;height:28px"></canvas><span>32px</span></div>
+        </div>
+      </div>
+      <div class="verify-strip light">
+        <span class="verify-label">浅色底</span>
+        <div class="size-group">
+          <div class="size-item"><canvas data-sz="128" width="128" height="128" style="width:56px;height:56px"></canvas><span>128px</span></div>
+          <div class="size-item"><canvas data-sz="64" width="64" height="64" style="width:44px;height:44px"></canvas><span>64px</span></div>
+          <div class="size-item"><canvas data-sz="48" width="48" height="48" style="width:36px;height:36px"></canvas><span>48px</span></div>
+          <div class="size-item"><canvas data-sz="32" width="32" height="32" style="width:28px;height:28px"></canvas><span>32px</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 款旗舰设计实时对比画廊 -->
+    <section class="gallery-box">
+      <div class="gallery-head">
+        <strong>8 款三棱镜幕衍生构图实时画廊</strong>
+        <span>点击切换主预览 · 全部实时同步 24 套配色、材质与光影</span>
+      </div>
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </section>
+  </main>
+
+  <!-- 右侧控制面板 -->
+  <aside class="sidebar">
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="pattern">构图</button>
+      <button class="tab-btn" data-tab="preset">配色</button>
+      <button class="tab-btn" data-tab="parts">精调</button>
+      <button class="tab-btn" data-tab="export">导出</button>
+    </nav>
+
+    <div class="tab-body">
+      <!-- 构图页 -->
+      <div class="tab-pane active" id="tab-pattern">
+        <div class="group">
+          <div class="group-title">8 款三棱镜幕光学构图</div>
+          <div class="seg seg-2" id="patternButtons"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">材质光学风格</div>
+          <div class="seg seg-4" id="materialSeg">
+            <button data-val="glass">琉璃拟物</button>
+            <button data-val="silk3d">丝缎立体</button>
+            <button data-val="darkluxe">黑金奢华</button>
+            <button data-val="minimal">精工扁平</button>
+          </div>
+
+          <div class="field-label">齿孔细节比例</div>
+          <div class="seg seg-3" id="sprocketDensitySeg">
+            <button data-val="fine">精致胶片</button>
+            <button data-val="subtle">微痕点缀</button>
+            <button data-val="none">纯净无孔</button>
+          </div>
+
+          <div class="field-label">齿孔光学表现</div>
+          <div class="seg seg-3" id="sprocketStyleSeg">
+            <button data-val="cutout">铣削镂空</button>
+            <button data-val="frosted">半透亮孔</button>
+            <button data-val="glow">流光描边</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">中心棱镜与构图微调</div>
+          <div class="seg seg-5" id="playStyleSeg">
+            <button data-val="crystal">水晶</button>
+            <button data-val="frosted">磨砂</button>
+            <button data-val="solid">纯白</button>
+            <button data-val="ring">描边</button>
+            <button data-val="none">隐藏</button>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>图标缩放占比</span><span id="valScale">100%</span></div>
+            <input type="range" id="rngScale" min="78" max="118" step="1" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>播放棱镜大小</span><span id="valPlaySize">100%</span></div>
+            <input type="range" id="rngPlaySize" min="70" max="128" step="1" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>整体旋转角度</span><span id="valRotation">0°</span></div>
+            <input type="range" id="rngRotation" min="-25" max="25" step="1" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>高光与光晕质感</span><span id="valFinish">100%</span></div>
+            <input type="range" id="rngFinish" min="0" max="140" step="2" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 配色页 -->
+      <div class="tab-pane" id="tab-preset">
+        <div class="group">
+          <div class="group-title">
+            <span id="presetCountTitle">24 套设计师级影院配色</span>
+            <button class="btn btn-sm" id="btnRandomPalette">随机灵感</button>
+          </div>
+          <div class="seg seg-5" id="presetFilterSeg">
+            <button class="active" data-val="all">全部</button>
+            <button data-val="dark">深邃</button>
+            <button data-val="warm">暖金</button>
+            <button data-val="cool">冷调</button>
+            <button data-val="light">浅色</button>
+          </div>
+          <div class="preset-nav">
+            <button class="btn btn-sm" id="btnPrevPreset">‹ 上一套</button>
+            <button class="btn btn-sm" id="btnNextPreset">下一套 ›</button>
+          </div>
+          <div class="preset-grid" id="presetGrid"></div>
+        </div>
+        <div class="group">
+          <button class="btn btn-block" id="btnResetDefaults">↺ 恢复默认设置</button>
+        </div>
+      </div>
+
+      <!-- 分色精调页 -->
+      <div class="tab-pane" id="tab-parts">
+        <div class="group">
+          <div class="group-title">选择独立部位（8 个）</div>
+          <div class="part-list" id="partList"></div>
+        </div>
+        <div class="group" id="partEditor"></div>
+      </div>
+
+      <!-- 导出页 -->
+      <div class="tab-pane" id="tab-export">
+        <div class="group">
+          <div class="group-title">导出严格直角正方形 PNG</div>
+          <div class="select-row">
+            <span>输出分辨率</span>
+            <select id="exportSize">
+              <option value="1024" selected>1024 × 1024</option>
+              <option value="512">512 × 512</option>
+              <option value="256">256 × 256</option>
+              <option value="128">128 × 128</option>
+              <option value="64">64 × 64</option>
+              <option value="48">48 × 48</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-block" id="btnExportPng">⬇ 下载当前图标 PNG</button>
+          <p class="export-hint">所有导出文件均为 1:1 不透明直角正方形（零圆角裁切），可直接用于 iOS/Android/macOS 打包或品牌提案。</p>
+        </div>
+
+        <div class="group">
+          <div class="group-title">团队对比总览图</div>
+          <button class="btn btn-block" id="btnExportSheet">🖼 下载 8 款对比总览 PNG</button>
+          <p class="export-hint">输出高清 4 × 2 排版总览图（2048 × 1080），实时应用当前配色与光学材质。</p>
+        </div>
+
+        <div class="group">
+          <div class="group-title">配置 JSON 与独立 HTML</div>
+          <button class="btn btn-block" id="btnExportJson">导出配置 JSON</button>
+          <button class="btn btn-block" id="btnImportJson">导入配置 JSON</button>
+          <input type="file" id="fileImportJson" accept=".json,application/json" style="display:none" />
+          <button class="btn btn-block" id="btnExportHtml">导出独立 HTML 文件</button>
+          <p class="export-hint">导出的单文件 HTML 内嵌当前构图、配色与全部参数，双击即可精确还原当前作品。</p>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ==================== 1. 构图、部件与渐变工厂定义 ==================== */
+  const PATTERNS = [
+    { id: 'prism_fan', name: '三棱镜幕', sub: '经典三层放映叠影' },
+    { id: 'prism_cascade', name: '影阵叠幕', sub: '四层聚合景深阶梯' },
+    { id: 'prism_spectrum', name: '折扇光谱', sub: '三原色散光学折扇' },
+    { id: 'prism_twin', name: '双翼映幕', sub: '双流重叠折光棱镜' },
+    { id: 'prism_tunnel', name: '光影隧道', sub: '同心透镜景深核心' },
+    { id: 'prism_beam', name: '放映光束', sub: '光锥投射弧面影幕' },
+    { id: 'prism_facet', name: '切面晶锥', sub: '钻石折面立体叠影' },
+    { id: 'prism_elevate', name: '浮光三叠', sub: '斜向悬浮琉璃层次' }
+  ];
+
+  const PART_DEFS = [
+    { key: 'bg', label: '画布背景', kind: 'bg' },
+    { key: 'glow', label: '环境光晕', kind: 'glow' },
+    { key: 'primary', label: '主胶片/主带', kind: 'fill' },
+    { key: 'secondary', label: '副胶片/副带', kind: 'fill' },
+    { key: 'accent', label: '过渡层/中层', kind: 'fill' },
+    { key: 'rim', label: '高光倒角', kind: 'rim' },
+    { key: 'play', label: '播放棱镜', kind: 'fill' },
+    { key: 'sprocket', label: '齿孔高光', kind: 'fill' }
+  ];
+
+  const mk2 = (c0, c1, angle = 90) => ({ mode: 'grad2', angle, colors: [c0, c1, c1] });
+  const mk3 = (c0, c1, c2, angle = 135) => ({ mode: 'grad3', angle, colors: [c0, c1, c2] });
+
+  /* ==================== 2. 24 套设计师级影院配色 ==================== */
+  const PRESET_CAT_LABELS = { dark: '深邃', warm: '暖金', cool: '冷调', light: '浅色' };
+  const PRESETS = [
+    {
+      id: 'obsidian-prism', name: '曜石棱镜', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#181f3f', '#0b0e1f', '#04060d'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#6366f1', '#6366f1', '#6366f1'], intensity: 0.42 },
+      primary: mk3('#ff5d78', '#e11d74', '#fb923c', 128),
+      secondary: mk3('#22d3ee', '#3b82f6', '#6366f1', 42),
+      accent: mk3('#a855f7', '#6366f1', '#38bdf8', 110),
+      rim: { mode: 'grad2', angle: 130, colors: ['#ffffff', '#bae6fd', '#bae6fd'], opacity: 0.72 },
+      play: mk3('#ffffff', '#e0f2fe', '#fce7f3', 135),
+      sprocket: mk2('#e0f2fe', '#38bdf8', 90)
+    },
+    {
+      id: 'sunset-coral', name: '落日珊瑚', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#2b1422', '#140912', '#070306'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#f97316', '#f97316', '#f97316'], intensity: 0.38 },
+      primary: mk3('#ff6b6b', '#f97316', '#fde047', 125),
+      secondary: mk3('#fb7185', '#be123c', '#881337', 45),
+      accent: mk3('#f59e0b', '#ec4899', '#fb7185', 100),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fff7ed', '#fdba74', '#fdba74'], opacity: 0.70 },
+      play: mk3('#fffbeb', '#fde68a', '#fecdd3', 135),
+      sprocket: mk2('#fef3c7', '#fb923c', 90)
+    },
+    {
+      id: 'aurora-glass', name: '极光琉璃', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#0e2531', '#07131a', '#03080c'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#14b8a6', '#14b8a6', '#14b8a6'], intensity: 0.42 },
+      primary: mk3('#5eead4', '#06b6d4', '#3b82f6', 130),
+      secondary: mk3('#818cf8', '#a855f7', '#ec4899', 40),
+      accent: mk3('#34d399', '#22d3ee', '#818cf8', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ecfeff', '#99f6e4', '#99f6e4'], opacity: 0.72 },
+      play: mk3('#ffffff', '#ccfbf1', '#e0e7ff', 135),
+      sprocket: mk2('#ccfbf1', '#22d3ee', 90)
+    },
+    {
+      id: 'leica-gold', name: '黑曜流金', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#221d16', '#110e0a', '#060504'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#d97706', '#d97706', '#d97706'], intensity: 0.34 },
+      primary: mk3('#fef3c7', '#f59e0b', '#b45309', 128),
+      secondary: mk3('#fbbf24', '#92400e', '#451a03', 45),
+      accent: mk3('#fde68a', '#d97706', '#78350f', 115),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fffbeb', '#fcd34d', '#fcd34d'], opacity: 0.74 },
+      play: mk3('#fffbeb', '#fde68a', '#f59e0b', 135),
+      sprocket: mk2('#fef3c7', '#f59e0b', 90)
+    },
+    {
+      id: 'electric-violet', name: '霓虹魅紫', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#21113b', '#100821', '#06030d'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#a855f7', '#a855f7', '#a855f7'], intensity: 0.44 },
+      primary: mk3('#c084fc', '#a855f7', '#ec4899', 130),
+      secondary: mk3('#38bdf8', '#6366f1', '#2563eb', 42),
+      accent: mk3('#f472b6', '#a855f7', '#38bdf8', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#faf5ff', '#67e8f9', '#67e8f9'], opacity: 0.72 },
+      play: mk3('#ffffff', '#f5d0fe', '#bae6fd', 135),
+      sprocket: mk2('#fae8ff', '#67e8f9', 90)
+    },
+    {
+      id: 'arctic-titanium', name: '钛空冰川', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#1c2b3e', '#0d1522', '#060a12'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#38bdf8', '#38bdf8', '#38bdf8'], intensity: 0.34 },
+      primary: mk3('#f8fafc', '#bae6fd', '#38bdf8', 130),
+      secondary: mk3('#94a3b8', '#3b82f6', '#1e3a8a', 45),
+      accent: mk3('#e2e8f0', '#7dd3fc', '#60a5fa', 115),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#bae6fd', '#bae6fd'], opacity: 0.78 },
+      play: mk3('#ffffff', '#e0f2fe', '#dbeafe', 135),
+      sprocket: mk2('#f1f5f9', '#7dd3fc', 90)
+    },
+    {
+      id: 'cinema-crimson', name: '胶片绯红', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#2e1019', '#16070d', '#080205'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#e11d48', '#e11d48', '#e11d48'], intensity: 0.38 },
+      primary: mk3('#fda4af', '#f43f5e', '#9f1239', 130),
+      secondary: mk3('#fde68a', '#fb7185', '#be123c', 45),
+      accent: mk3('#fecdd3', '#e11d48', '#881337', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fff1f2', '#fecdd3', '#fecdd3'], opacity: 0.70 },
+      play: mk3('#fff1f2', '#fecdd3', '#fed7aa', 135),
+      sprocket: mk2('#ffe4e6', '#fb7185', 90)
+    },
+    {
+      id: 'matcha-mist', name: '青岚胶片', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#0c2620', '#061511', '#030a08'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#10b981', '#10b981', '#10b981'], intensity: 0.38 },
+      primary: mk3('#a7f3d0', '#10b981', '#047857', 128),
+      secondary: mk3('#bef264', '#34d399', '#0d9488', 45),
+      accent: mk3('#6ee7b7', '#2dd4bf', '#059669', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ecfdf5', '#6ee7b7', '#6ee7b7'], opacity: 0.72 },
+      play: mk3('#fefce8', '#d1fae5', '#99f6e4', 135),
+      sprocket: mk2('#d1fae5', '#34d399', 90)
+    },
+    {
+      id: 'vapor-sunset', name: '海盐晚霞', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#22183a', '#110d20', '#07050e'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#f472b6', '#f472b6', '#f472b6'], intensity: 0.36 },
+      primary: mk3('#fed7aa', '#fda4af', '#c084fc', 125),
+      secondary: mk3('#7dd3fc', '#818cf8', '#f472b6', 45),
+      accent: mk3('#fbcfe8', '#a5b4fc', '#67e8f9', 108),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#fed7aa', '#fed7aa'], opacity: 0.72 },
+      play: mk3('#ffffff', '#ffe4e6', '#e0f2fe', 135),
+      sprocket: mk2('#fff7ed', '#fbcfe8', 90)
+    },
+    {
+      id: 'monochrome-pro', name: '精工黑白', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#242830', '#12141a', '#08090c'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#94a3b8', '#94a3b8', '#94a3b8'], intensity: 0.24 },
+      primary: mk3('#ffffff', '#e2e8f0', '#94a3b8', 135),
+      secondary: mk3('#cbd5e1', '#64748b', '#334155', 45),
+      accent: mk3('#f1f5f9', '#94a3b8', '#475569', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#cbd5e1', '#cbd5e1'], opacity: 0.78 },
+      play: mk3('#ffffff', '#f1f5f9', '#cbd5e1', 135),
+      sprocket: mk2('#ffffff', '#94a3b8', 90)
+    },
+    /* --- 新增 14 套电影级精选配色 --- */
+    {
+      id: 'cyber-tokyo', name: '赛博东京', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#170d2c', '#0b0718', '#04020b'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#06b6d4', '#06b6d4', '#06b6d4'], intensity: 0.48 },
+      primary: mk3('#ff2d95', '#ff0080', '#7928ca', 128),
+      secondary: mk3('#00f5d4', '#00bbf9', '#3a86ff', 42),
+      accent: mk3('#fee440', '#f15bb5', '#00bbf9', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#67e8f9', '#67e8f9'], opacity: 0.78 },
+      play: mk3('#ffffff', '#cffafe', '#fbcfe8', 135),
+      sprocket: mk2('#a5f3fc', '#f472b6', 90)
+    },
+    {
+      id: 'teal-amber', name: '青橙大片', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#0c212b', '#061218', '#03080b'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#0ea5e9', '#0ea5e9', '#0ea5e9'], intensity: 0.38 },
+      primary: mk3('#ffd166', '#f97316', '#c2410c', 128),
+      secondary: mk3('#2dd4bf', '#0891b2', '#164e63', 42),
+      accent: mk3('#fbbf24', '#14b8a6', '#0284c7', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fef3c7', '#67e8f9', '#67e8f9'], opacity: 0.74 },
+      play: mk3('#ffffff', '#fef3c7', '#cffafe', 135),
+      sprocket: mk2('#fef08a', '#22d3ee', 90)
+    },
+    {
+      id: 'emerald-noir', name: '翡翠暗夜', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#092118', '#04110c', '#020806'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#10b981', '#10b981', '#10b981'], intensity: 0.40 },
+      primary: mk3('#6ee7b7', '#059669', '#064e3b', 128),
+      secondary: mk3('#fde68a', '#d97706', '#78350f', 42),
+      accent: mk3('#34d399', '#14b8a6', '#f59e0b', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ecfdf5', '#fde68a', '#fde68a'], opacity: 0.74 },
+      play: mk3('#ffffff', '#d1fae5', '#fef3c7', 135),
+      sprocket: mk2('#d1fae5', '#fbbf24', 90)
+    },
+    {
+      id: 'royal-sapphire', name: '皇家蓝宝', cat: 'dark',
+      bg: { mode: 'radial', angle: 135, colors: ['#0f1c42', '#070e24', '#030612'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#3b82f6', '#3b82f6', '#3b82f6'], intensity: 0.44 },
+      primary: mk3('#bfdbfe', '#3b82f6', '#1d4ed8', 128),
+      secondary: mk3('#c7d2fe', '#4f46e5', '#1e1b4b', 42),
+      accent: mk3('#67e8f9', '#60a5fa', '#818cf8', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#93c5fd', '#93c5fd'], opacity: 0.78 },
+      play: mk3('#ffffff', '#dbeafe', '#e0e7ff', 135),
+      sprocket: mk2('#e0f2fe', '#60a5fa', 90)
+    },
+    {
+      id: 'dune-spice', name: '沙丘香料', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#261710', '#130b07', '#080402'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#ea580c', '#ea580c', '#ea580c'], intensity: 0.36 },
+      primary: mk3('#fed7aa', '#ea580c', '#9a3412', 128),
+      secondary: mk3('#93c5fd', '#2563eb', '#1e3a8a', 45),
+      accent: mk3('#fbbf24', '#c2410c', '#451a03', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fff7ed', '#fdba74', '#fdba74'], opacity: 0.70 },
+      play: mk3('#fffbeb', '#fed7aa', '#bfdbfe', 135),
+      sprocket: mk2('#ffedd5', '#fb923c', 90)
+    },
+    {
+      id: 'rose-champagne', name: '玫瑰香槟', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#291620', '#150b11', '#090407'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#f472b6', '#f472b6', '#f472b6'], intensity: 0.34 },
+      primary: mk3('#ffe4e6', '#fb7185', '#9f1239', 128),
+      secondary: mk3('#fef3c7', '#d97706', '#78350f', 42),
+      accent: mk3('#fbcfe8', '#f59e0b', '#be123c', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fff1f2', '#fde68a', '#fde68a'], opacity: 0.74 },
+      play: mk3('#ffffff', '#ffe4e6', '#fef3c7', 135),
+      sprocket: mk2('#fff1f2', '#fda4af', 90)
+    },
+    {
+      id: 'kodak-film', name: '柯达胶卷', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#241c0d', '#130e06', '#080602'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#f59e0b', '#f59e0b', '#f59e0b'], intensity: 0.36 },
+      primary: mk3('#fef08a', '#f59e0b', '#dc2626', 128),
+      secondary: mk3('#ef4444', '#b91c1c', '#450a0a', 45),
+      accent: mk3('#fde047', '#ea580c', '#991b1b', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fefce8', '#fcd34d', '#fcd34d'], opacity: 0.72 },
+      play: mk3('#ffffff', '#fef08a', '#fecaca', 135),
+      sprocket: mk2('#fef9c3', '#f59e0b', 90)
+    },
+    {
+      id: 'lava-obsidian', name: '熔岩曜石', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#260e0e', '#130606', '#070202'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#ef4444', '#ef4444', '#ef4444'], intensity: 0.42 },
+      primary: mk3('#fde047', '#f97316', '#dc2626', 128),
+      secondary: mk3('#991b1b', '#450a0a', '#1c1917', 45),
+      accent: mk3('#fb923c', '#ef4444', '#7f1d1d', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fef2f2', '#fb923c', '#fb923c'], opacity: 0.72 },
+      play: mk3('#fffbeb', '#fed7aa', '#fca5a5', 135),
+      sprocket: mk2('#fef08a', '#ef4444', 90)
+    },
+    {
+      id: 'vintage-brass', name: '复古黄铜', cat: 'warm',
+      bg: { mode: 'radial', angle: 135, colors: ['#18221e', '#0c1210', '#050807'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#b45309', '#b45309', '#b45309'], intensity: 0.30 },
+      primary: mk3('#f5e6c8', '#c89d54', '#7a5219', 128),
+      secondary: mk3('#5eead4', '#0f766e', '#134e4a', 45),
+      accent: mk3('#e7cf9e', '#a16207', '#115e59', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fef9c3', '#d6b472', '#d6b472'], opacity: 0.72 },
+      play: mk3('#fffbeb', '#f5e6c8', '#ccfbf1', 135),
+      sprocket: mk2('#fef3c7', '#ca8a04', 90)
+    },
+    {
+      id: 'holo-opal', name: '幻彩欧泊', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#1e2336', '#10131e', '#07080f'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#a5b4fc', '#a5b4fc', '#a5b4fc'], intensity: 0.38 },
+      primary: mk3('#67e8f9', '#c4b5fd', '#fbcfe8', 128),
+      secondary: mk3('#fef08a', '#6ee7b7', '#7dd3fc', 42),
+      accent: mk3('#f9a8d4', '#a5b4fc', '#67e8f9', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#e0e7ff', '#e0e7ff'], opacity: 0.80 },
+      play: mk3('#ffffff', '#e0f2fe', '#fce7f3', 135),
+      sprocket: mk2('#ffffff', '#c4b5fd', 90)
+    },
+    {
+      id: 'cobalt-electric', name: '钴蓝脉冲', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#0a1638', '#050b1f', '#020510'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#2563eb', '#2563eb', '#2563eb'], intensity: 0.46 },
+      primary: mk3('#38bdf8', '#2563eb', '#4f46e5', 128),
+      secondary: mk3('#2dd4bf', '#06b6d4', '#0369a1', 42),
+      accent: mk3('#60a5fa', '#818cf8', '#22d3ee', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#7dd3fc', '#7dd3fc'], opacity: 0.80 },
+      play: mk3('#ffffff', '#bae6fd', '#a5f3fc', 135),
+      sprocket: mk2('#e0f2fe', '#38bdf8', 90)
+    },
+    {
+      id: 'glacier-mint', name: '冰川薄荷', cat: 'cool',
+      bg: { mode: 'radial', angle: 135, colors: ['#0d2633', '#07141d', '#03090d'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#2dd4bf', '#2dd4bf', '#2dd4bf'], intensity: 0.38 },
+      primary: mk3('#ecfeff', '#67e8f9', '#0284c7', 128),
+      secondary: mk3('#a7f3d0', '#14b8a6', '#0f766e', 42),
+      accent: mk3('#cffafe', '#5eead4', '#38bdf8', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#a5f3fc', '#a5f3fc'], opacity: 0.78 },
+      play: mk3('#ffffff', '#ccfbf1', '#e0f2fe', 135),
+      sprocket: mk2('#ecfeff', '#5eead4', 90)
+    },
+    {
+      id: 'pearl-studio', name: '珍珠白昼', cat: 'light',
+      bg: { mode: 'radial', angle: 135, colors: ['#ffffff', '#eef2f9', '#d6deec'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#6366f1', '#6366f1', '#6366f1'], intensity: 0.16 },
+      primary: mk3('#f43f5e', '#8b5cf6', '#3b82f6', 128),
+      secondary: mk3('#06b6d4', '#2563eb', '#1e40af', 42),
+      accent: mk3('#a855f7', '#6366f1', '#0ea5e9', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#ffffff', '#c7d2fe', '#c7d2fe'], opacity: 0.84 },
+      play: mk3('#ffffff', '#e0e7ff', '#fce7f3', 135),
+      sprocket: mk2('#ffffff', '#818cf8', 90)
+    },
+    {
+      id: 'warm-ivory', name: '暖玉映象', cat: 'light',
+      bg: { mode: 'radial', angle: 135, colors: ['#fffcf7', '#f7efe3', '#e8dac6'] },
+      glow: { mode: 'solid', angle: 0, colors: ['#f97316', '#f97316', '#f97316'], intensity: 0.14 },
+      primary: mk3('#f97316', '#e11d48', '#9f1239', 128),
+      secondary: mk3('#0f766e', '#0d9488', '#115e59', 42),
+      accent: mk3('#f59e0b', '#fb7185', '#be123c', 110),
+      rim: { mode: 'grad2', angle: 125, colors: ['#fffbeb', '#fed7aa', '#fed7aa'], opacity: 0.82 },
+      play: mk3('#fffbeb', '#fde68a', '#fecdd3', 135),
+      sprocket: mk2('#fff7ed', '#fb923c', 90)
+    }
+  ];
+
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  const createDefaultState = () => ({
+    pattern: 'prism_fan',
+    presetId: 'obsidian-prism',
+    activePart: 'primary',
+    material: 'glass',          // glass | silk3d | darkluxe | minimal
+    sprocketDensity: 'fine',    // fine | subtle | none
+    sprocketStyle: 'cutout',    // cutout | frosted | glow
+    playStyle: 'crystal',       // crystal | frosted | solid | ring | none
+    iconScale: 100,
+    playSize: 100,
+    rotation: 0,
+    finish: 100,
+    colors: {
+      bg: clone(PRESETS[0].bg),
+      glow: clone(PRESETS[0].glow),
+      primary: clone(PRESETS[0].primary),
+      secondary: clone(PRESETS[0].secondary),
+      accent: clone(PRESETS[0].accent),
+      rim: clone(PRESETS[0].rim),
+      play: clone(PRESETS[0].play),
+      sprocket: clone(PRESETS[0].sprocket)
+    }
+  });
+
+  // 独立 HTML 导出时注入当前状态
+  const EMBEDDED_STATE = /*__STATE_START__*/null/*__STATE_END__*/;
+  let state = EMBEDDED_STATE ? clone(EMBEDDED_STATE) : createDefaultState();
+
+  /* ==================== 3. 色彩、混合与渐变工具 ==================== */
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  const normalizeHex = (str, fallback = '#38bdf8') => {
+    let h = String(str || '').trim();
+    if (!h.startsWith('#')) h = '#' + h;
+    if (/^#[0-9a-f]{3}$/i.test(h)) return '#' + h[1]+h[1] + h[2]+h[2] + h[3]+h[3];
+    if (/^#[0-9a-f]{6}$/i.test(h)) return h.toLowerCase();
+    return fallback;
+  };
+
+  const hexToRgb = (hex) => {
+    const h = normalizeHex(hex, '#ffffff').slice(1);
+    const n = parseInt(h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+
+  const rgbToHex = (r, g, b) => '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+
+  const rgba = (hex, a) => {
+    const [r, g, b] = hexToRgb(hex);
+    return `rgba(${r},${g},${b},${clamp(a, 0, 1)})`;
+  };
+
+  const mixHex = (h1, h2, t) => {
+    const a = hexToRgb(h1), b = hexToRgb(h2);
+    const k = clamp(t, 0, 1);
+    return rgbToHex(a[0] + (b[0]-a[0])*k, a[1] + (b[1]-a[1])*k, a[2] + (b[2]-a[2])*k);
+  };
+
+  const hslToHex = (h, s, l) => {
+    h = ((h % 360) + 360) % 360;
+    s /= 100; l /= 100;
+    const k = n => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return rgbToHex(255 * f(0), 255 * f(8), 255 * f(4));
+  };
+
+  function makeFill(ctx, part, x0, y0, x1, y1, overrideAlpha = 1) {
+    const c0 = normalizeHex(part.colors[0], '#38bdf8');
+    if (part.mode === 'solid') return overrideAlpha < 1 ? rgba(c0, overrideAlpha) : c0;
+    const c1 = normalizeHex(part.colors[1], c0);
+    const c2 = normalizeHex(part.colors[2], c1);
+    const cx = (x0 + x1) * 0.5;
+    const cy = (y0 + y1) * 0.5;
+    const half = Math.max(12, Math.hypot(x1 - x0, y1 - y0) * 0.5);
+    const rad = ((part.angle || 0) * Math.PI) / 180;
+    const gx0 = cx - Math.cos(rad) * half;
+    const gy0 = cy - Math.sin(rad) * half;
+    const gx1 = cx + Math.cos(rad) * half;
+    const gy1 = cy + Math.sin(rad) * half;
+    const g = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+    if (part.mode === 'grad2') {
+      g.addColorStop(0, rgba(c0, overrideAlpha));
+      g.addColorStop(1, rgba(c1, overrideAlpha));
+    } else {
+      g.addColorStop(0, rgba(c0, overrideAlpha));
+      g.addColorStop(0.5, rgba(c1, overrideAlpha));
+      g.addColorStop(1, rgba(c2, overrideAlpha));
+    }
+    return g;
+  }
+
+  /* ==================== 4. 离屏画布与缓存噪点纹理 ==================== */
+  const createOffscreen = (w = 1000, h = 1000) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return [c, c.getContext('2d')];
+  };
+  const [layerA, ctxA] = createOffscreen();
+  const [layerB, ctxB] = createOffscreen();
+  const [layerC, ctxC] = createOffscreen();
+  const [tmpC, tmpCtx] = createOffscreen();
+
+  // 生成细腻电影感防色带噪点纹理（一次性缓存）
+  const [grainC, grainCtx] = createOffscreen(256, 256);
+  (() => {
+    const img = grainCtx.createImageData(256, 256);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.floor(Math.random() * 255);
+      d[i] = v; d[i+1] = v; d[i+2] = v; d[i+3] = 26;
+    }
+    grainCtx.putImageData(img, 0, 0);
+  })();
+  let grainPattern = null;
+
+  /* ==================== 5. 几何路径与光学渲染辅助函数 ==================== */
+  function traceRoundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function traceRoundPoly(ctx, pts, radius) {
+    const n = pts.length;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const curr = pts[i];
+      const next = pts[(i + 1) % n];
+      const v1x = prev[0] - curr[0], v1y = prev[1] - curr[1];
+      const v2x = next[0] - curr[0], v2y = next[1] - curr[1];
+      const l1 = Math.hypot(v1x, v1y) || 1;
+      const l2 = Math.hypot(v2x, v2y) || 1;
+      const r = Math.min(radius, l1 * 0.45, l2 * 0.45);
+      const ax = curr[0] + v1x / l1 * r, ay = curr[1] + v1y / l1 * r;
+      const bx = curr[0] + v2x / l2 * r, by = curr[1] + v2y / l2 * r;
+      if (i === 0) ctx.moveTo(ax, ay); else ctx.lineTo(ax, ay);
+      ctx.quadraticCurveTo(curr[0], curr[1], bx, by);
+    }
+    ctx.closePath();
+  }
+
+  function lineIntersect(p1, p2, p3, p4) {
+    const d = (p1[0]-p2[0])*(p3[1]-p4[1]) - (p1[1]-p2[1])*(p3[0]-p4[0]);
+    if (Math.abs(d) < 1e-6) return p1;
+    const t = ((p1[0]-p3[0])*(p3[1]-p4[1]) - (p1[1]-p3[1])*(p3[0]-p4[0])) / d;
+    return [p1[0] + t*(p2[0]-p1[0]), p1[1] + t*(p2[1]-p1[1])];
+  }
+
+  function insetTriangle(V, T) {
+    // 顺时针三角形向内等距偏移 T
+    const lines = [];
+    for (let i = 0; i < 3; i++) {
+      const a = V[i], b = V[(i+1)%3];
+      const dx = b[0]-a[0], dy = b[1]-a[1];
+      const len = Math.hypot(dx, dy);
+      const nx = -dy / len, ny = dx / len;
+      lines.push([[a[0]+nx*T, a[1]+ny*T], [b[0]+nx*T, b[1]+ny*T]]);
+    }
+    return [
+      lineIntersect(lines[2][0], lines[2][1], lines[0][0], lines[0][1]),
+      lineIntersect(lines[0][0], lines[0][1], lines[1][0], lines[1][1]),
+      lineIntersect(lines[1][0], lines[1][1], lines[2][0], lines[2][1])
+    ];
+  }
+
+  const getFinish = () => state.finish / 100;
+  const isFlat = () => state.material === 'minimal';
+  const isDarkLuxe = () => state.material === 'darkluxe';
+  const isGlass = () => state.material === 'glass';
+
+  // 精致比例胶片齿孔（带物理厚度感，杜绝笨重圆洞）
+  function drawPrecisionSprocket(ctx, x, y, w, h, angleRad, alphaScale = 1) {
+    if (state.sprocketDensity === 'none') return;
+    const r = Math.min(w, h) * 0.34;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angleRad);
+    traceRoundRect(ctx, -w * 0.5, -h * 0.5, w, h, r);
+
+    if (state.sprocketStyle === 'cutout') {
+      // 铣削镂空 + 底层微弱内倒角
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      ctx.fill();
+      ctx.restore();
+      if (!isFlat() && alphaScale > 0.3) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.strokeStyle = rgba('#ffffff', 0.24 * alphaScale * getFinish());
+        ctx.lineWidth = 1.6;
+        ctx.translate(0, 1.4);
+        traceRoundRect(ctx, -w * 0.5, -h * 0.5, w, h, r);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (state.sprocketStyle === 'frosted') {
+      ctx.fillStyle = rgba(state.colors.sprocket.colors[0], 0.56 * alphaScale);
+      ctx.fill();
+      ctx.strokeStyle = rgba('#ffffff', 0.42 * alphaScale);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = rgba('#04070e', 0.62 * alphaScale);
+      ctx.fill();
+      ctx.strokeStyle = makeFill(ctx, state.colors.sprocket, -w/2, -h/2, w/2, h/2, 0.92 * alphaScale);
+      ctx.lineWidth = Math.max(1.8, Math.min(w, h) * 0.14);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 光泽镜面扫描高光
+  function drawGlassSheen(ctx, x0, y0, x1, y1, strength = 1) {
+    if (isFlat()) return;
+    const f = getFinish() * strength;
+    if (f <= 0.01) return;
+    const rim = state.colors.rim;
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, rgba(rim.colors[0], (isGlass() ? 0.34 : 0.20) * (rim.opacity ?? 0.7) * f));
+    g.addColorStop(0.32, rgba('#ffffff', (isGlass() ? 0.10 : 0.04) * f));
+    g.addColorStop(0.55, 'rgba(255,255,255,0)');
+    g.addColorStop(1, rgba('#000000', isDarkLuxe() ? 0.34 : 0.18));
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  // 锐利方向性高光倒角描边
+  function strokeBevelRim(ctx, lineWidth = 2.4, x0 = 180, y0 = 180, x1 = 820, y1 = 820, alphaMul = 1) {
+    if (isFlat()) return;
+    const rim = state.colors.rim;
+    const op = (rim.opacity ?? 0.72) * getFinish() * alphaMul;
+    if (op <= 0.01) return;
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, rgba(rim.colors[0], op));
+    g.addColorStop(0.42, rgba(rim.colors[1] || '#ffffff', op * 0.35));
+    g.addColorStop(0.75, rgba('#ffffff', op * 0.08));
+    g.addColorStop(1, rgba(rim.colors[1] || '#bae6fd', op * 0.45));
+    ctx.strokeStyle = g;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+
+  // 细腻星芒耀斑（仅在玻璃/黑金材质下极克制地出现在棱镜尖角）
+  function drawCrispSpark(ctx, x, y, r, color = '#ffffff', alpha = 0.85) {
+    if (isFlat()) return;
+    const a = alpha * getFinish();
+    if (a <= 0.05) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'screen';
+    const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.9);
+    rg.addColorStop(0, rgba(color, a));
+    rg.addColorStop(0.35, rgba(color, a * 0.32));
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+
+    // 纤细十字高光
+    ctx.fillStyle = rgba('#ffffff', a * 0.9);
+    for (let i = 0; i < 2; i++) {
+      ctx.save();
+      ctx.rotate(i * Math.PI * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(-r, 0);
+      ctx.quadraticCurveTo(0, -r * 0.09, r, 0);
+      ctx.quadraticCurveTo(0, r * 0.09, -r, 0);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 投射离屏层阴影到主画布
+  function drawLayerShadow(targetCtx, srcCanvas, offsetX = 0, offsetY = 26, blur = 44, alpha = 0.56) {
+    if (isFlat()) return;
+    tmpCtx.clearRect(0, 0, 1000, 1000);
+    tmpCtx.drawImage(srcCanvas, 0, 0);
+    tmpCtx.globalCompositeOperation = 'source-in';
+    tmpCtx.fillStyle = rgba('#02040a', alpha);
+    tmpCtx.fillRect(0, 0, 1000, 1000);
+    tmpCtx.globalCompositeOperation = 'source-over';
+    targetCtx.save();
+    targetCtx.shadowColor = rgba('#02040a', alpha * 0.9);
+    targetCtx.shadowBlur = blur;
+    targetCtx.shadowOffsetX = offsetX;
+    targetCtx.shadowOffsetY = offsetY;
+    targetCtx.drawImage(tmpC, 0, 0);
+    targetCtx.restore();
+  }
+
+  /* ==================== 6. 旗帜级水晶棱镜播放键 ==================== */
+  function drawPlayPrism(ctx, cx, cy, baseR) {
+    const style = state.playStyle;
+    if (style === 'none') return;
+    const r = baseR * (state.playSize / 100);
+    // 光学重心略微右移
+    const pts = [
+      [-r * 0.62, -r * 0.88],
+      [ r * 0.96,  0],
+      [-r * 0.62,  r * 0.88]
+    ];
+    const cr = r * 0.21;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 柔和彩色背晕 + 接触投影
+    if (!isFlat()) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const backGlow = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.45);
+      backGlow.addColorStop(0, rgba(state.colors.play.colors[1] || '#bae6fd', 0.32 * getFinish()));
+      backGlow.addColorStop(0.6, rgba(state.colors.accent.colors[0], 0.10 * getFinish()));
+      backGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = backGlow;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.62)';
+      ctx.shadowBlur = r * 0.34;
+      ctx.shadowOffsetY = r * 0.14;
+      traceRoundPoly(ctx, pts, cr);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (style === 'crystal') {
+      const p0 = normalizeHex(state.colors.play.colors[0], '#ffffff');
+      const p1 = normalizeHex(state.colors.play.colors[1], '#bae6fd');
+      const p2 = normalizeHex(state.colors.play.colors[2], '#f5d0fe');
+      const apex = [r * 0.08, -r * 0.07];
+
+      ctx.save();
+      traceRoundPoly(ctx, pts, cr);
+      ctx.clip();
+
+      // 底层通透晶体底色
+      const baseG = ctx.createLinearGradient(-r, -r, r, r);
+      baseG.addColorStop(0, rgba(p0, 0.92));
+      baseG.addColorStop(0.45, rgba(p1, 0.65));
+      baseG.addColorStop(1, rgba(p2, 0.85));
+      ctx.fillStyle = baseG;
+      ctx.fillRect(-r * 1.2, -r * 1.2, r * 2.4, r * 2.4);
+
+      // 6 块精密钻石内切面
+      const m01 = [(pts[0][0]+pts[1][0])*0.5, (pts[0][1]+pts[1][1])*0.5];
+      const m12 = [(pts[1][0]+pts[2][0])*0.5, (pts[1][1]+pts[2][1])*0.5];
+      const m20 = [(pts[2][0]+pts[0][0])*0.5, (pts[2][1]+pts[0][1])*0.5];
+      const facets = [
+        [pts[0], m01, apex, '#ffffff', 0.84],
+        [m01, pts[1], apex, p0, 0.56],
+        [pts[1], m12, apex, p2, 0.42],
+        [m12, pts[2], apex, mixHex(p2, state.colors.secondary.colors[0], 0.35), 0.50],
+        [pts[2], m20, apex, p1, 0.58],
+        [m20, pts[0], apex, '#ffffff', 0.72]
+      ];
+      for (const [a, b, c, col, al] of facets) {
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]);
+        ctx.closePath();
+        ctx.fillStyle = rgba(col, al);
+        ctx.fill();
+        ctx.strokeStyle = rgba('#ffffff', 0.45);
+        ctx.lineWidth = Math.max(1, r * 0.015);
+        ctx.stroke();
+      }
+
+      // 内部光学色散光带
+      const sheen = ctx.createLinearGradient(-r * 0.7, -r * 0.7, r * 0.4, r * 0.4);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.68)');
+      sheen.addColorStop(0.42, 'rgba(255,255,255,0.08)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(-r * 1.2, -r * 1.2, r * 2.4, r * 2.4);
+      ctx.restore();
+
+      // 锐利外圈水晶倒角
+      traceRoundPoly(ctx, pts, cr);
+      strokeBevelRim(ctx, Math.max(2.2, r * 0.028), -r, -r, r, r, 1.2);
+      drawCrispSpark(ctx, apex[0] - r * 0.14, apex[1] - r * 0.12, r * 0.38, '#ffffff', 0.82);
+    } else if (style === 'frosted') {
+      traceRoundPoly(ctx, pts, cr);
+      const g = ctx.createLinearGradient(-r * 0.6, -r * 0.8, r * 0.8, r * 0.8);
+      g.addColorStop(0, rgba(state.colors.play.colors[0], 0.90));
+      g.addColorStop(0.55, rgba(state.colors.play.colors[1], 0.48));
+      g.addColorStop(1, rgba(state.colors.play.colors[2], 0.36));
+      ctx.fillStyle = g;
+      ctx.fill();
+      strokeBevelRim(ctx, Math.max(2, r * 0.026), -r, -r, r, r, 1.15);
+    } else if (style === 'solid') {
+      traceRoundPoly(ctx, pts, cr);
+      ctx.fillStyle = makeFill(ctx, state.colors.play, -r, -r, r, r);
+      ctx.fill();
+      if (!isFlat()) {
+        drawGlassSheen(ctx, -r, -r, r, r, 0.7);
+        strokeBevelRim(ctx, Math.max(1.8, r * 0.02), -r, -r, r, r, 0.9);
+      }
+    } else if (style === 'ring') {
+      traceRoundPoly(ctx, pts, cr);
+      ctx.strokeStyle = makeFill(ctx, state.colors.play, -r, -r, r, r);
+      ctx.lineWidth = Math.max(6, r * 0.13);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* ==================== 7. 变宽平滑丝带生成器 ==================== */
+  function traceVariableRibbon(ctx, samples) {
+    // samples: [{x, y, tx, ty, w}]
+    const left = [], right = [];
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const nx = -s.ty, ny = s.tx;
+      const hw = s.w * 0.5;
+      left.push([s.x + nx * hw, s.y + ny * hw]);
+      right.push([s.x - nx * hw, s.y - ny * hw]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(left[0][0], left[0][1]);
+    for (let i = 1; i < left.length; i++) ctx.lineTo(left[i][0], left[i][1]);
+    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+    ctx.closePath();
+  }
+
+  function sampleCubicBezier(p0, cp1, cp2, p3, n = 48) {
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      const x = u*u*u*p0[0] + 3*u*u*t*cp1[0] + 3*u*t*t*cp2[0] + t*t*t*p3[0];
+      const y = u*u*u*p0[1] + 3*u*u*t*cp1[1] + 3*u*t*t*cp2[1] + t*t*t*p3[1];
+      const dx = 3*u*u*(cp1[0]-p0[0]) + 6*u*t*(cp2[0]-cp1[0]) + 3*t*t*(p3[0]-cp2[0]);
+      const dy = 3*u*u*(cp1[1]-p0[1]) + 6*u*t*(cp2[1]-cp1[1]) + 3*t*t*(p3[1]-cp2[1]);
+      const len = Math.hypot(dx, dy) || 1;
+      out.push({ x, y, tx: dx/len, ty: dy/len, t });
+    }
+    return out;
+  }
+
+  /* ==================== 8. 8 款三棱镜幕衍生光学图案渲染引擎 ==================== */
+  const isLightBg = () => {
+    const [r, g, b] = hexToRgb(state.colors.bg.colors[0] || '#0b0e1f');
+    return (r * 0.299 + g * 0.587 + b * 0.114) > 175;
+  };
+
+  // 生成以 (cx, cy) 为视觉重心、可旋转的播放三角顶点
+  function triPts(cx, cy, r, rot = 0) {
+    const base = [
+      [-r * 0.64, -r * 0.88],
+      [ r * 0.96,  0],
+      [-r * 0.64,  r * 0.88]
+    ];
+    const c = Math.cos(rot), s = Math.sin(rot);
+    return base.map(([dx, dy]) => [cx + dx * c - dy * s, cy + dx * s + dy * c]);
+  }
+
+  // 柔和放映机光锥（自动适配深浅底色混合模式）
+  function drawProjectorBeam(ctx, x0, top0, bot0, x1, top1, bot1, colA, colB, strength = 1) {
+    if (isFlat()) return;
+    const f = getFinish() * strength;
+    if (f <= 0.02) return;
+    const light = isLightBg();
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'multiply' : 'screen';
+    const bg = ctx.createLinearGradient(x0, (top0 + bot0) * 0.5, x1, (top1 + bot1) * 0.5);
+    bg.addColorStop(0, rgba(colA, (light ? 0.16 : 0.25) * f));
+    bg.addColorStop(0.52, rgba(colB, (light ? 0.07 : 0.11) * f));
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(x0, top0);
+    ctx.lineTo(x1, top1);
+    ctx.lineTo(x1, bot1);
+    ctx.lineTo(x0, bot0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 沿三角形左侧脊边（支持旋转）排布克制的精致胶片齿孔
+  function drawSpineSprockets(ctx, pts, inset = 34, countFine = 4, countSubtle = 3, w = 14, h = 22, alpha = 0.84) {
+    if (state.sprocketDensity === 'none') return;
+    const count = state.sprocketDensity === 'subtle' ? countSubtle : countFine;
+    const v0 = pts[0], v2 = pts[2];
+    const dx = v2[0] - v0[0], dy = v2[1] - v0[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const tx = dx / len, ty = dy / len;
+    const nx = ty, ny = -tx; // 指向三角内部
+    const ang = Math.atan2(ty, tx) - Math.PI * 0.5;
+    for (let i = 0; i < count; i++) {
+      const u = count === 1 ? 0.5 : (0.24 + (i / (count - 1)) * 0.52);
+      const px = v0[0] + dx * u + nx * inset;
+      const py = v0[1] + dy * u + ny * inset;
+      drawPrecisionSprocket(ctx, px, py, w, h, ang, alpha);
+    }
+  }
+
+  // 绘制单层光学琉璃棱镜三角（含高光扫光、倒角亮沿、可选齿孔与柔和接触阴影）
+  function drawPrismSheet(targetCtx, bufCanvas, bufCtx, opts) {
+    const {
+      cx, cy, r, cr, rot = 0, part, alpha = 1,
+      strokeW = 3.2, sheen = 0.85, rimMul = 0.9,
+      darkFill = '#10141f', darkStrokeW = 4,
+      shadow = true, shX = 12, shY = 22, shBlur = 38, shAlpha = 0.42,
+      sprockets = false, spInset = 34, spFine = 4, spSubtle = 3, spW = 14, spH = 22,
+      blend = 'source-over', ringOnly = false
+    } = opts;
+
+    const pts = triPts(cx, cy, r, rot);
+    const minX = Math.min(pts[0][0], pts[1][0], pts[2][0]);
+    const minY = Math.min(pts[0][1], pts[1][1], pts[2][1]);
+    const maxX = Math.max(pts[0][0], pts[1][0], pts[2][0]);
+    const maxY = Math.max(pts[0][1], pts[1][1], pts[2][1]);
+    const darkL = isDarkLuxe();
+    const light = isLightBg();
+
+    bufCtx.clearRect(0, 0, 1000, 1000);
+    bufCtx.save();
+    traceRoundPoly(bufCtx, pts, cr);
+    if (ringOnly) {
+      bufCtx.strokeStyle = makeFill(bufCtx, part, minX, minY, maxX, maxY, alpha);
+      bufCtx.lineWidth = Math.max(12, r * 0.11);
+      bufCtx.stroke();
+    } else if (darkL) {
+      bufCtx.fillStyle = darkFill;
+      bufCtx.fill();
+      bufCtx.strokeStyle = makeFill(bufCtx, part, minX, minY, maxX, maxY);
+      bufCtx.lineWidth = darkStrokeW;
+      bufCtx.stroke();
+    } else {
+      bufCtx.fillStyle = makeFill(bufCtx, part, minX, minY, maxX, maxY, alpha);
+      bufCtx.fill();
+    }
+
+    if (!ringOnly) {
+      drawGlassSheen(bufCtx, minX, minY, maxX, maxY, sheen);
+      strokeBevelRim(bufCtx, strokeW, minX, minY, maxX, maxY, rimMul);
+      if (sprockets && state.sprocketDensity !== 'none') {
+        drawSpineSprockets(bufCtx, pts, spInset, spFine, spSubtle, spW, spH, 0.84);
+      }
+    }
+    bufCtx.restore();
+
+    if (shadow) {
+      drawLayerShadow(targetCtx, bufCanvas, shX, shY, shBlur, light ? shAlpha * 0.50 : shAlpha);
+    }
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = blend;
+    targetCtx.drawImage(bufCanvas, 0, 0);
+    targetCtx.restore();
+    return pts;
+  }
+
+  function renderPattern(mainCtx) {
+    const id = state.pattern;
+    const { primary, secondary, accent, rim } = state.colors;
+    const darkL = isDarkLuxe();
+    const light = isLightBg();
+    const pRatio = clamp(state.playSize / 100, 0.8, 1.22);
+    const heroScale = 0.72 + 0.28 * pRatio; // 温和响应棱镜大小滑块，默认 100% 保持黄金比例
+
+    ctxA.clearRect(0, 0, 1000, 1000);
+    ctxB.clearRect(0, 0, 1000, 1000);
+    ctxC.clearRect(0, 0, 1000, 1000);
+
+    /* ---------- 1. 三棱镜幕 (prism_fan) · 经典原版 ---------- */
+    if (id === 'prism_fan') {
+      drawProjectorBeam(mainCtx, 220, 260, 740, 940, 80, 920, primary.colors[0], secondary.colors[0], 1.0);
+
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 556, cy: 500, r: 326, cr: 58, part: secondary,
+        alpha: light ? 0.36 : 0.44, strokeW: 3, sheen: 0.7, rimMul: 0.7,
+        darkFill: '#10141f', darkStrokeW: 4, shX: 12, shY: 22, shBlur: 38, shAlpha: 0.34
+      });
+      drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 484, cy: 500, r: 264, cr: 48, part: accent,
+        alpha: light ? 0.64 : 0.72, strokeW: 3.5, sheen: 0.7, rimMul: 0.7,
+        darkFill: '#10141f', darkStrokeW: 4, shX: 12, shY: 22, shBlur: 38, shAlpha: 0.34
+      });
+      const frontPts = drawPrismSheet(mainCtx, layerC, ctxC, {
+        cx: 404, cy: 500, r: 196 * heroScale, cr: 38 * heroScale, part: primary,
+        alpha: 0.98, strokeW: 3.5, sheen: 1.15, rimMul: 1.25,
+        darkFill: '#1f2432', darkStrokeW: 7, shX: 12, shY: 22, shBlur: 38, shAlpha: 0.56,
+        sprockets: true, spInset: 34, spFine: 4, spSubtle: 3
+      });
+      drawCrispSpark(mainCtx, frontPts[0][0] + 36, frontPts[0][1] + 32, 48, '#ffffff', 0.76);
+      return;
+    }
+
+    /* ---------- 2. 影阵叠幕 (prism_cascade) · 四层聚合阶梯 ---------- */
+    if (id === 'prism_cascade') {
+      drawProjectorBeam(mainCtx, 210, 290, 740, 910, 70, 860, primary.colors[0], secondary.colors[0], 0.92);
+
+      const midPart = {
+        mode: 'grad2', angle: 125,
+        colors: [mixHex(secondary.colors[0], accent.colors[0], 0.5), mixHex(secondary.colors[1] || secondary.colors[0], accent.colors[1] || accent.colors[0], 0.5), accent.colors[0]]
+      };
+      const stack = [
+        { cx: 556, cy: 486, r: 302, cr: 54, part: secondary, alpha: light ? 0.24 : 0.28, darkFill: '#0c101a', dw: 3, shA: 0.24, sheen: 0.45, rimM: 0.55 },
+        { cx: 482, cy: 498, r: 264, cr: 48, part: midPart,   alpha: light ? 0.42 : 0.48, darkFill: '#101420', dw: 3.5, shA: 0.30, sheen: 0.62, rimM: 0.68 },
+        { cx: 408, cy: 510, r: 226, cr: 42, part: accent,    alpha: light ? 0.66 : 0.74, darkFill: '#161b29', dw: 4.5, shA: 0.40, sheen: 0.85, rimM: 0.88 },
+        { cx: 336, cy: 522, r: 188 * heroScale, cr: 36 * heroScale, part: primary, alpha: 0.98, darkFill: '#212738', dw: 7, shA: 0.58, sheen: 1.2, rimM: 1.28, sp: true }
+      ];
+
+      // 极淡景深脊线辅助（增加精密光学蓝图感）
+      if (!isFlat()) {
+        const backPts = triPts(stack[0].cx, stack[0].cy, stack[0].r, 0);
+        const topPts = triPts(stack[3].cx, stack[3].cy, stack[3].r, 0);
+        mainCtx.save();
+        mainCtx.strokeStyle = rgba(light ? '#475569' : rim.colors[0], 0.16 * getFinish());
+        mainCtx.lineWidth = 1.6;
+        for (let i = 0; i < 3; i++) {
+          mainCtx.beginPath();
+          mainCtx.moveTo(backPts[i][0], backPts[i][1]);
+          mainCtx.lineTo(topPts[i][0], topPts[i][1]);
+          mainCtx.stroke();
+        }
+        mainCtx.restore();
+      }
+
+      let frontPts = null;
+      stack.forEach((L, idx) => {
+        const can = idx % 2 === 0 ? layerA : layerB;
+        const buf = idx % 2 === 0 ? ctxA : ctxB;
+        frontPts = drawPrismSheet(mainCtx, can, buf, {
+          cx: L.cx, cy: L.cy, r: L.r, cr: L.cr, part: L.part,
+          alpha: L.alpha, strokeW: idx === 3 ? 3.5 : 2.6, sheen: L.sheen, rimMul: L.rimM,
+          darkFill: L.darkFill, darkStrokeW: L.dw,
+          shX: 14, shY: 20, shBlur: 36, shAlpha: L.shA,
+          sprockets: !!L.sp, spInset: 32, spFine: 4, spSubtle: 3, spW: 13, spH: 20
+        });
+      });
+      drawCrispSpark(mainCtx, frontPts[0][0] + 34, frontPts[0][1] + 28, 44, '#ffffff', 0.78);
+      return;
+    }
+
+    /* ---------- 3. 折扇光谱 (prism_spectrum) · 三原色散光学折扇 ---------- */
+    if (id === 'prism_spectrum') {
+      // 中心光谱柔晕
+      if (!isFlat()) {
+        mainCtx.save();
+        mainCtx.globalCompositeOperation = light ? 'multiply' : 'screen';
+        const aura = mainCtx.createRadialGradient(500, 500, 20, 500, 500, 420);
+        aura.addColorStop(0, rgba(accent.colors[0], (light ? 0.12 : 0.24) * getFinish()));
+        aura.addColorStop(0.6, rgba(secondary.colors[0], (light ? 0.06 : 0.10) * getFinish()));
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        mainCtx.fillStyle = aura;
+        mainCtx.fillRect(0, 0, 1000, 1000);
+        mainCtx.restore();
+      }
+
+      const deg = Math.PI / 180;
+      const wingBlend = light ? 'multiply' : (isFlat() ? 'source-over' : 'screen');
+      const wingAlpha = darkL ? 0.92 : (light ? 0.42 : (isFlat() ? 0.62 : 0.64));
+
+      // 上翼冷色散滤镜
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 506, cy: 484, r: 294, cr: 54, rot: -18 * deg, part: secondary,
+        alpha: wingAlpha, strokeW: 3, sheen: 0.75, rimMul: 0.85,
+        darkFill: '#0e1320', darkStrokeW: 4.5, shX: 0, shY: 22, shBlur: 42, shAlpha: 0.34,
+        blend: 'source-over'
+      });
+      // 下翼中间色散滤镜（与上翼交叠产生 HDR 光学混色）
+      drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 506, cy: 516, r: 294, cr: 54, rot: 18 * deg, part: accent,
+        alpha: wingAlpha, strokeW: 3, sheen: 0.75, rimMul: 0.85,
+        darkFill: '#121522', darkStrokeW: 4.5, shadow: false,
+        blend: wingBlend
+      });
+      // 中央主棱镜（压盖于折扇正中，确保 32px 小图标清晰度）
+      const frontPts = drawPrismSheet(mainCtx, layerC, ctxC, {
+        cx: 470, cy: 500, r: 242 * heroScale, cr: 46 * heroScale, rot: 0, part: primary,
+        alpha: 0.97, strokeW: 3.6, sheen: 1.18, rimMul: 1.25,
+        darkFill: '#1f2534', darkStrokeW: 7, shX: 0, shY: 26, shBlur: 48, shAlpha: 0.56,
+        sprockets: true, spInset: 36, spFine: 4, spSubtle: 3
+      });
+      drawCrispSpark(mainCtx, frontPts[0][0] + 40, frontPts[0][1] + 38, 48, '#ffffff', 0.82);
+      return;
+    }
+
+    /* ---------- 4. 双翼映幕 (prism_twin) · 双流重叠折光棱镜 ---------- */
+    if (id === 'prism_twin') {
+      drawProjectorBeam(mainCtx, 200, 290, 710, 940, 95, 905, primary.colors[0], secondary.colors[0], 0.88);
+
+      // 外围柔光大棱镜包络
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 534, cy: 500, r: 348, cr: 66, part: secondary,
+        alpha: light ? 0.22 : 0.28, strokeW: 2.8, sheen: 0.65, rimMul: 0.72,
+        darkFill: '#0b0e17', darkStrokeW: 3.5, shX: 10, shY: 22, shBlur: 42, shAlpha: 0.34
+      });
+
+      const rTwin = 216 * (0.82 + 0.18 * heroScale);
+      const crTwin = 42 * (0.82 + 0.18 * heroScale);
+      const leftPts = triPts(368, 500, rTwin, 0);
+      const rightPts = triPts(558, 500, rTwin, 0);
+
+      // 右后副流棱镜
+      drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 558, cy: 500, r: rTwin, cr: crTwin, part: accent,
+        alpha: light ? 0.66 : 0.76, strokeW: 3.2, sheen: 0.88, rimMul: 0.92,
+        darkFill: '#141926', darkStrokeW: 5, shX: 12, shY: 20, shBlur: 36, shAlpha: 0.42
+      });
+      // 左前主流棱镜
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 368, cy: 500, r: rTwin, cr: crTwin, part: primary,
+        alpha: darkL ? 1 : 0.88, strokeW: 3.6, sheen: 1.12, rimMul: 1.22,
+        darkFill: '#202636', darkStrokeW: 7, shX: 10, shY: 22, shBlur: 40, shAlpha: 0.50,
+        sprockets: true, spInset: 34, spFine: 4, spSubtle: 3
+      });
+
+      // 计算两翼交叠菱形折射区并叠加柔和晶体辉光
+      if (!isFlat()) {
+        ctxC.clearRect(0, 0, 1000, 1000);
+        ctxC.save();
+        traceRoundPoly(ctxC, leftPts, crTwin);
+        ctxC.fillStyle = '#fff';
+        ctxC.fill();
+        ctxC.globalCompositeOperation = 'source-in';
+        traceRoundPoly(ctxC, rightPts, crTwin);
+        const og = ctxC.createRadialGradient(488, 500, 6, 488, 500, 140);
+        og.addColorStop(0, rgba('#ffffff', (darkL ? 0.52 : 0.72) * getFinish()));
+        og.addColorStop(0.55, rgba(rim.colors[1] || '#bae6fd', 0.36 * getFinish()));
+        og.addColorStop(1, 'rgba(255,255,255,0)');
+        ctxC.fillStyle = og;
+        ctxC.fill();
+        ctxC.restore();
+
+        mainCtx.save();
+        mainCtx.globalCompositeOperation = light ? 'overlay' : 'screen';
+        mainCtx.globalAlpha = light ? 0.55 : 0.85;
+        mainCtx.drawImage(layerC, 0, 0);
+        mainCtx.restore();
+      }
+
+      drawCrispSpark(mainCtx, leftPts[0][0] + 38, leftPts[0][1] + 34, 46, '#ffffff', 0.78);
+      drawCrispSpark(mainCtx, 558 + rTwin * 0.96 - 10, 500, 32, rim.colors[0], 0.58);
+      return;
+    }
+
+    /* ---------- 5. 光影隧道 (prism_tunnel) · 同心透镜景深核心 ---------- */
+    if (id === 'prism_tunnel') {
+      if (!isFlat()) {
+        mainCtx.save();
+        mainCtx.globalCompositeOperation = light ? 'multiply' : 'screen';
+        const rg = mainCtx.createRadialGradient(492, 500, 10, 492, 500, 430);
+        rg.addColorStop(0, rgba(primary.colors[0], (light ? 0.14 : 0.28) * getFinish()));
+        rg.addColorStop(0.55, rgba(secondary.colors[0], (light ? 0.06 : 0.12) * getFinish()));
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        mainCtx.fillStyle = rg;
+        mainCtx.fillRect(0, 0, 1000, 1000);
+        mainCtx.restore();
+      }
+
+      // 外壳大棱镜
+      const outerPts = drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 468, cy: 500, r: 372, cr: 72, part: secondary,
+        alpha: light ? 0.28 : 0.38, strokeW: 3.2, sheen: 0.72, rimMul: 0.82,
+        darkFill: '#0b0f19', darkStrokeW: 4.5, shX: 0, shY: 28, shBlur: 52, shAlpha: 0.54,
+        sprockets: true, spInset: 38, spFine: 5, spSubtle: 3, spW: 16, spH: 26
+      });
+      // 中层景深透镜（向右微偏 +16px 形成真实纵深感）
+      const midPts = drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 484, cy: 500, r: 270, cr: 54, part: accent,
+        alpha: light ? 0.58 : 0.68, strokeW: 3.4, sheen: 0.90, rimMul: 0.98,
+        darkFill: '#141928', darkStrokeW: 5.5, shX: 4, shY: 22, shBlur: 40, shAlpha: 0.46
+      });
+
+      // 顶点光学透视连线
+      if (!isFlat()) {
+        mainCtx.save();
+        mainCtx.strokeStyle = rgba(light ? '#475569' : rim.colors[0], (darkL ? 0.42 : 0.26) * getFinish());
+        mainCtx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) {
+          mainCtx.beginPath();
+          mainCtx.moveTo(outerPts[i][0], outerPts[i][1]);
+          mainCtx.lineTo(midPts[i][0], midPts[i][1]);
+          mainCtx.stroke();
+        }
+        mainCtx.restore();
+      }
+
+      // 中央核心棱镜（联动「中心棱镜」样式切换）
+      if (state.playStyle !== 'none') {
+        // 轻微内衬暗/亮光晕托底，拉出立体凹陷空间感
+        if (!isFlat()) {
+          mainCtx.save();
+          const cavityPts = triPts(496, 500, 174, 0);
+          traceRoundPoly(mainCtx, cavityPts, 34);
+          mainCtx.fillStyle = light ? 'rgba(255,255,255,0.42)' : 'rgba(4,7,16,0.46)';
+          mainCtx.fill();
+          mainCtx.restore();
+        }
+        drawPlayPrism(mainCtx, 496, 500, 138);
+      } else {
+        const corePts = drawPrismSheet(mainCtx, layerC, ctxC, {
+          cx: 496, cy: 500, r: 168 * heroScale, cr: 34 * heroScale, part: primary,
+          alpha: 0.98, strokeW: 3.6, sheen: 1.2, rimMul: 1.25,
+          darkFill: '#22283a', darkStrokeW: 7, shX: 0, shY: 18, shBlur: 34, shAlpha: 0.52
+        });
+        drawCrispSpark(mainCtx, corePts[0][0] + 32, corePts[0][1] + 28, 40, '#ffffff', 0.8);
+      }
+      return;
+    }
+
+    /* ---------- 6. 放映光束 (prism_beam) · 光锥投射弧面影幕 ---------- */
+    if (id === 'prism_beam') {
+      drawProjectorBeam(mainCtx, 285, 360, 640, 910, 96, 904, primary.colors[0], secondary.colors[0], 1.18);
+
+      const drawWaveArc = (bufCanvas, bufCtx, R, thick, halfDeg, part, alpha, sheenMul) => {
+        const ox = 276, oy = 500;
+        const rad = halfDeg * Math.PI / 180;
+        const x0 = ox + Math.cos(rad) * (R - thick * 0.6);
+        const x1 = ox + R + thick * 0.5;
+        const y0 = oy - Math.sin(rad) * R - thick * 0.4;
+        const y1 = oy + Math.sin(rad) * R + thick * 0.4;
+
+        bufCtx.clearRect(0, 0, 1000, 1000);
+        bufCtx.save();
+        bufCtx.beginPath();
+        bufCtx.arc(ox, oy, R, -rad, rad);
+        bufCtx.lineCap = 'round';
+        if (darkL) {
+          // 发光金属外框 + 烟熏暗金内芯
+          bufCtx.lineWidth = thick;
+          bufCtx.strokeStyle = makeFill(bufCtx, part, x0, y0, x1, y1);
+          bufCtx.stroke();
+          bufCtx.lineWidth = Math.max(8, thick - 11);
+          bufCtx.strokeStyle = '#121622';
+          bufCtx.stroke();
+        } else {
+          bufCtx.lineWidth = thick;
+          bufCtx.strokeStyle = makeFill(bufCtx, part, x0, y0, x1, y1, alpha);
+          bufCtx.stroke();
+        }
+        if (!isFlat()) {
+          bufCtx.globalCompositeOperation = 'source-atop';
+          drawGlassSheen(bufCtx, x0, y0, x1, y1, sheenMul);
+          // 朝向播放棱镜的内缘受光亮弧
+          bufCtx.beginPath();
+          bufCtx.arc(ox, oy, R - thick * 0.45, -rad * 0.96, rad * 0.96);
+          bufCtx.strokeStyle = rgba(rim.colors[0], (darkL ? 0.85 : 0.68) * getFinish());
+          bufCtx.lineWidth = 3.2;
+          bufCtx.stroke();
+        }
+        bufCtx.restore();
+
+        drawLayerShadow(mainCtx, bufCanvas, 10, 18, 34, light ? 0.22 : 0.42);
+        mainCtx.drawImage(bufCanvas, 0, 0);
+      };
+
+      // 远端宽弧面影幕
+      drawWaveArc(layerA, ctxA, 466, 82, 36, secondary, light ? 0.46 : 0.56, 0.72);
+      // 近端高亮弧面影幕
+      drawWaveArc(layerB, ctxB, 326, 78, 32, accent, light ? 0.70 : 0.80, 0.96);
+
+      // 左侧放映主棱镜
+      const heroPts = drawPrismSheet(mainCtx, layerC, ctxC, {
+        cx: 358, cy: 500, r: 196 * heroScale, cr: 38 * heroScale, part: primary,
+        alpha: 0.98, strokeW: 3.6, sheen: 1.22, rimMul: 1.28,
+        darkFill: '#202636', darkStrokeW: 7, shX: 10, shY: 22, shBlur: 44, shAlpha: 0.58,
+        sprockets: true, spInset: 34, spFine: 4, spSubtle: 3
+      });
+      drawCrispSpark(mainCtx, heroPts[1][0] - 12, heroPts[1][1], 44, rim.colors[0], 0.86);
+      drawCrispSpark(mainCtx, heroPts[0][0] + 34, heroPts[0][1] + 30, 38, '#ffffff', 0.72);
+      return;
+    }
+
+    /* ---------- 7. 切面晶锥 (prism_facet) · 钻石折面立体叠影 ---------- */
+    if (id === 'prism_facet') {
+      drawProjectorBeam(mainCtx, 230, 270, 730, 930, 88, 912, primary.colors[0], secondary.colors[0], 0.94);
+
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 564, cy: 488, r: 324, cr: 58, part: secondary,
+        alpha: light ? 0.28 : 0.34, strokeW: 2.8, sheen: 0.6, rimMul: 0.68,
+        darkFill: '#0c101a', darkStrokeW: 3.5, shX: 12, shY: 22, shBlur: 40, shAlpha: 0.32
+      });
+      drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 502, cy: 494, r: 274, cr: 50, part: accent,
+        alpha: light ? 0.50 : 0.58, strokeW: 3.2, sheen: 0.78, rimMul: 0.82,
+        darkFill: '#141926', darkStrokeW: 4.5, shX: 12, shY: 22, shBlur: 38, shAlpha: 0.40
+      });
+
+      // 前景 3D 钻石折面主棱镜
+      const fR = 238 * heroScale;
+      const fCr = 44 * heroScale;
+      const fPts = triPts(434, 506, fR, 0);
+      const apex = [434 - fR * 0.04, 506 - fR * 0.06];
+      const p0 = normalizeHex(primary.colors[0], '#ff5d78');
+      const p1 = normalizeHex(primary.colors[1], p0);
+      const p2 = normalizeHex(primary.colors[2], p1);
+      const isRing = state.playStyle === 'ring';
+      const isSolid = state.playStyle === 'solid';
+
+      ctxC.clearRect(0, 0, 1000, 1000);
+      ctxC.save();
+      traceRoundPoly(ctxC, fPts, fCr);
+      ctxC.clip();
+
+      const facets = darkL ? [
+        { tri: [fPts[0], fPts[1], apex], cA: '#31394f', cB: '#1d2231' },
+        { tri: [fPts[1], fPts[2], apex], cA: '#131724', cB: '#080b12' },
+        { tri: [fPts[2], fPts[0], apex], cA: '#242a3d', cB: '#121622' }
+      ] : isSolid ? [
+        { tri: [fPts[0], fPts[1], apex], cA: p0, cB: p1 },
+        { tri: [fPts[1], fPts[2], apex], cA: p1, cB: p2 },
+        { tri: [fPts[2], fPts[0], apex], cA: mixHex(p0, p2, 0.35), cB: p1 }
+      ] : [
+        { tri: [fPts[0], fPts[1], apex], cA: mixHex(p0, '#ffffff', light ? 0.28 : 0.26), cB: p0 },
+        { tri: [fPts[1], fPts[2], apex], cA: p1, cB: mixHex(p2, '#090d1a', light ? 0.14 : 0.28) },
+        { tri: [fPts[2], fPts[0], apex], cA: mixHex(p0, p2, 0.38), cB: mixHex(p1, '#ffffff', 0.12) }
+      ];
+
+      const fAlpha = isRing ? 0.34 : 0.98;
+      facets.forEach(fc => {
+        ctxC.beginPath();
+        ctxC.moveTo(fc.tri[0][0], fc.tri[0][1]);
+        ctxC.lineTo(fc.tri[1][0], fc.tri[1][1]);
+        ctxC.lineTo(fc.tri[2][0], fc.tri[2][1]);
+        ctxC.closePath();
+        const g = ctxC.createLinearGradient(fc.tri[0][0], fc.tri[0][1], fc.tri[2][0], fc.tri[2][1]);
+        g.addColorStop(0, rgba(fc.cA, fAlpha));
+        g.addColorStop(1, rgba(fc.cB, fAlpha));
+        ctxC.fillStyle = g;
+        ctxC.fill();
+      });
+
+      if (state.playStyle === 'frosted') {
+        ctxC.fillStyle = 'rgba(255,255,255,0.18)';
+        ctxC.fillRect(0, 0, 1000, 1000);
+      }
+
+      // 折面晶脊高光棱线
+      if (!isFlat()) {
+        fPts.forEach(pt => {
+          const lg = ctxC.createLinearGradient(apex[0], apex[1], pt[0], pt[1]);
+          if (darkL) {
+            lg.addColorStop(0, rgba(p0, 0.95 * getFinish()));
+            lg.addColorStop(1, rgba(p2, 0.32 * getFinish()));
+          } else {
+            lg.addColorStop(0, rgba('#ffffff', (isSolid ? 0.38 : 0.78) * getFinish()));
+            lg.addColorStop(1, rgba('#ffffff', 0.10));
+          }
+          ctxC.beginPath();
+          ctxC.moveTo(apex[0], apex[1]);
+          ctxC.lineTo(pt[0], pt[1]);
+          ctxC.strokeStyle = lg;
+          ctxC.lineWidth = darkL ? 4.2 : 2.8;
+          ctxC.stroke();
+        });
+      }
+
+      if (state.sprocketDensity !== 'none') {
+        drawSpineSprockets(ctxC, fPts, 36, 4, 3, 14, 22, 0.84);
+      }
+      ctxC.restore();
+
+      // 外圈倒角高光描边（黑金/描边模式下强化边缘光）
+      ctxC.save();
+      traceRoundPoly(ctxC, fPts, fCr);
+      if (isRing) {
+        ctxC.strokeStyle = makeFill(ctxC, primary, fPts[0][0], fPts[0][1], fPts[1][0], fPts[2][1]);
+        ctxC.lineWidth = 14;
+        ctxC.stroke();
+      } else if (darkL) {
+        ctxC.strokeStyle = makeFill(ctxC, primary, fPts[0][0], fPts[0][1], fPts[1][0], fPts[2][1]);
+        ctxC.lineWidth = 7;
+        ctxC.stroke();
+      }
+      strokeBevelRim(ctxC, 3.6, fPts[0][0], fPts[0][1], fPts[1][0], fPts[2][1], 1.25);
+      ctxC.restore();
+
+      drawLayerShadow(mainCtx, layerC, 14, 24, 44, light ? 0.30 : 0.60);
+      mainCtx.drawImage(layerC, 0, 0);
+      drawCrispSpark(mainCtx, apex[0], apex[1], 56, '#ffffff', 0.88);
+      return;
+    }
+
+    /* ---------- 8. 浮光三叠 (prism_elevate) · 斜向悬浮琉璃层次 ---------- */
+    if (id === 'prism_elevate') {
+      drawProjectorBeam(mainCtx, 230, 350, 790, 910, 60, 780, primary.colors[0], secondary.colors[0], 0.86);
+
+      drawPrismSheet(mainCtx, layerA, ctxA, {
+        cx: 396, cy: 548, r: 266, cr: 52, part: secondary,
+        alpha: light ? 0.38 : 0.46, strokeW: 3, sheen: 0.7, rimMul: 0.74,
+        darkFill: '#0e121e', darkStrokeW: 4, shX: -16, shY: 26, shBlur: 42, shAlpha: 0.44
+      });
+      drawPrismSheet(mainCtx, layerB, ctxB, {
+        cx: 466, cy: 498, r: 266, cr: 52, part: accent,
+        alpha: light ? 0.64 : 0.74, strokeW: 3.4, sheen: 0.88, rimMul: 0.94,
+        darkFill: '#151b2a', darkStrokeW: 5, shX: -16, shY: 26, shBlur: 42, shAlpha: 0.50
+      });
+      const frontPts = drawPrismSheet(mainCtx, layerC, ctxC, {
+        cx: 536, cy: 448, r: 266 * heroScale, cr: 52 * heroScale, part: primary,
+        alpha: 0.98, strokeW: 3.8, sheen: 1.2, rimMul: 1.3,
+        darkFill: '#222839', darkStrokeW: 7, shX: -18, shY: 28, shBlur: 46, shAlpha: 0.62,
+        sprockets: true, spInset: 38, spFine: 4, spSubtle: 3, spW: 15, spH: 24
+      });
+      drawCrispSpark(mainCtx, frontPts[0][0] + 44, frontPts[0][1] + 40, 50, '#ffffff', 0.80);
+    }
+  }
+
+  /* ==================== 9. 深空影院背景与统一成片渲染 ==================== */
+  function renderBackground(ctx) {
+    const bg = state.colors.bg;
+    if (bg.mode === 'solid') {
+      ctx.fillStyle = bg.colors[0];
+    } else if (bg.mode === 'radial') {
+      const g = ctx.createRadialGradient(500, 440, 20, 500, 500, 760);
+      g.addColorStop(0, bg.colors[0]);
+      g.addColorStop(0.55, bg.colors[1]);
+      g.addColorStop(1, bg.colors[2]);
+      ctx.fillStyle = g;
+    } else {
+      ctx.fillStyle = makeFill(ctx, { mode: 'grad3', angle: bg.angle, colors: bg.colors }, 0, 0, 1000, 1000);
+    }
+    ctx.fillRect(0, 0, 1000, 1000);
+
+    // 柔和双色环境反射光斑 + 中央氛围光晕
+    if (!isFlat()) {
+      const f = getFinish();
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+
+      const gl = state.colors.glow;
+      const gi = (gl.intensity ?? 0.42) * f;
+      if (gi > 0.01) {
+        const rg = ctx.createRadialGradient(500, 500, 10, 500, 500, 490);
+        rg.addColorStop(0, rgba(gl.colors[0], gi));
+        rg.addColorStop(0.55, rgba(gl.colors[0], gi * 0.22));
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, 1000, 1000);
+      }
+
+      // 微妙对角主/副环境光回弹，让正方形角落有空气感
+      const b1 = ctx.createRadialGradient(180, 180, 10, 180, 180, 560);
+      b1.addColorStop(0, rgba(state.colors.primary.colors[0], 0.16 * f));
+      b1.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = b1;
+      ctx.fillRect(0, 0, 1000, 1000);
+
+      const b2 = ctx.createRadialGradient(840, 840, 10, 840, 840, 540);
+      b2.addColorStop(0, rgba(state.colors.secondary.colors[0], 0.15 * f));
+      b2.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = b2;
+      ctx.fillRect(0, 0, 1000, 1000);
+      ctx.restore();
+    }
+  }
+
+  function renderIcon(targetCtx, patternOverride = null) {
+    const prevPat = state.pattern;
+    if (patternOverride) state.pattern = patternOverride;
+
+    targetCtx.save();
+    targetCtx.clearRect(0, 0, 1000, 1000);
+    renderBackground(targetCtx);
+
+    targetCtx.save();
+    targetCtx.translate(500, 500);
+    targetCtx.rotate((state.rotation * Math.PI) / 180);
+    const s = state.iconScale / 100;
+    targetCtx.scale(s, s);
+    targetCtx.translate(-500, -500);
+    renderPattern(targetCtx);
+    targetCtx.restore();
+
+    // 微妙电影胶片噪点纹理（消除渐变色带，提升高级感）
+    if (!isFlat()) {
+      if (!grainPattern) grainPattern = targetCtx.createPattern(grainC, 'repeat');
+      if (grainPattern) {
+        targetCtx.save();
+        targetCtx.globalAlpha = 0.24;
+        targetCtx.globalCompositeOperation = 'overlay';
+        targetCtx.fillStyle = grainPattern;
+        targetCtx.fillRect(0, 0, 1000, 1000);
+        targetCtx.restore();
+      }
+    }
+
+    targetCtx.restore();
+    state.pattern = prevPat;
+  }
+
+  /* ==================== 10. 高效 rAF 渲染调度 ==================== */
+  const mainCanvas = document.getElementById('mainCanvas');
+  const mainCtx = mainCanvas.getContext('2d');
+  const verifyCanvases = Array.from(document.querySelectorAll('.verify-bar canvas'));
+  const thumbCanvases = {};
+  const [sheetBuf, sheetBufCtx] = createOffscreen();
+
+  let rafPending = false;
+  let galleryTimer = null;
+
+  function scheduleRender(immediateGallery = false) {
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        renderIcon(mainCtx);
+        for (const vc of verifyCanvases) {
+          const sz = vc.width;
+          const vctx = vc.getContext('2d');
+          vctx.clearRect(0, 0, sz, sz);
+          vctx.drawImage(mainCanvas, 0, 0, sz, sz);
+        }
+      });
+    }
+    clearTimeout(galleryTimer);
+    if (immediateGallery) renderGallery();
+    else galleryTimer = setTimeout(renderGallery, 75);
+  }
+
+  function renderGallery() {
+    for (const p of PATTERNS) {
+      const c = thumbCanvases[p.id];
+      if (!c) continue;
+      renderIcon(sheetBufCtx, p.id);
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 200, 200);
+      ctx.drawImage(sheetBuf, 0, 0, 200, 200);
+    }
+  }
+
+  /* ==================== 11. UI 构建与交互 ==================== */
+  let toastTimer = null;
+  const toast = (msg) => {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  };
+
+  function downloadUrl(url, filename) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function applyPreset(pr) {
+    state.presetId = pr.id;
+    PART_DEFS.forEach(d => { state.colors[d.key] = clone(pr[d.key]); });
+    syncUI();
+    renderPartEditor();
+    scheduleRender(true);
+    toast(`已应用配色：${pr.name}`);
+  }
+
+  function randomPalette() {
+    const base = Math.random() * 360;
+    state.presetId = 'custom';
+    state.colors.bg = { mode: 'radial', angle: 135, colors: [hslToHex(base, 44, 16), hslToHex(base + 14, 48, 8), hslToHex(base + 24, 54, 4)] };
+    state.colors.glow = { mode: 'solid', angle: 0, colors: [hslToHex(base + 150, 82, 58), '#000', '#000'], intensity: 0.40 };
+    state.colors.primary = mk3(hslToHex(base + 12, 92, 64), hslToHex(base + 36, 90, 58), hslToHex(base + 62, 86, 56), 128);
+    state.colors.secondary = mk3(hslToHex(base + 170, 88, 60), hslToHex(base + 202, 88, 56), hslToHex(base + 230, 82, 52), 42);
+    state.colors.accent = mk3(hslToHex(base + 98, 85, 62), hslToHex(base + 135, 86, 58), hslToHex(base + 168, 86, 58), 110);
+    state.colors.rim = { mode: 'grad2', angle: 125, colors: ['#ffffff', hslToHex(base + 175, 92, 84), '#fff'], opacity: 0.72 };
+    state.colors.play = mk3('#ffffff', hslToHex(base + 175, 88, 88), hslToHex(base + 35, 92, 88), 135);
+    state.colors.sprocket = mk2('#ffffff', hslToHex(base + 170, 90, 74), 90);
+    syncUI();
+    renderPartEditor();
+    scheduleRender(true);
+    toast('已生成随机灵感配色');
+  }
+
+  function exportPng() {
+    const sz = parseInt(document.getElementById('exportSize').value, 10) || 1024;
+    const out = document.createElement('canvas');
+    out.width = sz; out.height = sz;
+    renderIcon(sheetBufCtx, state.pattern);
+    out.getContext('2d').drawImage(sheetBuf, 0, 0, sz, sz);
+    downloadUrl(out.toDataURL('image/png'), `影聚图标-${state.pattern}-${sz}x${sz}.png`);
+    toast(`已导出 ${sz}×${sz} 严格直角 PNG`);
+  }
+
+  function buildUI() {
+    const gGrid = document.getElementById('galleryGrid');
+    const pBtns = document.getElementById('patternButtons');
+    PATTERNS.forEach(p => {
+      const card = document.createElement('div');
+      card.className = 'pat-card';
+      card.dataset.pat = p.id;
+      const c = document.createElement('canvas');
+      c.width = 200; c.height = 200;
+      thumbCanvases[p.id] = c;
+      const meta = document.createElement('div');
+      meta.className = 'pat-meta';
+      meta.innerHTML = `<span class="pat-name">${p.name}</span><span class="pat-sub">${p.sub}</span>`;
+      card.append(c, meta);
+      card.addEventListener('click', () => { state.pattern = p.id; syncUI(); scheduleRender(false); });
+      gGrid.appendChild(card);
+
+      const btn = document.createElement('button');
+      btn.dataset.pat = p.id;
+      btn.textContent = p.name;
+      btn.addEventListener('click', () => { state.pattern = p.id; syncUI(); scheduleRender(false); });
+      pBtns.appendChild(btn);
+    });
+
+    const prGrid = document.getElementById('presetGrid');
+    const countTitle = document.getElementById('presetCountTitle');
+    let presetFilter = 'all';
+
+    // 根据分类过滤显示的配色卡片
+    const applyPresetFilter = () => {
+      let visibleCount = 0;
+      prGrid.querySelectorAll('.preset-card').forEach(card => {
+        const show = presetFilter === 'all' || card.dataset.cat === presetFilter;
+        card.style.display = show ? '' : 'none';
+        if (show) visibleCount++;
+      });
+      countTitle.textContent = presetFilter === 'all'
+        ? `${PRESETS.length} 套设计师级影院配色`
+        : `${PRESET_CAT_LABELS[presetFilter] || ''} · ${visibleCount} / ${PRESETS.length} 套`;
+    };
+
+    // 在当前筛选可见的配色中循环切换上一套 / 下一套
+    const cyclePreset = (step) => {
+      const list = presetFilter === 'all' ? PRESETS : PRESETS.filter(p => p.cat === presetFilter);
+      if (!list.length) return;
+      const idx = list.findIndex(p => p.id === state.presetId);
+      const nextIdx = idx === -1 ? 0 : (idx + step + list.length) % list.length;
+      applyPreset(list[nextIdx]);
+    };
+
+    PRESETS.forEach(pr => {
+      const card = document.createElement('div');
+      card.className = 'preset-card';
+      card.dataset.preset = pr.id;
+      card.dataset.cat = pr.cat || 'dark';
+      const sw = [pr.bg.colors[0], pr.primary.colors[0], pr.accent.colors[0], pr.secondary.colors[0], pr.play.colors[1]];
+      card.innerHTML = `<div class="swatch-bar">${sw.map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="preset-meta"><span class="preset-name">${pr.name}</span><span class="preset-tag">${PRESET_CAT_LABELS[pr.cat] || '影院'}</span></div>`;
+      card.addEventListener('click', () => applyPreset(pr));
+      prGrid.appendChild(card);
+    });
+
+    document.querySelectorAll('#presetFilterSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#presetFilterSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        presetFilter = btn.dataset.val;
+        applyPresetFilter();
+      });
+    });
+    document.getElementById('btnPrevPreset').addEventListener('click', () => cyclePreset(-1));
+    document.getElementById('btnNextPreset').addEventListener('click', () => cyclePreset(1));
+    applyPresetFilter();
+
+    // 独立部位选择按钮
+    const partList = document.getElementById('partList');
+    PART_DEFS.forEach(d => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'part-chip';
+      chip.dataset.part = d.key;
+      chip.innerHTML = `<span class="part-dot"></span><span>${d.label}</span>`;
+      chip.addEventListener('click', () => {
+        state.activePart = d.key;
+        syncPartChips();
+        renderPartEditor();
+      });
+      partList.appendChild(chip);
+    });
+
+    // 右侧选项卡切换
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.toggle('active', pane.id === `tab-${btn.dataset.tab}`));
+      });
+    });
+
+    // 分段控件绑定
+    const bindSeg = (segId, key, redrawGallery = true) => {
+      document.querySelectorAll(`#${segId} button`).forEach(btn => {
+        btn.addEventListener('click', () => {
+          state[key] = btn.dataset.val;
+          syncUI();
+          scheduleRender(redrawGallery);
+        });
+      });
+    };
+    bindSeg('materialSeg', 'material', true);
+    bindSeg('sprocketDensitySeg', 'sprocketDensity', true);
+    bindSeg('sprocketStyleSeg', 'sprocketStyle', true);
+    bindSeg('playStyleSeg', 'playStyle', true);
+
+    // 滑块参数绑定
+    const bindRange = (id, key, labelId, suffix) => {
+      const el = document.getElementById(id);
+      const lb = document.getElementById(labelId);
+      el.addEventListener('input', () => {
+        state[key] = parseFloat(el.value);
+        lb.textContent = `${Math.round(state[key])}${suffix}`;
+        scheduleRender(false);
+      });
+    };
+    bindRange('rngScale', 'iconScale', 'valScale', '%');
+    bindRange('rngPlaySize', 'playSize', 'valPlaySize', '%');
+    bindRange('rngRotation', 'rotation', 'valRotation', '°');
+    bindRange('rngFinish', 'finish', 'valFinish', '%');
+
+    document.getElementById('btnTopRandom').addEventListener('click', randomPalette);
+    document.getElementById('btnRandomPalette').addEventListener('click', randomPalette);
+    const resetAll = () => {
+      state = createDefaultState(); syncUI(); renderPartEditor(); scheduleRender(true); toast('已恢复默认精工设置');
+    };
+    document.getElementById('btnTopReset').addEventListener('click', resetAll);
+    document.getElementById('btnResetDefaults').addEventListener('click', resetAll);
+    document.getElementById('btnTopExport').addEventListener('click', exportPng);
+    document.getElementById('btnExportPng').addEventListener('click', exportPng);
+
+    // 导出 8 图总览
+    document.getElementById('btnExportSheet').addEventListener('click', () => {
+      const sheet = document.createElement('canvas');
+      sheet.width = 2048; sheet.height = 1080;
+      const ctx = sheet.getContext('2d');
+      ctx.fillStyle = '#06080f';
+      ctx.fillRect(0, 0, 2048, 1080);
+
+      PATTERNS.forEach((p, idx) => {
+        const col = idx % 4, row = Math.floor(idx / 4);
+        const x = 32 + col * 504;
+        const y = 26 + row * 526;
+        renderIcon(sheetBufCtx, p.id);
+        ctx.drawImage(sheetBuf, x, y, 472, 472);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 24px "PingFang SC","Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${p.name} · ${p.sub}`, x + 236, y + 504);
+      });
+      downloadUrl(sheet.toDataURL('image/png'), '影聚图标-8款三棱镜幕总览-2048x1080.png');
+      toast('已导出 8 款对比总览 PNG');
+    });
+
+    // JSON 导出/导入
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      downloadUrl(url, `影聚图标配置-${state.pattern}.json`);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('已导出配置 JSON');
+    });
+    const fInput = document.getElementById('fileImportJson');
+    document.getElementById('btnImportJson').addEventListener('click', () => fInput.click());
+    fInput.addEventListener('change', () => {
+      const file = fInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result));
+          if (data.colors) state.colors = { ...state.colors, ...data.colors };
+          if (data.pattern && PATTERNS.some(p => p.id === data.pattern)) state.pattern = data.pattern;
+          ['material','sprocketDensity','sprocketStyle','playStyle','iconScale','playSize','rotation','finish'].forEach(k => {
+            if (data[k] !== undefined) state[k] = data[k];
+          });
+          state.presetId = 'custom';
+          syncUI(); renderPartEditor(); scheduleRender(true);
+          toast('配置 JSON 导入成功');
+        } catch (err) {
+          toast('JSON 格式错误，无法导入');
+        }
+      };
+      reader.readAsText(file);
+      fInput.value = '';
+    });
+
+    // 导出独立 HTML（安全避免 script 闭合）
+    document.getElementById('btnExportHtml').addEventListener('click', () => {
+      let src = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      const safeJson = JSON.stringify(state).replace(/</g, '\\u003c');
+      src = src.replace(/\/\*__STATE_START__\*\/[\s\S]*?\/\*__STATE_END__\*\//, `/*__STATE_START__*/${safeJson}/*__STATE_END__*/`);
+      const blob = new Blob([src], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      downloadUrl(url, `影聚图标工坊-${state.pattern}.html`);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('已导出独立 HTML 文件');
+    });
+  }
+
+  function syncPartChips() {
+    document.querySelectorAll('.part-chip').forEach(ch => {
+      const k = ch.dataset.part;
+      ch.classList.toggle('active', k === state.activePart);
+      ch.querySelector('.part-dot').style.background = state.colors[k].colors[0];
+    });
+  }
+
+  function syncUI() {
+    document.querySelectorAll('.pat-card').forEach(c => c.classList.toggle('active', c.dataset.pat === state.pattern));
+    document.querySelectorAll('#patternButtons button').forEach(b => b.classList.toggle('active', b.dataset.pat === state.pattern));
+    document.querySelectorAll('.preset-card').forEach(c => c.classList.toggle('active', c.dataset.preset === state.presetId));
+
+    const markSeg = (id, val) => document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('active', b.dataset.val === val));
+    markSeg('materialSeg', state.material);
+    markSeg('sprocketDensitySeg', state.sprocketDensity);
+    markSeg('sprocketStyleSeg', state.sprocketStyle);
+    markSeg('playStyleSeg', state.playStyle);
+
+    document.getElementById('rngScale').value = state.iconScale;
+    document.getElementById('valScale').textContent = `${Math.round(state.iconScale)}%`;
+    document.getElementById('rngPlaySize').value = state.playSize;
+    document.getElementById('valPlaySize').textContent = `${Math.round(state.playSize)}%`;
+    document.getElementById('rngRotation').value = state.rotation;
+    document.getElementById('valRotation').textContent = `${Math.round(state.rotation)}°`;
+    document.getElementById('rngFinish').value = state.finish;
+    document.getElementById('valFinish').textContent = `${Math.round(state.finish)}%`;
+    syncPartChips();
+  }
+
+  function renderPartEditor() {
+    const box = document.getElementById('partEditor');
+    const key = state.activePart;
+    const def = PART_DEFS.find(d => d.key === key);
+    const part = state.colors[key];
+    box.innerHTML = '';
+
+    const title = document.createElement('div');
+    title.className = 'group-title';
+    title.textContent = `当前部位：${def.label}`;
+    box.appendChild(title);
+
+    const modes = def.kind === 'bg'
+      ? [{ id: 'solid', name: '纯色' }, { id: 'linear', name: '线性渐变' }, { id: 'radial', name: '径向渐变' }]
+      : [{ id: 'solid', name: '纯色' }, { id: 'grad2', name: '2色渐变' }, { id: 'grad3', name: '3色渐变' }];
+    const seg = document.createElement('div');
+    seg.className = 'seg seg-3';
+    modes.forEach(m => {
+      const b = document.createElement('button');
+      b.textContent = m.name;
+      if (part.mode === m.id) b.classList.add('active');
+      b.addEventListener('click', () => {
+        part.mode = m.id; state.presetId = 'custom'; renderPartEditor(); syncPartChips(); scheduleRender(false);
+      });
+      seg.appendChild(b);
+    });
+    box.appendChild(seg);
+
+    if (def.kind === 'glow') {
+      const row = document.createElement('div');
+      row.className = 'slider-row';
+      row.innerHTML = `<div class="slider-label"><span>光晕强度</span><span>${Math.round((part.intensity ?? 0.42) * 100)}%</span></div><input type="range" min="0" max="1" step="0.02" value="${part.intensity ?? 0.42}">`;
+      const r = row.querySelector('input'), l = row.querySelectorAll('span')[1];
+      r.addEventListener('input', () => { part.intensity = parseFloat(r.value); l.textContent = `${Math.round(part.intensity * 100)}%`; scheduleRender(false); });
+      box.appendChild(row);
+    }
+
+    if (def.kind === 'rim') {
+      const row = document.createElement('div');
+      row.className = 'slider-row';
+      row.innerHTML = `<div class="slider-label"><span>高光强度</span><span>${Math.round((part.opacity ?? 0.72) * 100)}%</span></div><input type="range" min="0" max="1" step="0.02" value="${part.opacity ?? 0.72}">`;
+      const r = row.querySelector('input'), l = row.querySelectorAll('span')[1];
+      r.addEventListener('input', () => { part.opacity = parseFloat(r.value); l.textContent = `${Math.round(part.opacity * 100)}%`; scheduleRender(false); });
+      box.appendChild(row);
+    }
+
+    if (part.mode !== 'solid' && part.mode !== 'radial') {
+      const ang = document.createElement('div');
+      ang.className = 'slider-row';
+      ang.innerHTML = `<div class="slider-label"><span>渐变角度</span><span>${Math.round(part.angle || 0)}°</span></div><input type="range" min="0" max="360" step="1" value="${part.angle || 0}">`;
+      const ar = ang.querySelector('input'), al = ang.querySelectorAll('span')[1];
+      ar.addEventListener('input', () => { part.angle = parseFloat(ar.value); al.textContent = `${Math.round(part.angle)}°`; scheduleRender(false); });
+      box.appendChild(ang);
+    }
+
+    const count = part.mode === 'solid' ? 1 : (part.mode === 'grad2' ? 2 : 3);
+    const names = count === 1 ? ['颜色'] : (count === 2 ? ['起始色', '结束色'] : ['起始色', '中间色', '结束色']);
+    for (let i = 0; i < count; i++) {
+      const cVal = normalizeHex(part.colors[i], '#38bdf8');
+      part.colors[i] = cVal;
+      const row = document.createElement('div');
+      row.className = 'stop-row';
+      row.innerHTML = `<input type="color" value="${cVal}"><input type="text" value="${cVal}"><span class="stop-tag">${names[i]}</span>`;
+      const cp = row.querySelector('input[type="color"]');
+      const tx = row.querySelector('input[type="text"]');
+      cp.addEventListener('input', () => {
+        part.colors[i] = cp.value; tx.value = cp.value; state.presetId = 'custom'; syncPartChips(); scheduleRender(false);
+      });
+      tx.addEventListener('change', () => {
+        const n = normalizeHex(tx.value, part.colors[i]);
+        part.colors[i] = n; cp.value = n; tx.value = n; state.presetId = 'custom'; syncPartChips(); scheduleRender(false);
+      });
+      box.appendChild(row);
+    }
+  }
+
+  /* ==================== 12. 启动 ==================== */
+  buildUI();
+  syncUI();
+  renderPartEditor();
+  scheduleRender(true);
+})();
+</script>
+</body>
+</html>
