@@ -6,6 +6,7 @@ struct MediaDetailView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
   @Environment(\.openURL) private var openURL
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   #endif
@@ -97,6 +98,7 @@ struct MediaDetailView: View {
               .padding(.bottom, 40)
             #endif
           }
+          .transition(.opacity)
         } else if isLoading {
           VStack(spacing: 12) {
             ProgressView()
@@ -106,6 +108,7 @@ struct MediaDetailView: View {
           }
           .frame(maxWidth: .infinity, minHeight: 360)
           .padding(.top, topFallbackPadding)
+          .transition(.opacity)
         } else if let errorMessage {
           ContentUnavailableView(
             L10n.t("Unable to Load Details"),
@@ -113,6 +116,7 @@ struct MediaDetailView: View {
             description: Text(errorMessage)
           )
           .padding(.top, topFallbackPadding)
+          .transition(.opacity)
         }
       }
       .ignoresSafeArea(edges: .top)
@@ -1177,7 +1181,9 @@ struct MediaDetailView: View {
 
     do {
       let loaded = try await container.catalogProvider.fetchDetail(for: mediaID)
-      detail = loaded
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+        detail = loaded
+      }
       let entry = try? container.store.watchlistEntry(for: loaded.canonicalID)
       preferredSourceID = entry?.preferredSourceID
       isInWatchlist = entry?.isInWatchlist ?? false

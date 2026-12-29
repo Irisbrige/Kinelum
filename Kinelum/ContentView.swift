@@ -73,20 +73,45 @@ struct ContentView: View {
 }
 
 #if os(macOS)
+private struct MacRouteEntry: Identifiable, Equatable {
+  let id = UUID()
+  let route: CatalogRoute
+}
+
 /// 「静谧画廊」macOS 主窗口：左侧 64pt 纤细悬浮图标轨 + 95% 全出血无框画布 + 独立偏好设置窗
 private struct MacGalleryRootView: View {
   @Environment(AppContainer.self) private var container
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
   @Environment(\.openSettings) private var openSettings
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @State private var selection: SidebarSection = .home
-  @State private var path = NavigationPath()
+  @State private var routeStack: [MacRouteEntry] = []
 
   private let primaryRailSections: [SidebarSection] = [.home, .movies, .tvShows, .lists, .sources]
 
+  private var pushAnimation: Animation {
+    reduceMotion
+      ? .easeOut(duration: 0.14)
+      : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)
+  }
+
+  private var popAnimation: Animation {
+    reduceMotion
+      ? .easeOut(duration: 0.12)
+      : .timingCurve(0.25, 0.9, 0.35, 1.0, duration: 0.22)
+  }
+
+  private var routeTransition: AnyTransition {
+    if reduceMotion {
+      return .opacity
+    }
+    return .opacity.combined(with: .offset(x: 28))
+  }
+
   private var isHeroUnderTopEdge: Bool {
-    path.isEmpty && selection == .home
+    routeStack.isEmpty && selection == .home
   }
 
   var body: some View {
@@ -100,14 +125,7 @@ private struct MacGalleryRootView: View {
           .frame(width: 84)
 
         ZStack(alignment: .top) {
-          NavigationStack(path: $path) {
-            rootView(for: selection)
-              .navigationDestination(for: CatalogRoute.self) { route in
-                routeDestination(route)
-                  .navigationBarBackButtonHidden(true)
-              }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          stageStack
 
           floatingStageControls
         }
@@ -124,7 +142,7 @@ private struct MacGalleryRootView: View {
     .background(MacGalleryWindowConfigurator())
     .tint(theaterAccent)
     .onChange(of: selection) {
-      path = NavigationPath()
+      routeStack.removeAll()
     }
     .focusedSceneValue(
       \.theaterBrowseActions,
@@ -133,15 +151,15 @@ private struct MacGalleryRootView: View {
           if section == .settings {
             openSettings()
           } else {
-            selection = section
+            selectSection(section)
           }
         },
         focusSearch: {
-          path = NavigationPath()
+          popToRoot(animated: false)
           selection = .search
         },
         openAddSource: {
-          path = NavigationPath()
+          popToRoot(animated: false)
           selection = .sources
           Task { @MainActor in
             container.triggerAddSource()
@@ -154,6 +172,104 @@ private struct MacGalleryRootView: View {
     )
   }
 
+  // MARK: - Stage Navigation Stack (Quiet Gallery Transition)
+
+  private var stageStack: some View {
+    let isRootCovered = !routeStack.isEmpty
+
+    return ZStack {
+      rootView(for: selection)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+          coveredScrim
+            .opacity(isRootCovered ? 1 : 0)
+            .allowsHitTesting(false)
+        }
+        .offset(x: isRootCovered && !reduceMotion ? -18 : 0)
+        .allowsHitTesting(!isRootCovered)
+        .accessibilityHidden(isRootCovered)
+        .zIndex(0)
+
+      ForEach(Array(routeStack.enumerated()), id: \.element.id) { index, entry in
+        let isTop = index == routeStack.count - 1
+        let isCovered = !isTop
+
+        routeDestination(entry.route)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(TheaterCanvasBackground())
+          .overlay(alignment: .leading) {
+            // 仅在推入/返回滑移期间露出的柔和边缘层次，静止时位于裁剪边界之外
+            if !reduceMotion {
+              LinearGradient(
+                colors: [
+                  .clear,
+                  Color.black.opacity(colorScheme == .dark ? 0.24 : 0.065),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+              )
+              .frame(width: 20)
+              .offset(x: -20)
+              .allowsHitTesting(false)
+            }
+          }
+          .overlay {
+            coveredScrim
+              .opacity(isCovered ? 1 : 0)
+              .allowsHitTesting(false)
+          }
+          .offset(x: isCovered && !reduceMotion ? -18 : 0)
+          .allowsHitTesting(isTop)
+          .accessibilityHidden(isCovered)
+          .transition(routeTransition)
+          .zIndex(Double(index + 1))
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .clipped()
+  }
+
+  private var coveredScrim: some View {
+    Color.black.opacity(colorScheme == .dark ? 0.16 : 0.04)
+  }
+
+  private func pushRoute(_ route: CatalogRoute) {
+    guard routeStack.last?.route != route else { return }
+    if routeStack.isEmpty && selection == .search {
+      NSApp.keyWindow?.makeFirstResponder(nil)
+    }
+    withAnimation(pushAnimation) {
+      routeStack.append(MacRouteEntry(route: route))
+    }
+  }
+
+  private func popRoute() {
+    guard !routeStack.isEmpty else { return }
+    withAnimation(popAnimation) {
+      _ = routeStack.removeLast()
+    }
+  }
+
+  private func popToRoot(animated: Bool) {
+    guard !routeStack.isEmpty else { return }
+    if animated {
+      withAnimation(popAnimation) {
+        routeStack.removeAll()
+      }
+    } else {
+      routeStack.removeAll()
+    }
+  }
+
+  private func selectSection(_ section: SidebarSection) {
+    if selection == section {
+      popToRoot(animated: true)
+    } else {
+      routeStack.removeAll()
+      selection = section
+    }
+  }
+
   // MARK: - 64pt Slim Floating Rail
 
   private var floatingRail: some View {
@@ -164,11 +280,7 @@ private struct MacGalleryRootView: View {
           systemImage: selection == section ? section.activeSystemImage : section.systemImage,
           isSelected: selection == section
         ) {
-          if selection == section {
-            path = NavigationPath()
-          } else {
-            selection = section
-          }
+          selectSection(section)
         }
       }
 
@@ -183,11 +295,7 @@ private struct MacGalleryRootView: View {
         systemImage: "magnifyingglass",
         isSelected: selection == .search
       ) {
-        if selection == .search {
-          path = NavigationPath()
-        } else {
-          selection = .search
-        }
+        selectSection(.search)
       }
 
       MacGalleryRailButton(
@@ -230,11 +338,11 @@ private struct MacGalleryRootView: View {
   // MARK: - Floating Top Corner Controls
 
   private var floatingStageControls: some View {
-    let overBackdrop = isHeroUnderTopEdge || !path.isEmpty
+    let overBackdrop = isHeroUnderTopEdge || !routeStack.isEmpty
     return HStack(spacing: 10) {
-      if !path.isEmpty {
+      if !routeStack.isEmpty {
         Button {
-          path.removeLast()
+          popRoute()
         } label: {
           Image(systemName: "chevron.left")
             .font(.system(size: 13, weight: .semibold))
@@ -261,13 +369,14 @@ private struct MacGalleryRootView: View {
         .buttonStyle(.plain)
         .keyboardShortcut("[", modifiers: .command)
         .help(L10n.t("Back"))
+        .transition(.opacity)
       }
 
       Spacer()
 
       if selection != .search {
         Button {
-          path = NavigationPath()
+          popToRoot(animated: false)
           selection = .search
         } label: {
           Image(systemName: "magnifyingglass")
@@ -298,6 +407,7 @@ private struct MacGalleryRootView: View {
     }
     .padding(.horizontal, 24)
     .padding(.top, 14)
+    .animation(.easeOut(duration: 0.2), value: overBackdrop)
   }
 
   // MARK: - Routes
@@ -307,26 +417,26 @@ private struct MacGalleryRootView: View {
     switch section {
     case .home:
       HomeView(
-        onSelectMedia: { path.append(CatalogRoute.media($0)) },
-        onSelectCategory: { path.append(CatalogRoute.categoryList($0)) }
+        onSelectMedia: { pushRoute(.media($0)) },
+        onSelectCategory: { pushRoute(.categoryList($0)) }
       )
     case .movies:
-      DiscoverGridView(kind: .movie, onSelectMedia: { path.append(CatalogRoute.media($0)) })
+      DiscoverGridView(kind: .movie, onSelectMedia: { pushRoute(.media($0)) })
     case .tvShows:
-      DiscoverGridView(kind: .tv, onSelectMedia: { path.append(CatalogRoute.media($0)) })
+      DiscoverGridView(kind: .tv, onSelectMedia: { pushRoute(.media($0)) })
     case .search:
       GlobalSearchView(
-        onSelectMedia: { path.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.append(CatalogRoute.person($0)) },
+        onSelectMedia: { pushRoute(.media($0)) },
+        onSelectPerson: { pushRoute(.person($0)) },
         onBrowseSourceItem: { source, parentID, title in
-          path.append(CatalogRoute.sourceBrowse(source: source, parentID: parentID, title: title))
+          pushRoute(.sourceBrowse(source: source, parentID: parentID, title: title))
         }
       )
     case .lists:
-      WatchlistView(onSelectMedia: { path.append(CatalogRoute.media($0)) })
+      WatchlistView(onSelectMedia: { pushRoute(.media($0)) })
     case .sources:
       SourcesManagementView(onBrowseSource: { source in
-        path.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
+        pushRoute(.sourceBrowse(source: source, parentID: nil, title: source.displayName))
       })
     case .settings:
       SettingsWindowView()
@@ -339,24 +449,24 @@ private struct MacGalleryRootView: View {
     case let .media(mediaID):
       MediaDetailView(
         mediaID: mediaID,
-        onSelectMedia: { path.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.append(CatalogRoute.person($0)) },
-        onSelectCollection: { path.append(CatalogRoute.collection($0)) }
+        onSelectMedia: { pushRoute(.media($0)) },
+        onSelectPerson: { pushRoute(.person($0)) },
+        onSelectCollection: { pushRoute(.collection($0)) }
       )
     case let .person(personID):
       PersonDetailView(
         personID: personID,
-        onSelectMedia: { path.append(CatalogRoute.media($0)) }
+        onSelectMedia: { pushRoute(.media($0)) }
       )
     case let .collection(collectionID):
       CollectionDetailView(
         collectionID: collectionID,
-        onSelectMedia: { path.append(CatalogRoute.media($0)) }
+        onSelectMedia: { pushRoute(.media($0)) }
       )
     case let .categoryList(category):
       HomeCategoryListView(
         category: category,
-        onSelectMedia: { path.append(CatalogRoute.media($0)) }
+        onSelectMedia: { pushRoute(.media($0)) }
       )
     case let .sourceBrowse(source, parentID, title, parentKind):
       SourceBrowseView(
@@ -364,10 +474,10 @@ private struct MacGalleryRootView: View {
         parentID: parentID,
         parentKind: parentKind,
         navigationTitleText: title,
-        onSelectMedia: { path.append(CatalogRoute.media($0)) },
+        onSelectMedia: { pushRoute(.media($0)) },
         onOpenContainer: { item in
-          path.append(
-            CatalogRoute.sourceBrowse(
+          pushRoute(
+            .sourceBrowse(
               source: source,
               parentID: item.remoteItemID,
               title: item.title,
