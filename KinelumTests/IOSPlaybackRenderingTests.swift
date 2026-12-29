@@ -390,5 +390,237 @@ struct IOSPlaybackRenderingTests {
     coordinator.detach()
     #expect(driver.teardownCount == 1)
   }
+
+  @Test func horizontalSeekGestureGeometryCoversOrientationEdgesAndDurations() {
+    let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let portraitSafe = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+    let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let landscapeSafe = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+
+    // 正常横向滑动应通过；垂直滑动、斜向 45°、边缘保护区应拦截
+    #expect(IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 200, y: 400),
+      velocity: CGPoint(x: 360, y: 20),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 420, y: 200),
+      velocity: CGPoint(x: -320, y: 40),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 200, y: 400),
+      velocity: CGPoint(x: 120, y: 360),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 200, y: 400),
+      velocity: CGPoint(x: 200, y: 195),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    // 左右边缘保护区
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 10, y: 400),
+      velocity: CGPoint(x: 400, y: 0),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 834, y: 200),
+      velocity: CGPoint(x: -400, y: 0),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+    // 顶部与底部保护区
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 200, y: 30),
+      velocity: CGPoint(x: 300, y: 0),
+      bounds: portrait,
+      safeAreaInsets: portraitSafe
+    ))
+    #expect(!IOSPlayerGestureGeometry.shouldBeginHorizontalPan(
+      startPoint: CGPoint(x: 400, y: 375),
+      velocity: CGPoint(x: 300, y: 0),
+      bounds: landscape,
+      safeAreaInsets: landscapeSafe
+    ))
+
+    // 长片跨方向保持 0.25 s/pt 一致阻尼感
+    #expect(abs(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 100,
+      translationX: 120,
+      containerWidth: portrait.width,
+      duration: 3600
+    ) - 130) < 0.001)
+    #expect(abs(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 100,
+      translationX: 120,
+      containerWidth: landscape.width,
+      duration: 3600
+    ) - 130) < 0.001)
+    #expect(abs(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 100,
+      translationX: -200,
+      containerWidth: landscape.width,
+      duration: 3600
+    ) - 50) < 0.001)
+
+    // 短片满宽跨度封顶为总时长，并夹紧到 0...duration
+    #expect(abs(IOSPlayerGestureGeometry.seekSpan(forDuration: 60, containerWidth: landscape.width) - 60) < 0.001)
+    #expect(abs(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 10,
+      translationX: landscape.width * 0.5,
+      containerWidth: landscape.width,
+      duration: 60
+    ) - 40) < 0.001)
+    #expect(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 10,
+      translationX: -500,
+      containerWidth: portrait.width,
+      duration: 60
+    ) == 0)
+    #expect(IOSPlayerGestureGeometry.adjustedSeekTime(
+      startingAt: 50,
+      translationX: 500,
+      containerWidth: portrait.width,
+      duration: 60
+    ) == 60)
+
+    // delta 文案格式
+    #expect(TheaterPlayerOverlays.formatSeekDelta(0) == "00:00")
+    #expect(TheaterPlayerOverlays.formatSeekDelta(25.4) == "+00:25")
+    #expect(TheaterPlayerOverlays.formatSeekDelta(-75.2) == "-01:15")
+    #expect(TheaterPlayerOverlays.formatSeekDelta(3661) == "+1:01:01")
+  }
+
+  @Test func horizontalSeekGestureCoordinatorPreviewsCommitsCancelsAndHandlesRotation() {
+    final class MockDriver: IOSSystemControlDriver {
+      var onExternalVolumeChange: ((Double) -> Void)?
+      func prepare(in hostView: UIView) {}
+      func currentBrightness(in view: UIView) -> Double { 0.5 }
+      func setBrightness(_ value: Double, in view: UIView) {}
+      func currentVolume() -> Double { 0.5 }
+      func beginVolumeGesture(in hostView: UIView) {}
+      func setVolume(_ value: Double) {}
+      func endVolumeGesture() {}
+      func teardown() {}
+    }
+
+    let driver = MockDriver()
+    let coordinator = IOSPlayerVerticalGestureCoordinator(driver: driver)
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    coordinator.attach(to: view)
+
+    var playbackTime: TimeInterval = 120
+    var duration: TimeInterval = 0
+    var latestSeekHUD: IOSSeekGestureHUDState?
+    var latestVerticalHUD: IOSVerticalGestureHUDState?
+    var committedTargets: [TimeInterval] = []
+
+    coordinator.currentTimeProvider = { playbackTime }
+    coordinator.currentDurationProvider = { duration }
+    coordinator.onSeekHUDUpdate = { latestSeekHUD = $0 }
+    coordinator.onHUDUpdate = { latestVerticalHUD = $0 }
+    coordinator.onSeekCommit = { committedTargets.append($0) }
+
+    // 1. duration == 0 时横向手势不应启动或更新 HUD
+    coordinator.processPan(
+      state: .began,
+      location: CGPoint(x: 180, y: 400),
+      translation: CGPoint(x: 20, y: 0),
+      in: view,
+      mode: .horizontal
+    )
+    #expect(latestSeekHUD == nil)
+
+    // 2. 竖屏向右拖动 80pt（+20s -> 140s）
+    duration = 1800
+    coordinator.processPan(
+      state: .began,
+      location: CGPoint(x: 180, y: 400),
+      translation: .zero,
+      in: view,
+      mode: .horizontal
+    )
+    #expect(latestSeekHUD == IOSSeekGestureHUDState(targetTime: 120, startTime: 120, duration: 1800))
+
+    coordinator.processPan(
+      state: .changed,
+      location: CGPoint(x: 260, y: 400),
+      translation: CGPoint(x: 80, y: 0),
+      in: view
+    )
+    #expect(abs((latestSeekHUD?.targetTime ?? 0) - 140) < 0.001)
+    #expect(abs((latestSeekHUD?.deltaSeconds ?? 0) - 20) < 0.001)
+    #expect(committedTargets.isEmpty)
+
+    // 3. 拖动中触发外部物理音量回调不应覆盖当前横向进度 HUD
+    driver.onExternalVolumeChange?(0.8)
+    #expect(latestVerticalHUD == nil)
+    #expect(abs((latestSeekHUD?.targetTime ?? 0) - 140) < 0.001)
+
+    // 4. 拖动中途翻转至横屏（844x390）：锚点平滑重设为 140s，不跳变
+    var didResetTranslation = false
+    view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    coordinator.processPan(
+      state: .changed,
+      location: CGPoint(x: 420, y: 200),
+      translation: CGPoint(x: 80, y: 0),
+      in: view,
+      resetTranslation: { didResetTranslation = true }
+    )
+    #expect(didResetTranslation)
+    #expect(abs((latestSeekHUD?.targetTime ?? 0) - 140) < 0.001)
+    #expect(abs((latestSeekHUD?.deltaSeconds ?? 0) - 20) < 0.001)
+
+    // 横屏继续向左拖 40pt（-10s -> 130s，相对起点仍是 +10s），松手后一次性提交 seek
+    coordinator.processPan(
+      state: .changed,
+      location: CGPoint(x: 380, y: 200),
+      translation: CGPoint(x: -40, y: 0),
+      in: view
+    )
+    #expect(abs((latestSeekHUD?.targetTime ?? 0) - 130) < 0.001)
+    #expect(abs((latestSeekHUD?.deltaSeconds ?? 0) - 10) < 0.001)
+    coordinator.processPan(
+      state: .ended,
+      location: CGPoint(x: 380, y: 200),
+      translation: CGPoint(x: -40, y: 0),
+      in: view
+    )
+    #expect(committedTargets.count == 1)
+    #expect(abs(committedTargets[0] - 130) < 0.001)
+
+    // 5. cancelled 手势不得提交 seek，并立即收起 HUD
+    playbackTime = 300
+    coordinator.processPan(
+      state: .began,
+      location: CGPoint(x: 420, y: 200),
+      translation: .zero,
+      in: view,
+      mode: .horizontal
+    )
+    coordinator.processPan(
+      state: .changed,
+      location: CGPoint(x: 540, y: 200),
+      translation: CGPoint(x: 120, y: 0),
+      in: view
+    )
+    #expect(latestSeekHUD != nil)
+    coordinator.processPan(
+      state: .cancelled,
+      location: CGPoint(x: 540, y: 200),
+      translation: CGPoint(x: 120, y: 0),
+      in: view
+    )
+    #expect(latestSeekHUD == nil)
+    #expect(committedTargets.count == 1)
+
+    coordinator.detach()
+  }
 }
 #endif

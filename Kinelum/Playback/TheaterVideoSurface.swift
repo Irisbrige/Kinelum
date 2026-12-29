@@ -70,6 +70,7 @@ struct TheaterVideoSurface: UIViewRepresentable {
   let session: TheaterPlaybackSession
   var isVerticalGestureEnabled: Bool = true
   var onVerticalGestureHUDChange: ((IOSVerticalGestureHUDState?) -> Void)?
+  var onSeekGestureHUDChange: ((IOSSeekGestureHUDState?) -> Void)?
 
   func makeCoordinator() -> IOSPlayerVerticalGestureCoordinator {
     IOSPlayerVerticalGestureCoordinator()
@@ -100,6 +101,17 @@ struct TheaterVideoSurface: UIViewRepresentable {
     }
     coordinator.isEnabled = isVerticalGestureEnabled
     coordinator.onHUDUpdate = onVerticalGestureHUDChange
+    coordinator.onSeekHUDUpdate = onSeekGestureHUDChange
+    coordinator.currentTimeProvider = { [weak session] in
+      session?.currentTime ?? 0
+    }
+    coordinator.currentDurationProvider = { [weak session] in
+      session?.duration ?? 0
+    }
+    coordinator.onSeekCommit = { [weak session] targetTime in
+      guard let session else { return }
+      Task { await session.seek(to: targetTime, precise: true) }
+    }
     coordinator.onVolumeRaised = { [weak session] in
       guard let session, session.isMuted else { return }
       session.toggleMute()

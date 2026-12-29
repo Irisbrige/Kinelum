@@ -12,6 +12,7 @@ struct TheaterPlayerView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @State private var verticalGestureHUD: IOSVerticalGestureHUDState?
+  @State private var seekGestureHUD: IOSSeekGestureHUDState?
   #endif
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
@@ -119,6 +120,11 @@ struct TheaterPlayerView: View {
         onVerticalGestureHUDChange: { hud in
           withAnimation(.easeOut(duration: 0.14)) {
             verticalGestureHUD = hud
+          }
+        },
+        onSeekGestureHUDChange: { hud in
+          withAnimation(.easeOut(duration: 0.12)) {
+            seekGestureHUD = hud
           }
         }
       )
@@ -288,6 +294,13 @@ struct TheaterPlayerView: View {
       if let hud = verticalGestureHUD {
         TheaterPlayerOverlays.iosVerticalGestureHUDOverlay(
           hud,
+          isLandscapePhone: isLandscapePhone,
+          isNarrowPortrait: isNarrowPortrait
+        )
+        .transition(.scale(scale: 0.94).combined(with: .opacity))
+      } else if let seekHUD = seekGestureHUD {
+        TheaterPlayerOverlays.iosSeekGestureHUDOverlay(
+          seekHUD,
           isLandscapePhone: isLandscapePhone,
           isNarrowPortrait: isNarrowPortrait
         )
@@ -462,7 +475,8 @@ struct TheaterPlayerView: View {
       onDismiss: {
         session.close()
         dismiss()
-      }
+      },
+      externalScrubTime: seekGestureHUD?.targetTime
     )
     #endif
   }

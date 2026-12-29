@@ -471,5 +471,80 @@ enum TheaterPlayerOverlays {
     }
     .allowsHitTesting(false)
   }
+
+  nonisolated static func formatSeekDelta(_ delta: TimeInterval) -> String {
+    guard delta.isFinite else { return "00:00" }
+    let rounded = Int(delta.rounded())
+    if rounded == 0 { return "00:00" }
+    let sign = rounded > 0 ? "+" : "-"
+    return "\(sign)\(MediaMetadata.formatTime(TimeInterval(abs(rounded))))"
+  }
+
+  static func iosSeekGestureHUDOverlay(
+    _ hud: IOSSeekGestureHUDState,
+    isLandscapePhone: Bool,
+    isNarrowPortrait: Bool
+  ) -> some View {
+    let roundedDelta = Int(hud.deltaSeconds.rounded())
+    let iconName: String = if roundedDelta > 0 {
+      "forward.fill"
+    } else if roundedDelta < 0 {
+      "backward.fill"
+    } else {
+      "arrow.left.and.right"
+    }
+    let deltaColor: Color = roundedDelta == 0 ? .white.opacity(0.75) : TheaterTheme.accentBlue
+    let topOffset: CGFloat = isLandscapePhone ? 54 : (isNarrowPortrait ? 96 : 72)
+
+    return VStack {
+      VStack(spacing: 8) {
+        HStack(spacing: 8) {
+          Image(systemName: iconName)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 18)
+
+          Text("\(MediaMetadata.formatTime(hud.targetTime)) / \(MediaMetadata.formatTime(hud.duration))")
+            .font(.system(size: 13, weight: .semibold, design: TheaterTheme.fontDesign).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.96))
+
+          Text(formatSeekDelta(hud.deltaSeconds))
+            .font(.system(size: 11.5, weight: .bold, design: TheaterTheme.fontDesign).monospacedDigit())
+            .foregroundStyle(deltaColor)
+        }
+
+        GeometryReader { geo in
+          let trackWidth = max(geo.size.width, 1)
+          ZStack(alignment: .leading) {
+            Capsule()
+              .fill(Color.white.opacity(0.22))
+              .frame(height: 4)
+            Capsule()
+              .fill(Color.white)
+              .frame(width: trackWidth * hud.progress, height: 4)
+            Capsule()
+              .fill(Color.white.opacity(0.55))
+              .frame(width: 2, height: 8)
+              .offset(x: min(max(trackWidth * hud.startProgress - 1, 0), max(trackWidth - 2, 0)))
+          }
+          .frame(maxHeight: .infinity)
+        }
+        .frame(height: 10)
+      }
+      .frame(width: isNarrowPortrait ? 204 : 228)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 10)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
+      )
+      .shadow(color: .black.opacity(0.45), radius: 14, y: 5)
+      .padding(.top, topOffset)
+
+      Spacer()
+    }
+    .allowsHitTesting(false)
+  }
   #endif
 }

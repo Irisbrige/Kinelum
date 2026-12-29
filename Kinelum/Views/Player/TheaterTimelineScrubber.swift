@@ -8,6 +8,7 @@ struct TheaterTimelineScrubber: View {
   let session: TheaterPlaybackSession
   @Binding var isScrubbing: Bool
   @Binding var scrubTime: TimeInterval
+  var externalScrubTime: TimeInterval? = nil
 
   @State private var isTimelineHovering = false
   @State private var timelineHoverFraction: Double?
@@ -15,7 +16,8 @@ struct TheaterTimelineScrubber: View {
   @State private var previewTask: Task<Void, Never>?
 
   private var displayedTime: TimeInterval {
-    isScrubbing ? scrubTime : session.currentTime
+    if isScrubbing { return scrubTime }
+    return externalScrubTime ?? session.currentTime
   }
 
   private var progressFraction: Double {

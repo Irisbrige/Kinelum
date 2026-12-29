@@ -21,6 +21,7 @@ struct TheaterPlayerChromeView: View {
   let skipIntervalSeconds: Double
   let onImportSubtitle: () -> Void
   let onDismiss: () -> Void
+  var externalScrubTime: TimeInterval? = nil
   #if os(macOS)
   let isMacFullScreen: Bool
   @Binding var isDraggingVolume: Bool
@@ -89,7 +90,8 @@ struct TheaterPlayerChromeView: View {
       TheaterTimelineScrubber(
         session: session,
         isScrubbing: $isScrubbing,
-        scrubTime: $scrubTime
+        scrubTime: $scrubTime,
+        externalScrubTime: externalScrubTime
       )
     }
     .padding(.horizontal, chromeHorizontalPadding)
