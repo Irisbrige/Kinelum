@@ -43,6 +43,15 @@ struct KinelumApp: App {
       setenv("MVK_CONFIG_USE_MTLHEAP", "0", 0)
     }
 
+    // iOS 语言由系统设置（App 专属语言）统一管理，迁移旧版应用内选择，保留已有 AppleLanguages 不变
+    #if os(iOS)
+    if let stored = UserDefaults.standard.string(forKey: TheaterSettingsKey.appLanguage),
+       stored != AppLanguage.system.rawValue
+    {
+      UserDefaults.standard.set(AppLanguage.system.rawValue, forKey: TheaterSettingsKey.appLanguage)
+    }
+    #endif
+
     let modelContainer: ModelContainer
     do {
       modelContainer = try PersistenceStore.makeContainer()
@@ -66,9 +75,11 @@ struct KinelumApp: App {
       .onChange(of: appearanceModeRaw) { _, newValue in
         TheaterAppearanceController.apply(AppearanceMode(rawValue: newValue) ?? .auto)
       }
+      #if os(macOS)
       .onChange(of: appLanguageRaw) { _, newValue in
         L10n.syncSystemLanguagePreference(for: AppLanguage(rawValue: newValue) ?? .system)
       }
+      #endif
   }
 
   var body: some Scene {

@@ -1,5 +1,8 @@
 import KineModel
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
   case appearance
@@ -45,6 +48,9 @@ struct SettingsWindowView: View {
   @Environment(AppContainer.self) private var container
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.theaterAccent) private var theaterAccent
+  #if os(iOS)
+  @Environment(\.openURL) private var openURL
+  #endif
   @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
   @AppStorage(TheaterSettingsKey.accentPreset) private var accentPresetRaw = TheaterSettingsDefaults.accentPreset
@@ -71,9 +77,11 @@ struct SettingsWindowView: View {
     AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
   }
 
+  #if os(macOS)
   private var selectedLanguage: AppLanguage {
     AppLanguage(rawValue: appLanguageRaw) ?? .system
   }
+  #endif
 
   private var selectedAccentPreset: ThemeAccentPreset {
     ThemeAccentPreset(rawValue: accentPresetRaw) ?? .ocean
@@ -878,28 +886,43 @@ struct SettingsWindowView: View {
           .buttonStyle(.plain)
 
           ForEach(SettingsCategory.allCases) { category in
-            NavigationLink {
-              ZStack {
-                TheaterCanvasBackground()
-                ScrollView {
-                  VStack(alignment: .leading, spacing: 20) {
-                    iosDetailContent(for: category)
-                  }
-                  .padding(16)
-                }
+            if category == .language {
+              Button {
+                openIOSSystemSettings()
+              } label: {
+                iosCategoryRow(
+                  title: category.title,
+                  subtitle: summaryValue(for: category),
+                  systemImage: category.systemImage,
+                  iconTint: category.iconTint,
+                  trailingImage: "arrow.up.forward"
+                )
               }
-              .navigationTitle(category.title)
-              .navigationBarTitleDisplayMode(.inline)
-              .hidesBottomBarWhenPushed()
-            } label: {
-              iosCategoryRow(
-                title: category.title,
-                subtitle: summaryValue(for: category),
-                systemImage: category.systemImage,
-                iconTint: category.iconTint
-              )
+              .buttonStyle(.plain)
+            } else {
+              NavigationLink {
+                ZStack {
+                  TheaterCanvasBackground()
+                  ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                      iosDetailContent(for: category)
+                    }
+                    .padding(16)
+                  }
+                }
+                .navigationTitle(category.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .hidesBottomBarWhenPushed()
+              } label: {
+                iosCategoryRow(
+                  title: category.title,
+                  subtitle: summaryValue(for: category),
+                  systemImage: category.systemImage,
+                  iconTint: category.iconTint
+                )
+              }
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
           }
         }
         .padding(16)
@@ -931,11 +954,17 @@ struct SettingsWindowView: View {
     enabledSourcesCount = sources.filter(\.isEnabled).count
   }
 
+  private func openIOSSystemSettings() {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+    openURL(url)
+  }
+
   private func iosCategoryRow(
     title: String,
     subtitle: String,
     systemImage: String,
-    iconTint: Color
+    iconTint: Color,
+    trailingImage: String = "chevron.right"
   ) -> some View {
     HStack(spacing: 14) {
       ZStack {
@@ -958,7 +987,7 @@ struct SettingsWindowView: View {
 
       Spacer()
 
-      Image(systemName: "chevron.right")
+      Image(systemName: trailingImage)
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(TheaterTheme.textTertiary)
     }
@@ -973,7 +1002,7 @@ struct SettingsWindowView: View {
     case .appearance:
       iosAppearanceSection
     case .language:
-      iosLanguageSection
+      EmptyView()
     case .playback:
       iosPlaybackSection
     case .networkCache:
@@ -1048,39 +1077,6 @@ struct SettingsWindowView: View {
             ColorPicker("", selection: customColorBinding, supportsOpacity: false)
               .labelsHidden()
           }
-        }
-      }
-    }
-  }
-
-  private var iosLanguageSection: some View {
-    iosSettingsCard(
-      title: L10n.t("App Language"),
-      subtitle: L10n.t("Changes take effect immediately across the interface and movie catalog.")
-    ) {
-      VStack(spacing: 8) {
-        ForEach([AppLanguage.system] + AppLanguage.concreteLanguages) { lang in
-          let isSelected = selectedLanguage == lang
-          Button {
-            appLanguageRaw = lang.rawValue
-            L10n.syncSystemLanguagePreference(for: lang)
-          } label: {
-            HStack {
-              Text(lang.displayName)
-                .foregroundStyle(TheaterTheme.textPrimary)
-              Spacer()
-              if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                  .foregroundStyle(theaterAccent)
-              }
-            }
-            .padding(10)
-            .background(
-              RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? theaterAccent.opacity(0.12) : TheaterTheme.surfacePlaceholder)
-            )
-          }
-          .buttonStyle(.plain)
         }
       }
     }
@@ -1462,7 +1458,7 @@ struct SettingsWindowView: View {
     case .appearance:
       "\(appearanceMode.displayName) · \(selectedAccentPreset.displayName)"
     case .language:
-      selectedLanguage.displayName
+      L10n.currentLanguage.displayName
     case .playback:
       skipStepLabel(for: skipIntervalSeconds)
     case .networkCache:
