@@ -1,4 +1,5 @@
 import Foundation
+import Kingfisher
 import Observation
 import SwiftData
 
@@ -17,7 +18,8 @@ final class AppContainer {
   let relayClient: RelayCatalogClient
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
-  let sourceImageLoader: SourceImageLoader
+  let relayImageCache: ImageCache
+  let sourceImageCache: ImageCache
   let homeSnapshotStore: HomeSnapshotStore
 
   /// 观看进度、继续观看与片单数据版本号（供 macOS 多窗口与跨页实时刷新监听）
@@ -77,7 +79,16 @@ final class AppContainer {
     self.relayClient = client
     self.catalogProvider = catalogProvider ?? RelayCatalogProvider(client: client)
     self.imageLoader = PosterImageLoader(client: client)
-    self.sourceImageLoader = SourceImageLoader()
+    let relayCache = ImageCache(name: "Kinelum.Relay")
+    relayCache.memoryStorage.config.countLimit = 300
+    relayCache.diskStorage.config.sizeLimit = 2 * 1024 * 1024 * 1024
+    relayCache.diskStorage.config.expiration = .days(30)
+    self.relayImageCache = relayCache
+
+    let sourceCache = ImageCache(name: "Kinelum.Source")
+    sourceCache.memoryStorage.config.countLimit = 200
+    self.sourceImageCache = sourceCache
+
     self.homeSnapshotStore = homeSnapshotStore ?? HomeSnapshotStore()
     reloadPlayableIndexCache()
     Task { [weak self] in
@@ -92,12 +103,15 @@ final class AppContainer {
   func totalDiskCacheBytes() async -> Int64 {
     async let imgBytes = imageLoader.diskCacheSizeBytes()
     async let jsonBytes = relayClient.diskCacheSizeBytes()
+    let kfBytes = Int64((try? await relayImageCache.diskStorageSize) ?? 0)
     let homeBytes = homeSnapshotStore.diskCacheSizeBytes()
-    return await (imgBytes + jsonBytes) + homeBytes
+    return await (imgBytes + jsonBytes) + kfBytes + homeBytes
   }
 
   func clearAllDiskCaches() async {
     await imageLoader.clearDiskCache()
+    await relayImageCache.clearCache()
+    sourceImageCache.clearMemoryCache()
     await relayClient.clearDiskCache()
     homeSnapshotStore.clear()
   }

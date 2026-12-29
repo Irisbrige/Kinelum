@@ -24,6 +24,12 @@
     {
       "kind": "local",
       "path": "../KineCore",
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/onevcat/Kingfisher",
+      "version": {
+        "up-to-next-major-version": "8.17.2",
+      },
     },
   ],
   "files": [
@@ -67,6 +73,10 @@
         }, {
           "package": "KineCore",
           "product-name": "KineModel",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "Kingfisher",
+          "product-name": "Kingfisher",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

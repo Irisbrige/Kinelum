@@ -69,6 +69,15 @@ actor PosterImageLoader {
     return result
   }
 
+  /// 仅执行带签名（含 401 时钟偏移重试）的图片下载，供 Kingfisher `ImageDataProvider` 使用，不重复写入本机磁盘缓存
+  func fetchSignedImageData(path: String, size: CatalogImageSize) async throws -> Data {
+    let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
+    guard !cleanPath.isEmpty else {
+      throw URLError(.badURL)
+    }
+    return try await downloadSignedImageData(cleanPath: cleanPath, size: size, allowClockRetry: true)
+  }
+
   func diskCacheSizeBytes() -> Int64 {
     let fm = FileManager.default
     guard let urls = try? fm.contentsOfDirectory(
@@ -154,13 +163,18 @@ actor PosterImageLoader {
     size: CatalogImageSize,
     allowClockRetry: Bool
   ) async -> Data? {
-    guard let request = try? await client.signedImageRequest(path: cleanPath, size: size) else {
-      return nil
-    }
-    guard let (data, response) = try? await session.data(for: request),
-          let http = response as? HTTPURLResponse
-    else {
-      return nil
+    try? await downloadSignedImageData(cleanPath: cleanPath, size: size, allowClockRetry: allowClockRetry)
+  }
+
+  private func downloadSignedImageData(
+    cleanPath: String,
+    size: CatalogImageSize,
+    allowClockRetry: Bool
+  ) async throws -> Data {
+    let request = try await client.signedImageRequest(path: cleanPath, size: size)
+    let (data, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse else {
+      throw URLError(.badServerResponse)
     }
 
     if (200..<300).contains(http.statusCode), !data.isEmpty {
@@ -171,9 +185,9 @@ actor PosterImageLoader {
        let serverTime = http.value(forHTTPHeaderField: "X-Kinelum-Server-Time").flatMap(TimeInterval.init)
     {
       await client.updateClockOffset(serverTime: serverTime)
-      return await downloadSignedImage(cleanPath: cleanPath, size: size, allowClockRetry: false)
+      return try await downloadSignedImageData(cleanPath: cleanPath, size: size, allowClockRetry: false)
     }
-    return nil
+    throw URLError(.badServerResponse)
   }
 
   private func diskFileURL(for key: String) -> URL {
