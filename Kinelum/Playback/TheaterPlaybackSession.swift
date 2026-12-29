@@ -99,6 +99,7 @@ final class TheaterPlaybackSession {
   var isSwitchingSource: Bool = false
   var osdMessage: TheaterOSDMessage?
   var errorMessage: String?
+  var shouldDismissAfterPlaybackEnd: Bool = false
   #if os(iOS)
   var pendingScreenshotShareItem: ScreenshotShareItem?
   #endif
@@ -237,6 +238,7 @@ final class TheaterPlaybackSession {
   private var upNextTask: Task<Void, Never>?
   private var osdHideTask: Task<Void, Never>?
   private var isClosed = false
+  private var didReportStoppedForCurrentPlayback = false
 
   init(
     launchRequest: PlaybackLaunchRequest,
@@ -306,12 +308,14 @@ final class TheaterPlaybackSession {
 
   /// 播放内切换剧集单集（优先沿用当前正在播放的 Emby 服务器，支持跨季）
   func switchEpisode(to episode: EpisodeDetail) async {
-    cancelUpNext()
-    isUpNextDismissed = false
+    clearUpNextOverlay(markDismissed: false)
     isSwitchingSource = true
     defer { isSwitchingSource = false }
 
-    await reportRemoteProgress(event: .stopped, isPaused: true)
+    if !didReportStoppedForCurrentPlayback {
+      didReportStoppedForCurrentPlayback = true
+      await reportRemoteProgress(event: .stopped, isPaused: true)
+    }
     persistProgress(force: true)
 
     let preferredID = activeStream.sourceID
@@ -383,12 +387,19 @@ final class TheaterPlaybackSession {
     showOSD(systemImage: "forward.end.fill", text: L10n.t("Skipped Intro"))
   }
 
-  func cancelUpNext() {
+  private func clearUpNextOverlay(markDismissed: Bool) {
     upNextTask?.cancel()
     upNextTask = nil
     upNextEpisode = nil
     upNextCountdownSeconds = nil
-    isUpNextDismissed = true
+    isUpNextDismissed = markDismissed
+  }
+
+  func cancelUpNext() {
+    clearUpNextOverlay(markDismissed: true)
+    if state == .ended, !isSwitchingSource, !isClosed {
+      shouldDismissAfterPlaybackEnd = true
+    }
   }
 
   /// 播放内无缝切换至另一个可用 Emby 播放源（保持当前播放时间点续播）
@@ -399,13 +410,17 @@ final class TheaterPlaybackSession {
     isSwitchingSource = true
     defer { isSwitchingSource = false }
 
-    await reportRemoteProgress(event: .stopped, isPaused: true)
+    if !didReportStoppedForCurrentPlayback {
+      didReportStoppedForCurrentPlayback = true
+      await reportRemoteProgress(event: .stopped, isPaused: true)
+    }
     activeStream = newStream
     await loadStream(newStream, startTime: resumePosition, autoPlay: wasPlaying)
     showOSD(systemImage: "server.rack", text: newStream.sourceName)
   }
 
   func play() {
+    didReportStoppedForCurrentPlayback = false
     engine.play()
     Task { await reportRemoteProgress(event: .progress, isPaused: false) }
     container.nowPlayingBridge.update(for: self, force: true)
@@ -1081,29 +1096,29 @@ final class TheaterPlaybackSession {
     container.sleepAssertionManager.removeSession(id)
     container.nowPlayingBridge.clear(for: id)
     persistProgress(force: true)
-    let config = activeSourceConfig
-    let secret = activeSourceSecret
-    let ticket = activeTicket
-    let finalTime = currentTime
-    let finalDuration = duration
-    let registry = container.sourceRegistry
+    reportStoppedForCurrentPlaybackDetached()
     engine.stopAndUnload()
+  }
 
-    if let config, let secret, let ticket,
-       let provider = registry.provider(for: config.kind)
-    {
-      let report = PlaybackProgressReport(
-        remoteItemID: ticket.stream.remoteItemID,
-        mediaSourceID: ticket.stream.mediaSourceID,
-        playSessionID: ticket.playSessionID,
-        positionSeconds: finalTime,
-        durationSeconds: finalDuration,
-        isPaused: true,
-        event: .stopped
-      )
-      Task.detached {
-        await provider.reportPlaybackProgress(report, config: config, secret: secret)
-      }
+  private func reportStoppedForCurrentPlaybackDetached() {
+    guard !didReportStoppedForCurrentPlayback else { return }
+    guard let config = activeSourceConfig,
+          let secret = activeSourceSecret,
+          let ticket = activeTicket,
+          let provider = container.sourceRegistry.provider(for: config.kind)
+    else { return }
+    didReportStoppedForCurrentPlayback = true
+    let report = PlaybackProgressReport(
+      remoteItemID: ticket.stream.remoteItemID,
+      mediaSourceID: ticket.stream.mediaSourceID,
+      playSessionID: ticket.playSessionID,
+      positionSeconds: currentTime,
+      durationSeconds: duration,
+      isPaused: true,
+      event: .stopped
+    )
+    Task.detached {
+      await provider.reportPlaybackProgress(report, config: config, secret: secret)
     }
   }
 
@@ -1169,6 +1184,8 @@ final class TheaterPlaybackSession {
     autoPlay: Bool = true
   ) async {
     errorMessage = nil
+    shouldDismissAfterPlaybackEnd = false
+    didReportStoppedForCurrentPlayback = false
     state = .loading
     networkDownloadBytesPerSecond = 0
     subtitleOffsetSeconds = 0
@@ -1459,10 +1476,23 @@ final class TheaterPlaybackSession {
       }
     }
     engine.onEnded = { [weak self] in
-      guard let self else { return }
-      self.persistProgress(force: true)
-      Task { await self.reportRemoteProgress(event: .stopped, isPaused: true) }
-      self.triggerUpNextIfEligible(countdownSeconds: 5)
+      self?.handlePlaybackEnded()
+    }
+  }
+
+  private func handlePlaybackEnded() {
+    guard !isClosed, !isSwitchingSource else { return }
+    if state != .ended {
+      state = .ended
+    }
+    if duration > 0 {
+      currentTime = max(currentTime, duration)
+    }
+    persistProgress(force: true)
+    reportStoppedForCurrentPlaybackDetached()
+    triggerUpNextIfEligible(countdownSeconds: 5)
+    if upNextEpisode == nil {
+      shouldDismissAfterPlaybackEnd = true
     }
   }
 

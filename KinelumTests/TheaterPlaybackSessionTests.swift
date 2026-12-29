@@ -6,6 +6,7 @@ import UIKit
 import CoreGraphics
 import CoreVideo
 import Foundation
+import os
 import KineCore
 import KineModel
 @testable import Kinelum
@@ -134,6 +135,16 @@ private final class MockTheaterEngine: PlaybackEngine {
 
 private nonisolated final class PlaybackStubProvider: MediaSourceProvider {
   let kind: MediaSourceKind = .emby
+  private let reports = OSAllocatedUnfairLock<[PlaybackProgressReport]>(initialState: [])
+  private let episodeStreams: [Int: [ResolvedStream]]
+
+  init(episodeStreams: [Int: [ResolvedStream]] = [:]) {
+    self.episodeStreams = episodeStreams
+  }
+
+  var recordedReports: [PlaybackProgressReport] {
+    reports.withLock { $0 }
+  }
 
   func testConnection(config: MediaSourceConfig, secret: MediaSourceSecret) async throws -> SourceConnectionInfo {
     SourceConnectionInfo(serverName: config.displayName, serverVersion: "4.8", userDisplayName: "u", latencyMs: 10)
@@ -151,7 +162,9 @@ private nonisolated final class PlaybackStubProvider: MediaSourceProvider {
     episode: Int,
     config: MediaSourceConfig,
     secret: MediaSourceSecret
-  ) async throws -> [ResolvedStream] { [] }
+  ) async throws -> [ResolvedStream] {
+    episodeStreams[episode] ?? []
+  }
 
   func buildPlaybackTicket(
     for stream: ResolvedStream,
@@ -167,6 +180,14 @@ private nonisolated final class PlaybackStubProvider: MediaSourceProvider {
       creditsStart: nil,
       playSessionID: "sess-\(stream.sourceID.uuidString)"
     )
+  }
+
+  func reportPlaybackProgress(
+    _ report: PlaybackProgressReport,
+    config: MediaSourceConfig,
+    secret: MediaSourceSecret
+  ) async {
+    reports.withLock { $0.append(report) }
   }
 }
 
@@ -1069,5 +1090,390 @@ struct TheaterPlaybackSessionTests {
     #expect(session3.selectedEmbeddedSubtitleTrackID == "1")
     #expect(session3.selectedSecondaryEmbeddedSubtitleTrackID == nil)
     session3.close()
+  }
+
+  @Test func moviePlaybackEndRequestsDismissMarksWatchedAndReportsStoppedOnce() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "KinelumMovieEndTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let stubProvider = PlaybackStubProvider()
+    let registry = MediaSourceRegistry(providers: [stubProvider])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let movieID = CanonicalMediaID(kind: .movie, tmdbID: 550)
+    let stream = ResolvedStream(
+      id: "movie-end-s1",
+      sourceID: source.id,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "550",
+      mediaSourceID: "ms-550",
+      displayLabel: "1080p",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let detail = MediaDetail(
+      canonicalID: movieID,
+      imdbID: nil,
+      title: "Short Film",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: "2024-01-01",
+      runtimeMinutes: 120,
+      voteAverage: 8.0,
+      status: "Released",
+      genres: [],
+      cast: [],
+      seasons: [],
+      recommendations: []
+    )
+    let request = PlaybackLaunchRequest(
+      media: detail,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      episodeTitle: nil,
+      initialStream: stream,
+      availableStreams: [stream]
+    )
+
+    let mockEngine = MockTheaterEngine()
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+    await session.start()
+
+    // 模拟最后一次进度回调略低于 90% 阈值（例如短片/时间观察器延迟），随后直接触发结束
+    mockEngine.onTimeUpdate?(5000)
+    #expect(session.shouldDismissAfterPlaybackEnd == false)
+
+    mockEngine.state = .ended
+    mockEngine.onStateChange?(.ended)
+    mockEngine.onEnded?()
+
+    #expect(session.shouldDismissAfterPlaybackEnd == true)
+    #expect(session.currentTime == 7200)
+
+    let persisted = try #require(try container.store.progress(for: movieID))
+    #expect(persisted.isWatched == true)
+    #expect(persisted.positionSeconds == 0)
+
+    session.close()
+    try await Task.sleep(for: .milliseconds(80))
+
+    let stoppedReports = stubProvider.recordedReports.filter { $0.event == .stopped }
+    #expect(stoppedReports.count == 1)
+    #expect(stoppedReports.first?.positionSeconds == 7200)
+  }
+
+  @Test func directUnscrapedPlaybackEndRequestsDismissWithoutLocalProgress() async throws {
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "KinelumUnscrapedEndTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let registry = MediaSourceRegistry(providers: [PlaybackStubProvider()])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: UUID(),
+      kind: .emby,
+      displayName: "Home NAS",
+      baseURL: try #require(URL(string: "https://nas.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let rawStream = ResolvedStream(
+      id: "raw-end-1",
+      sourceID: source.id,
+      sourceName: source.displayName,
+      sourceKind: .emby,
+      remoteItemID: "clip-1",
+      mediaSourceID: "ms-clip-1",
+      displayLabel: "Clip.mkv",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let unscrapedItem = SourceBrowseItem(
+      id: "browse-raw-end-1",
+      sourceID: source.id,
+      sourceName: source.displayName,
+      sourceKind: .emby,
+      remoteItemID: "clip-1",
+      kind: .video,
+      title: "Private Clip",
+      subtitle: nil,
+      overview: nil,
+      year: 2024,
+      seasonNumber: nil,
+      episodeNumber: nil,
+      canonicalID: nil,
+      imageURL: nil,
+      imageHeaders: [:],
+      streams: [rawStream]
+    )
+    let request = try #require(PlaybackLaunchRequest.direct(from: unscrapedItem))
+    let mockEngine = MockTheaterEngine()
+    let session = TheaterPlaybackSession(launchRequest: request, container: container, engine: mockEngine)
+
+    await session.start()
+    mockEngine.state = .ended
+    mockEngine.onStateChange?(.ended)
+    mockEngine.onEnded?()
+
+    #expect(session.shouldDismissAfterPlaybackEnd == true)
+    let allLocal = try container.store.recentProgressRecords()
+    #expect(allLocal.isEmpty)
+    session.close()
+  }
+
+  @Test func tvPlaybackEndHandlesUpNextAutoPlayCancelSwitchAndFinale() async throws {
+    let savedAutoPlay = UserDefaults.standard.object(forKey: TheaterSettingsKey.autoPlayNextEpisode)
+    defer {
+      if let savedAutoPlay {
+        UserDefaults.standard.set(savedAutoPlay, forKey: TheaterSettingsKey.autoPlayNextEpisode)
+      } else {
+        UserDefaults.standard.removeObject(forKey: TheaterSettingsKey.autoPlayNextEpisode)
+      }
+    }
+
+    let sourceID = UUID()
+    let ep1Stream = ResolvedStream(
+      id: "tv-ep1",
+      sourceID: sourceID,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "ep-1",
+      mediaSourceID: "ms-ep-1",
+      displayLabel: "1080p",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+    let ep2Stream = ResolvedStream(
+      id: "tv-ep2",
+      sourceID: sourceID,
+      sourceName: "Emby",
+      sourceKind: .emby,
+      remoteItemID: "ep-2",
+      mediaSourceID: "ms-ep-2",
+      displayLabel: "1080p",
+      container: "MKV",
+      width: 1920,
+      height: 1080,
+      videoCodec: "HEVC",
+      hdrFormat: nil,
+      audioSummary: nil,
+      bitRate: nil,
+      fileSizeBytes: nil,
+      latencyMs: 10
+    )
+
+    let modelContainer = try PersistenceStore.makeContainer(
+      inMemory: true,
+      name: "KinelumTVEndTests-\(UUID().uuidString)"
+    )
+    let vault = CredentialVault(keyProvider: InMemoryMasterKeyStore())
+    let stubProvider = PlaybackStubProvider(episodeStreams: [1: [ep1Stream], 2: [ep2Stream]])
+    let registry = MediaSourceRegistry(providers: [stubProvider])
+    let container = AppContainer(
+      modelContainer: modelContainer,
+      vault: vault,
+      sourceRegistry: registry
+    )
+
+    let source = MediaSourceConfig(
+      id: sourceID,
+      kind: .emby,
+      displayName: "Emby",
+      baseURL: try #require(URL(string: "https://emby.example.com")),
+      isEnabled: true,
+      priority: 0,
+      syncWatchProgress: true,
+      enablePlayableIndex: false,
+      includedLibraryIDs: []
+    )
+    try await container.store.saveSource(config: source, secret: MediaSourceSecret(accessToken: "tok"))
+
+    let ep1 = EpisodeDetail(
+      seasonNumber: 1,
+      episodeNumber: 1,
+      name: "Episode 1",
+      overview: nil,
+      stillPath: nil,
+      airDate: "2024-01-01",
+      runtimeMinutes: 45,
+      voteAverage: nil
+    )
+    let ep2 = EpisodeDetail(
+      seasonNumber: 1,
+      episodeNumber: 2,
+      name: "Episode 2",
+      overview: nil,
+      stillPath: nil,
+      airDate: "2024-01-08",
+      runtimeMinutes: 45,
+      voteAverage: nil
+    )
+    let show = MediaDetail(
+      canonicalID: CanonicalMediaID(kind: .tv, tmdbID: 4242),
+      imdbID: nil,
+      title: "Sample Series",
+      originalTitle: nil,
+      tagline: nil,
+      overview: nil,
+      posterPath: nil,
+      backdropPath: nil,
+      logoPath: nil,
+      releaseDate: "2024-01-01",
+      runtimeMinutes: 45,
+      voteAverage: 8.4,
+      status: "Returning Series",
+      genres: [],
+      cast: [],
+      seasons: [
+        SeasonSummary(seasonNumber: 1, name: "Season 1", overview: nil, posterPath: nil, airDate: "2024-01-01", episodeCount: 2),
+      ],
+      recommendations: []
+    )
+    let ep1Request = PlaybackLaunchRequest(
+      media: show,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      episodeTitle: ep1.name,
+      seasonEpisodes: [ep1, ep2],
+      initialStream: ep1Stream,
+      availableStreams: [ep1Stream]
+    )
+
+    // 1. 开启自动连播：有下一集时先弹出 Up Next，不直接退出；在 .ended 状态点取消后立即请求退出
+    UserDefaults.standard.set(true, forKey: TheaterSettingsKey.autoPlayNextEpisode)
+    let engine1 = MockTheaterEngine()
+    let session1 = TheaterPlaybackSession(launchRequest: ep1Request, container: container, engine: engine1)
+    await session1.start()
+
+    engine1.state = .ended
+    engine1.onStateChange?(.ended)
+    engine1.onEnded?()
+    #expect(session1.upNextEpisode?.episodeNumber == 2)
+    #expect(session1.shouldDismissAfterPlaybackEnd == false)
+
+    session1.cancelUpNext()
+    #expect(session1.upNextEpisode == nil)
+    #expect(session1.shouldDismissAfterPlaybackEnd == true)
+    session1.close()
+
+    // 2. 开启自动连播：播放中提前取消 Up Next 不立即退出；播完后直接退出
+    let engine2 = MockTheaterEngine()
+    let session2 = TheaterPlaybackSession(launchRequest: ep1Request, container: container, engine: engine2)
+    await session2.start()
+    engine2.onTimeUpdate?(7190)
+    #expect(session2.upNextEpisode?.episodeNumber == 2)
+    session2.cancelUpNext()
+    #expect(session2.shouldDismissAfterPlaybackEnd == false)
+
+    engine2.state = .ended
+    engine2.onStateChange?(.ended)
+    engine2.onEnded?()
+    #expect(session2.shouldDismissAfterPlaybackEnd == true)
+    session2.close()
+
+    // 3. 开启自动连播：在 .ended 状态立即点击下一集 / 倒计时结束切集时，不得触发退出
+    let engine3 = MockTheaterEngine()
+    let session3 = TheaterPlaybackSession(launchRequest: ep1Request, container: container, engine: engine3)
+    await session3.start()
+    engine3.state = .ended
+    engine3.onStateChange?(.ended)
+    engine3.onEnded?()
+    #expect(session3.upNextEpisode?.episodeNumber == 2)
+    #expect(session3.shouldDismissAfterPlaybackEnd == false)
+
+    await session3.switchEpisode(to: ep2)
+    #expect(session3.currentEpisodeNumber == 2)
+    #expect(session3.upNextEpisode == nil)
+    #expect(session3.shouldDismissAfterPlaybackEnd == false)
+    session3.close()
+
+    // 4. 关闭自动连播：有下一集也不触发 Up Next，播完立即退出
+    UserDefaults.standard.set(false, forKey: TheaterSettingsKey.autoPlayNextEpisode)
+    let engine4 = MockTheaterEngine()
+    let session4 = TheaterPlaybackSession(launchRequest: ep1Request, container: container, engine: engine4)
+    await session4.start()
+    engine4.state = .ended
+    engine4.onStateChange?(.ended)
+    engine4.onEnded?()
+    #expect(session4.upNextEpisode == nil)
+    #expect(session4.shouldDismissAfterPlaybackEnd == true)
+    session4.close()
+
+    // 5. 开启自动连播但已是最后一集（无下一集）：播完立即退出
+    UserDefaults.standard.set(true, forKey: TheaterSettingsKey.autoPlayNextEpisode)
+    let ep2Request = PlaybackLaunchRequest(
+      media: show,
+      seasonNumber: 1,
+      episodeNumber: 2,
+      episodeTitle: ep2.name,
+      seasonEpisodes: [ep1, ep2],
+      initialStream: ep2Stream,
+      availableStreams: [ep2Stream]
+    )
+    let engine5 = MockTheaterEngine()
+    let session5 = TheaterPlaybackSession(launchRequest: ep2Request, container: container, engine: engine5)
+    await session5.start()
+    engine5.state = .ended
+    engine5.onStateChange?(.ended)
+    engine5.onEnded?()
+    #expect(session5.upNextEpisode == nil)
+    #expect(session5.shouldDismissAfterPlaybackEnd == true)
+    session5.close()
   }
 }

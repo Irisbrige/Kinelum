@@ -8,6 +8,9 @@ import UniformTypeIdentifiers
 /// 沉浸式影院播放界面（macOS 独立无边框影院窗 / iOS 全屏播放）
 struct TheaterPlayerView: View {
   @Environment(\.dismiss) private var dismiss
+  #if os(macOS)
+  @Environment(\.dismissWindow) private var dismissWindow
+  #endif
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -20,6 +23,7 @@ struct TheaterPlayerView: View {
   @State private var popupState = TheaterPlayerPopupState()
   @State private var isDanmakuTextInputFocused = false
   @State private var showSubtitleImporter = false
+  @State private var hasRequestedDismiss = false
   @State private var subtitleStore = SubtitleAppearanceStore.shared
   @State private var danmakuStore = DanmakuAppearanceStore.shared
   #if os(macOS)
@@ -418,6 +422,11 @@ struct TheaterPlayerView: View {
     .onChange(of: subtitleStore.configuration) { _, newConfig in
       session.applySubtitleStyle(newConfig.engineStyle)
     }
+    .onChange(of: session.shouldDismissAfterPlaybackEnd, initial: true) { _, shouldDismiss in
+      if shouldDismiss {
+        dismissPlayer()
+      }
+    }
     .fileImporter(
       isPresented: $showSubtitleImporter,
       allowedContentTypes: subtitleAllowedTypes,
@@ -516,8 +525,7 @@ struct TheaterPlayerView: View {
       skipIntervalSeconds: skipIntervalSeconds,
       onImportSubtitle: { showSubtitleImporter = true },
       onDismiss: {
-        session.close()
-        dismiss()
+        dismissPlayer()
       },
       isMacFullScreen: isMacFullScreen,
       isDraggingVolume: $isDraggingVolume
@@ -542,12 +550,26 @@ struct TheaterPlayerView: View {
       skipIntervalSeconds: skipIntervalSeconds,
       onImportSubtitle: { showSubtitleImporter = true },
       onDismiss: {
-        session.close()
-        dismiss()
+        dismissPlayer()
       },
       externalScrubTime: seekGestureHUD?.targetTime
     )
     #endif
+  }
+
+  private func dismissPlayer() {
+    guard !hasRequestedDismiss else { return }
+    hasRequestedDismiss = true
+    isDanmakuTextInputFocused = false
+    showSubtitleImporter = false
+    #if os(iOS)
+    session.pendingScreenshotShareItem = nil
+    #endif
+    session.close()
+    #if os(macOS)
+    dismissWindow(id: TheaterWindowID.player, value: session.launchRequest.id)
+    #endif
+    dismiss()
   }
 
   #if os(macOS)
@@ -665,8 +687,7 @@ struct TheaterPlayerView: View {
         return .handled
       }
       #endif
-      session.close()
-      dismiss()
+      dismissPlayer()
       return .handled
     default:
       guard !hasCommand else { return .ignored }
