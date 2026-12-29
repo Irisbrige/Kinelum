@@ -306,11 +306,13 @@ struct HomeView: View {
         await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: true)
       }
     }
-    .navigationTitle(L10n.t("Home"))
     #if os(iOS)
+    .navigationTitle("")
     .navigationBarTitleDisplayMode(.inline)
     .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
     .toolbarColorScheme(isOverImmersiveHero ? .dark : nil, for: .navigationBar)
+    #else
+    .navigationTitle(L10n.t("Home"))
     #endif
     .task(id: appLanguageRaw) {
       refreshLocalSourceAndWatchlistState()
