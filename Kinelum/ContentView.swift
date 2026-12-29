@@ -625,7 +625,7 @@ private struct IOSRootTabView: View {
         })
       }
     }
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .hidesBottomBarWhenPushed()
   }
 }
 #endif
