@@ -1106,39 +1106,40 @@ struct MediaDetailView: View {
     VStack(alignment: .leading, spacing: 12) {
       CinemaSectionHeader(title: L10n.t("Cast & Crew"))
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(alignment: .top, spacing: 18) {
-          ForEach(cast) { person in
-            Button {
-              onSelectPerson(person.id)
-            } label: {
-              VStack(spacing: 6) {
-                RelayImageView(path: person.profilePath, size: .w185, placeholderSymbol: "person.fill")
-                  .frame(width: 74, height: 74)
-                  .clipShape(Circle())
-                  .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.6))
-                VStack(spacing: 2) {
-                  Text(person.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(TheaterTheme.textPrimary)
+      HorizontalScrollCarousel(
+        horizontalPadding: 2,
+        verticalPadding: 2,
+        cardGap: 18,
+        artworkHeight: 74,
+        contentHeight: 120
+      ) {
+        ForEach(cast) { person in
+          Button {
+            onSelectPerson(person.id)
+          } label: {
+            VStack(spacing: 6) {
+              RelayImageView(path: person.profilePath, size: .w185, placeholderSymbol: "person.fill")
+                .frame(width: 74, height: 74)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.6))
+              VStack(spacing: 2) {
+                Text(person.name)
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(TheaterTheme.textPrimary)
+                  .lineLimit(1)
+                if let character = person.character, !character.isEmpty {
+                  Text(character)
+                    .font(.system(size: 11))
+                    .foregroundStyle(TheaterTheme.textTertiary)
                     .lineLimit(1)
-                  if let character = person.character, !character.isEmpty {
-                    Text(character)
-                      .font(.system(size: 11))
-                      .foregroundStyle(TheaterTheme.textTertiary)
-                      .lineLimit(1)
-                  }
                 }
               }
-              .frame(width: 88, height: 116, alignment: .top)
             }
-            .buttonStyle(.plain)
+            .frame(width: 88, height: 116, alignment: .top)
           }
+          .buttonStyle(.plain)
         }
-        .padding(.vertical, 2)
-        .frame(height: 120)
       }
-      .frame(height: 120)
     }
   }
 
@@ -1146,22 +1147,24 @@ struct MediaDetailView: View {
     VStack(alignment: .leading, spacing: 16) {
       CinemaSectionHeader(title: L10n.t("More Like This"))
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 20) {
-          ForEach(items) { item in
-            Button {
-              onSelectMedia(item.canonicalID)
-            } label: {
-              PosterCardView(
-                item: item,
-                width: 156,
-                isPlayable: container.isMediaPlayable(item.canonicalID)
-              )
-            }
-            .buttonStyle(.plain)
+      HorizontalScrollCarousel(
+        horizontalPadding: 2,
+        verticalPadding: 8,
+        cardGap: 20,
+        artworkHeight: 156 * 1.5
+      ) {
+        ForEach(items) { item in
+          Button {
+            onSelectMedia(item.canonicalID)
+          } label: {
+            PosterCardView(
+              item: item,
+              width: 156,
+              isPlayable: container.isMediaPlayable(item.canonicalID)
+            )
           }
+          .buttonStyle(.plain)
         }
-        .padding(.vertical, 8)
       }
     }
   }
