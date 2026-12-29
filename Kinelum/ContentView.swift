@@ -57,6 +57,9 @@ enum CatalogRoute: Hashable {
   case collection(Int)
   case categoryList(HomeCategory)
   case sourceBrowse(source: MediaSourceConfig, parentID: String?, title: String, parentKind: SourceBrowseItemKind? = nil)
+  #if os(iOS)
+  case sources
+  #endif
 }
 
 struct ContentView: View {
@@ -491,26 +494,20 @@ private enum IOSTab: Hashable {
   case home
   case catalog
   case watchlist
+  case settings
   case search
-  case sources
 }
 
 private struct IOSRootTabView: View {
   @Environment(\.theaterAccent) private var theaterAccent
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
-  @AppStorage(TheaterSettingsKey.appearanceMode) private var appearanceModeRaw = TheaterSettingsDefaults.appearanceMode
   @State private var activeTab: IOSTab = .home
   @State private var homePath = NavigationPath()
   @State private var catalogPath = NavigationPath()
   @State private var watchlistPath = NavigationPath()
+  @State private var settingsPath = NavigationPath()
   @State private var searchPath = NavigationPath()
-  @State private var sourcesPath = NavigationPath()
   @State private var catalogKind: MediaKind = .movie
-  @State private var showingSettings = false
-
-  private var appearanceMode: AppearanceMode {
-    AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
-  }
 
   var body: some View {
     let _ = appLanguageRaw
@@ -522,10 +519,9 @@ private struct IOSRootTabView: View {
             onSelectMedia: { homePath.append(CatalogRoute.media($0)) },
             onSelectCategory: { homePath.append(CatalogRoute.categoryList($0)) }
           )
-            .toolbar { settingsToolbarButton }
-            .navigationDestination(for: CatalogRoute.self) { route in
-              routeDestination(route, path: $homePath)
-            }
+          .navigationDestination(for: CatalogRoute.self) { route in
+            routeDestination(route, path: $homePath)
+          }
         }
       }
 
@@ -536,7 +532,6 @@ private struct IOSRootTabView: View {
             kindBinding: $catalogKind,
             onSelectMedia: { catalogPath.append(CatalogRoute.media($0)) }
           )
-          .toolbar { settingsToolbarButton }
           .navigationDestination(for: CatalogRoute.self) { route in
             routeDestination(route, path: $catalogPath)
           }
@@ -546,14 +541,22 @@ private struct IOSRootTabView: View {
       Tab(L10n.t("Watchlist"), systemImage: "bookmark.fill", value: IOSTab.watchlist) {
         NavigationStack(path: $watchlistPath) {
           WatchlistView(onSelectMedia: { watchlistPath.append(CatalogRoute.media($0)) })
-            .toolbar { settingsToolbarButton }
             .navigationDestination(for: CatalogRoute.self) { route in
               routeDestination(route, path: $watchlistPath)
             }
         }
       }
 
-      Tab(L10n.t("Search"), systemImage: "magnifyingglass", value: IOSTab.search) {
+      Tab(L10n.t("Settings"), systemImage: "gearshape.fill", value: IOSTab.settings) {
+        NavigationStack(path: $settingsPath) {
+          SettingsWindowView()
+            .navigationDestination(for: CatalogRoute.self) { route in
+              routeDestination(route, path: $settingsPath)
+            }
+        }
+      }
+
+      Tab(L10n.t("Search"), systemImage: "magnifyingglass", value: IOSTab.search, role: .search) {
         NavigationStack(path: $searchPath) {
           GlobalSearchView(
             onSelectMedia: { searchPath.append(CatalogRoute.media($0)) },
@@ -567,45 +570,9 @@ private struct IOSRootTabView: View {
           }
         }
       }
-
-      Tab(L10n.t("Sources"), systemImage: "server.rack", value: IOSTab.sources) {
-        NavigationStack(path: $sourcesPath) {
-          SourcesManagementView(onBrowseSource: { source in
-            sourcesPath.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
-          })
-          .toolbar { settingsToolbarButton }
-          .navigationDestination(for: CatalogRoute.self) { route in
-            routeDestination(route, path: $sourcesPath)
-          }
-        }
-      }
     }
+    .tabViewSearchActivation(.searchTabSelection)
     .tint(theaterAccent)
-    .toolbarBackground(.ultraThinMaterial, for: .tabBar)
-    .sheet(isPresented: $showingSettings) {
-      NavigationStack {
-        SettingsWindowView()
-          .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-              Button(L10n.t("Done")) { showingSettings = false }
-            }
-          }
-      }
-      .environment(\.theaterAccent, theaterAccent)
-      .tint(theaterAccent)
-      .preferredColorScheme(appearanceMode.preferredColorScheme)
-    }
-  }
-
-  private var settingsToolbarButton: some ToolbarContent {
-    ToolbarItem(placement: .topBarTrailing) {
-      Button {
-        showingSettings = true
-      } label: {
-        Image(systemName: "gearshape.fill")
-          .foregroundStyle(.primary)
-      }
-    }
   }
 
   @ViewBuilder
@@ -651,6 +618,10 @@ private struct IOSRootTabView: View {
           )
         }
       )
+    case .sources:
+      SourcesManagementView(onBrowseSource: { source in
+        path.wrappedValue.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
+      })
     }
   }
 }

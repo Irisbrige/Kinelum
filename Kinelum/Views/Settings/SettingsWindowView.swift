@@ -62,6 +62,10 @@ struct SettingsWindowView: View {
   @State private var isCheckingHealth = false
   @State private var cacheClearedNotice = false
   @State private var diskCacheSizeBytes: Int64?
+  #if os(iOS)
+  @State private var sourcesCount = 0
+  @State private var enabledSourcesCount = 0
+  #endif
 
   private var appearanceMode: AppearanceMode {
     AppearanceMode(rawValue: appearanceModeRaw) ?? .auto
@@ -863,6 +867,16 @@ struct SettingsWindowView: View {
 
       ScrollView {
         VStack(spacing: 12) {
+          NavigationLink(value: CatalogRoute.sources) {
+            iosCategoryRow(
+              title: L10n.t("Sources"),
+              subtitle: iosSourcesSummary,
+              systemImage: "server.rack",
+              iconTint: theaterAccent
+            )
+          }
+          .buttonStyle(.plain)
+
           ForEach(SettingsCategory.allCases) { category in
             NavigationLink {
               ZStack {
@@ -877,34 +891,12 @@ struct SettingsWindowView: View {
               .navigationTitle(category.title)
               .navigationBarTitleDisplayMode(.inline)
             } label: {
-              HStack(spacing: 14) {
-                ZStack {
-                  RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(category.iconTint.opacity(0.16))
-                    .frame(width: 38, height: 38)
-                  Image(systemName: category.systemImage)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(category.iconTint)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(category.title)
-                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(TheaterTheme.textPrimary)
-                  Text(summaryValue(for: category))
-                    .font(.caption)
-                    .foregroundStyle(TheaterTheme.textSecondary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                  .font(.system(size: 12, weight: .semibold))
-                  .foregroundStyle(TheaterTheme.textTertiary)
-              }
-              .padding(14)
-              .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-              .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
+              iosCategoryRow(
+                title: category.title,
+                subtitle: summaryValue(for: category),
+                systemImage: category.systemImage,
+                iconTint: category.iconTint
+              )
             }
             .buttonStyle(.plain)
           }
@@ -914,6 +906,64 @@ struct SettingsWindowView: View {
     }
     .navigationTitle(L10n.t("Settings"))
     .navigationBarTitleDisplayMode(.inline)
+    .onAppear {
+      refreshIOSSourcesSummary()
+    }
+    .onChange(of: container.catalogRefreshRevision) { _, _ in
+      refreshIOSSourcesSummary()
+    }
+    .onChange(of: container.watchDataRevision) { _, _ in
+      refreshIOSSourcesSummary()
+    }
+  }
+
+  private var iosSourcesSummary: String {
+    guard sourcesCount > 0 else {
+      return L10n.t("No source")
+    }
+    return L10n.format("%lld of %lld enabled", enabledSourcesCount, sourcesCount)
+  }
+
+  private func refreshIOSSourcesSummary() {
+    let sources = (try? container.store.fetchSources()) ?? []
+    sourcesCount = sources.count
+    enabledSourcesCount = sources.filter(\.isEnabled).count
+  }
+
+  private func iosCategoryRow(
+    title: String,
+    subtitle: String,
+    systemImage: String,
+    iconTint: Color
+  ) -> some View {
+    HStack(spacing: 14) {
+      ZStack {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .fill(iconTint.opacity(0.16))
+          .frame(width: 38, height: 38)
+        Image(systemName: systemImage)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(iconTint)
+      }
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+          .foregroundStyle(TheaterTheme.textPrimary)
+        Text(subtitle)
+          .font(.caption)
+          .foregroundStyle(TheaterTheme.textSecondary)
+      }
+
+      Spacer()
+
+      Image(systemName: "chevron.right")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(TheaterTheme.textTertiary)
+    }
+    .padding(14)
+    .background(TheaterTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TheaterTheme.borderSubtle, lineWidth: 0.8))
   }
 
   @ViewBuilder
