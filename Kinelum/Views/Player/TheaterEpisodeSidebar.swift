@@ -9,15 +9,7 @@ struct TheaterEpisodeSidebar: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      #if os(iOS)
-      Color.black.opacity(0.001)
-        .contentShape(Rectangle())
-        .onTapGesture {
-          onClose()
-        }
-      #else
       Spacer(minLength: 0)
-      #endif
 
       VStack(spacing: 0) {
         HStack {
@@ -165,6 +157,8 @@ struct TheaterEpisodeSidebar: View {
           Color.black.opacity(0.55)
         }
         .ignoresSafeArea(edges: .vertical)
+        .contentShape(Rectangle())
+        .onTapGesture {}
       }
       .overlay(alignment: .leading) {
         Rectangle()

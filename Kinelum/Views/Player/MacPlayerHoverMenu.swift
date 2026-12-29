@@ -276,6 +276,8 @@ struct MacPlayerHoverMenu: View {
         RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
         RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.48))
       }
+      .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .onTapGesture {}
     }
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .overlay(

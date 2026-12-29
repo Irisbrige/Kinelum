@@ -77,6 +77,8 @@ struct TheaterVideoInfoHUD: View {
         RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial)
         RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.46))
       }
+      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .onTapGesture {}
     }
     .overlay(
       RoundedRectangle(cornerRadius: 16, style: .continuous)

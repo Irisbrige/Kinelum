@@ -17,11 +17,7 @@ struct TheaterPlayerView: View {
   @State private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
-  @State private var showEpisodeSidebar = false
-  @State private var showVideoInfo = false
-  @State private var showSubtitleMenu = false
-  @State private var showSubtitleSettings = false
-  @State private var showDanmakuMenu = false
+  @State private var popupState = TheaterPlayerPopupState()
   @State private var isDanmakuTextInputFocused = false
   @State private var showSubtitleImporter = false
   @State private var subtitleStore = SubtitleAppearanceStore.shared
@@ -29,7 +25,6 @@ struct TheaterPlayerView: View {
   #if os(macOS)
   @State private var isMacFullScreen = false
   @State private var isDraggingVolume = false
-  @State private var isMacTopMenuExpanded = false
   @State private var hostedWindow: NSWindow?
   @AppStorage(TheaterSettingsKey.clickToTogglePlayPause) private var clickToTogglePlayPause = TheaterSettingsDefaults.clickToTogglePlayPause
   #endif
@@ -52,7 +47,7 @@ struct TheaterPlayerView: View {
 
   private var shouldShowChrome: Bool {
     #if os(macOS)
-    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume || isMacTopMenuExpanded
+    session.isChromeVisible || session.state != .playing || isScrubbing || isDraggingVolume || popupState.isMacTopMenuExpanded
     #else
     session.isChromeVisible || session.state != .playing || isScrubbing
     #endif
@@ -119,7 +114,7 @@ struct TheaterPlayerView: View {
       #if os(iOS)
       TheaterVideoSurface(
         session: session,
-        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo && !showSubtitleSettings && !showSubtitleMenu && !showDanmakuMenu,
+        isVerticalGestureEnabled: !popupState.blocksVideoSurfaceGestures,
         onVerticalGestureHUDChange: { hud in
           withAnimation(.easeOut(duration: 0.14)) {
             verticalGestureHUD = hud
@@ -185,11 +180,19 @@ struct TheaterPlayerView: View {
         TheaterPlayerOverlays.loadingOverlay(isSwitchingSource: session.isSwitchingSource)
       }
 
+      TheaterPopupDismissBackdrop(
+        isActive: popupState.hasAnyOpen,
+        onDismiss: dismissOpenPopups,
+        onPointerActivity: {
+          session.notifyUserActivity()
+        }
+      )
+
       if let errorMessage = session.errorMessage {
         TheaterPlayerOverlays.errorOverlay(message: errorMessage, session: session)
       }
 
-      if session.activeSkipIntroTarget != nil, session.upNextEpisode == nil, !showEpisodeSidebar {
+      if session.activeSkipIntroTarget != nil, session.upNextEpisode == nil, !popupState.showEpisodeSidebar {
         TheaterPlayerOverlays.skipIntroOverlay(
           chromeHorizontalPadding: chromeHorizontalPadding,
           shouldShowChrome: shouldShowChrome,
@@ -199,7 +202,7 @@ struct TheaterPlayerView: View {
         .transition(.move(edge: .trailing).combined(with: .opacity))
       }
 
-      if let upNext = session.upNextEpisode, !showEpisodeSidebar {
+      if let upNext = session.upNextEpisode, !popupState.showEpisodeSidebar {
         TheaterPlayerOverlays.upNextOverlay(
           episode: upNext,
           countdownSeconds: session.upNextCountdownSeconds,
@@ -217,20 +220,20 @@ struct TheaterPlayerView: View {
         .allowsHitTesting(shouldShowChrome)
         .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
 
-      if showEpisodeSidebar {
+      if popupState.showEpisodeSidebar {
         TheaterEpisodeSidebar(
           session: session,
           width: episodeSidebarWidth,
           onClose: {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-              showEpisodeSidebar = false
+              popupState.showEpisodeSidebar = false
             }
           }
         )
         .transition(.move(edge: .trailing).combined(with: .opacity))
       }
 
-      if showVideoInfo {
+      if popupState.showVideoInfo {
         TheaterVideoInfoHUD(
           session: session,
           isNarrowPortrait: isNarrowPortrait,
@@ -240,14 +243,14 @@ struct TheaterPlayerView: View {
           chromeBottomPadding: chromeBottomPadding,
           onClose: {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-              showVideoInfo = false
+              popupState.showVideoInfo = false
             }
           }
         )
         .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
       }
 
-      if showDanmakuMenu {
+      if popupState.showDanmakuMenu {
         TheaterDanmakuMenuPanel(
           session: session,
           store: danmakuStore,
@@ -259,14 +262,14 @@ struct TheaterPlayerView: View {
           chromeBottomPadding: chromeBottomPadding,
           onClose: {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-              showDanmakuMenu = false
+              popupState.showDanmakuMenu = false
             }
           }
         )
         .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
       }
 
-      if showSubtitleMenu {
+      if popupState.showSubtitleMenu {
         TheaterSubtitleMenuPanel(
           session: session,
           isNarrowPortrait: isNarrowPortrait,
@@ -276,28 +279,28 @@ struct TheaterPlayerView: View {
           chromeBottomPadding: chromeBottomPadding,
           onImportSubtitle: {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-              showSubtitleMenu = false
+              popupState.showSubtitleMenu = false
             }
             showSubtitleImporter = true
           },
           onOpenAppearance: {
             withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-              showSubtitleMenu = false
-              showEpisodeSidebar = false
-              showVideoInfo = false
-              showSubtitleSettings = true
+              popupState.showSubtitleMenu = false
+              popupState.showEpisodeSidebar = false
+              popupState.showVideoInfo = false
+              popupState.showSubtitleSettings = true
             }
           },
           onClose: {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-              showSubtitleMenu = false
+              popupState.showSubtitleMenu = false
             }
           }
         )
         .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
       }
 
-      if showSubtitleSettings {
+      if popupState.showSubtitleSettings {
         TheaterSubtitleSettingsPanel(
           store: subtitleStore,
           session: session,
@@ -308,7 +311,7 @@ struct TheaterPlayerView: View {
           chromeBottomPadding: chromeBottomPadding,
           onClose: {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-              showSubtitleSettings = false
+              popupState.showSubtitleSettings = false
             }
           }
         )
@@ -345,10 +348,10 @@ struct TheaterPlayerView: View {
       #if os(macOS)
       MacPlayerHoverMenu(
         session: session,
-        isExpanded: $isMacTopMenuExpanded,
-        showEpisodeSidebar: $showEpisodeSidebar,
-        showVideoInfo: $showVideoInfo,
-        showSubtitleSettings: $showSubtitleSettings,
+        isExpanded: $popupState.isMacTopMenuExpanded,
+        showEpisodeSidebar: $popupState.showEpisodeSidebar,
+        showVideoInfo: $popupState.showVideoInfo,
+        showSubtitleSettings: $popupState.showSubtitleSettings,
         chromeTopPadding: chromeTopPadding,
         chromeHorizontalPadding: chromeHorizontalPadding,
         episodeSidebarWidth: episodeSidebarWidth
@@ -358,48 +361,50 @@ struct TheaterPlayerView: View {
       .animation(.easeOut(duration: 0.18), value: shouldShowChrome)
       #endif
     }
-    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: showEpisodeSidebar)
-    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showVideoInfo)
-    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleMenu)
-    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleSettings)
-    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showDanmakuMenu)
+    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: popupState.showEpisodeSidebar)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: popupState.showVideoInfo)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: popupState.showSubtitleMenu)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: popupState.showSubtitleSettings)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: popupState.showDanmakuMenu)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.activeSkipIntroTarget != nil)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.upNextEpisode?.id)
     .animation(.easeOut(duration: 0.16), value: session.osdMessage?.id)
     .onHover { hovering in
       session.handlePointerHoverChanged(hovering)
     }
-    .onChange(of: showEpisodeSidebar) { _, isOpen in
+    .onChange(of: popupState.showEpisodeSidebar) { _, isOpen in
       session.setEpisodeSidebarOpen(isOpen)
       if isOpen {
-        showSubtitleMenu = false
-        showDanmakuMenu = false
+        popupState.showSubtitleMenu = false
+        popupState.showDanmakuMenu = false
       }
     }
-    .onChange(of: showVideoInfo) { _, isOpen in
+    .onChange(of: popupState.showVideoInfo) { _, isOpen in
       if isOpen {
-        showSubtitleMenu = false
-        showDanmakuMenu = false
+        popupState.showSubtitleMenu = false
+        popupState.showDanmakuMenu = false
       }
     }
-    .onChange(of: showSubtitleSettings) { _, isOpen in
+    .onChange(of: popupState.showSubtitleSettings) { _, isOpen in
       session.setSubtitleSettingsOpen(isOpen)
       if isOpen {
-        showSubtitleMenu = false
-        showDanmakuMenu = false
+        popupState.showSubtitleMenu = false
+        popupState.showDanmakuMenu = false
       }
     }
-    .onChange(of: showSubtitleMenu) { _, isOpen in
+    .onChange(of: popupState.showSubtitleMenu) { _, isOpen in
       session.setSubtitleMenuOpen(isOpen)
-      if isOpen { showDanmakuMenu = false }
+      if isOpen { popupState.showDanmakuMenu = false }
     }
-    .onChange(of: showDanmakuMenu) { _, isOpen in
+    .onChange(of: popupState.showDanmakuMenu) { _, isOpen in
       session.setDanmakuMenuOpen(isOpen)
       if isOpen {
-        showSubtitleMenu = false
-        showSubtitleSettings = false
-        showVideoInfo = false
-        showEpisodeSidebar = false
+        popupState.showSubtitleMenu = false
+        popupState.showSubtitleSettings = false
+        popupState.showVideoInfo = false
+        popupState.showEpisodeSidebar = false
+      } else {
+        isDanmakuTextInputFocused = false
       }
     }
     .onChange(of: danmakuStore.configuration) { _, newConfig in
@@ -440,27 +445,27 @@ struct TheaterPlayerView: View {
         toggleVideoInfo: {
           session.refreshDecodingInfo()
           withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-            showEpisodeSidebar = false
-            showSubtitleMenu = false
-            showSubtitleSettings = false
-            showVideoInfo.toggle()
+            popupState.showEpisodeSidebar = false
+            popupState.showSubtitleMenu = false
+            popupState.showSubtitleSettings = false
+            popupState.showVideoInfo.toggle()
           }
         },
         toggleEpisodeSidebar: {
           guard !session.seasonEpisodes.isEmpty || !session.availableSeasons.isEmpty else { return }
           withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            showVideoInfo = false
-            showSubtitleMenu = false
-            showSubtitleSettings = false
-            showEpisodeSidebar.toggle()
+            popupState.showVideoInfo = false
+            popupState.showSubtitleMenu = false
+            popupState.showSubtitleSettings = false
+            popupState.showEpisodeSidebar.toggle()
           }
         },
         toggleSubtitleSettings: {
           withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-            showVideoInfo = false
-            showEpisodeSidebar = false
-            showSubtitleMenu = false
-            showSubtitleSettings.toggle()
+            popupState.showVideoInfo = false
+            popupState.showEpisodeSidebar = false
+            popupState.showSubtitleMenu = false
+            popupState.showSubtitleSettings.toggle()
           }
         },
         presentSubtitleImporter: {
@@ -496,11 +501,11 @@ struct TheaterPlayerView: View {
       session: session,
       isScrubbing: $isScrubbing,
       scrubTime: $scrubTime,
-      showEpisodeSidebar: $showEpisodeSidebar,
-      showVideoInfo: $showVideoInfo,
-      showSubtitleMenu: $showSubtitleMenu,
-      showSubtitleSettings: $showSubtitleSettings,
-      showDanmakuMenu: $showDanmakuMenu,
+      showEpisodeSidebar: $popupState.showEpisodeSidebar,
+      showVideoInfo: $popupState.showVideoInfo,
+      showSubtitleMenu: $popupState.showSubtitleMenu,
+      showSubtitleSettings: $popupState.showSubtitleSettings,
+      showDanmakuMenu: $popupState.showDanmakuMenu,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -522,11 +527,11 @@ struct TheaterPlayerView: View {
       session: session,
       isScrubbing: $isScrubbing,
       scrubTime: $scrubTime,
-      showEpisodeSidebar: $showEpisodeSidebar,
-      showVideoInfo: $showVideoInfo,
-      showSubtitleMenu: $showSubtitleMenu,
-      showSubtitleSettings: $showSubtitleSettings,
-      showDanmakuMenu: $showDanmakuMenu,
+      showEpisodeSidebar: $popupState.showEpisodeSidebar,
+      showVideoInfo: $popupState.showVideoInfo,
+      showSubtitleMenu: $popupState.showSubtitleMenu,
+      showSubtitleSettings: $popupState.showSubtitleSettings,
+      showDanmakuMenu: $popupState.showDanmakuMenu,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -551,6 +556,17 @@ struct TheaterPlayerView: View {
   }
   #endif
 
+  private func dismissOpenPopups() {
+    let hadMacTopMenu = popupState.isMacTopMenuExpanded
+    isDanmakuTextInputFocused = false
+    withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+      _ = popupState.dismissAll()
+    }
+    if hadMacTopMenu {
+      session.setControlsHovering(false)
+    }
+  }
+
   private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
     let hasCommand = press.modifiers.contains(.command)
     let hasShift = press.modifiers.contains(.shift)
@@ -559,7 +575,7 @@ struct TheaterPlayerView: View {
     if isDanmakuTextInputFocused {
       if press.key == .escape {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-          showDanmakuMenu = false
+          popupState.showDanmakuMenu = false
         }
         return .handled
       }
@@ -605,41 +621,41 @@ struct TheaterPlayerView: View {
       #endif
     case .escape:
       #if os(macOS)
-      if isMacTopMenuExpanded {
+      if popupState.isMacTopMenuExpanded {
         withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
-          isMacTopMenuExpanded = false
+          popupState.isMacTopMenuExpanded = false
         }
         session.setControlsHovering(false)
         return .handled
       }
       #endif
-      if showDanmakuMenu {
+      if popupState.showDanmakuMenu {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-          showDanmakuMenu = false
+          popupState.showDanmakuMenu = false
         }
         return .handled
       }
-      if showSubtitleMenu {
+      if popupState.showSubtitleMenu {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-          showSubtitleMenu = false
+          popupState.showSubtitleMenu = false
         }
         return .handled
       }
-      if showSubtitleSettings {
+      if popupState.showSubtitleSettings {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-          showSubtitleSettings = false
+          popupState.showSubtitleSettings = false
         }
         return .handled
       }
-      if showVideoInfo {
+      if popupState.showVideoInfo {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-          showVideoInfo = false
+          popupState.showVideoInfo = false
         }
         return .handled
       }
-      if showEpisodeSidebar {
+      if popupState.showEpisodeSidebar {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-          showEpisodeSidebar = false
+          popupState.showEpisodeSidebar = false
         }
         return .handled
       }
