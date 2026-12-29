@@ -577,52 +577,55 @@ private struct IOSRootTabView: View {
 
   @ViewBuilder
   private func routeDestination(_ route: CatalogRoute, path: Binding<NavigationPath>) -> some View {
-    switch route {
-    case let .media(mediaID):
-      MediaDetailView(
-        mediaID: mediaID,
-        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
-        onSelectPerson: { path.wrappedValue.append(CatalogRoute.person($0)) },
-        onSelectCollection: { path.wrappedValue.append(CatalogRoute.collection($0)) }
-      )
-    case let .person(personID):
-      PersonDetailView(
-        personID: personID,
-        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
-      )
-    case let .collection(collectionID):
-      CollectionDetailView(
-        collectionID: collectionID,
-        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
-      )
-    case let .categoryList(category):
-      HomeCategoryListView(
-        category: category,
-        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
-      )
-    case let .sourceBrowse(source, parentID, title, parentKind):
-      SourceBrowseView(
-        source: source,
-        parentID: parentID,
-        parentKind: parentKind,
-        navigationTitleText: title,
-        onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
-        onOpenContainer: { item in
-          path.wrappedValue.append(
-            CatalogRoute.sourceBrowse(
-              source: source,
-              parentID: item.remoteItemID,
-              title: item.title,
-              parentKind: item.kind
+    Group {
+      switch route {
+      case let .media(mediaID):
+        MediaDetailView(
+          mediaID: mediaID,
+          onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
+          onSelectPerson: { path.wrappedValue.append(CatalogRoute.person($0)) },
+          onSelectCollection: { path.wrappedValue.append(CatalogRoute.collection($0)) }
+        )
+      case let .person(personID):
+        PersonDetailView(
+          personID: personID,
+          onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+        )
+      case let .collection(collectionID):
+        CollectionDetailView(
+          collectionID: collectionID,
+          onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+        )
+      case let .categoryList(category):
+        HomeCategoryListView(
+          category: category,
+          onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) }
+        )
+      case let .sourceBrowse(source, parentID, title, parentKind):
+        SourceBrowseView(
+          source: source,
+          parentID: parentID,
+          parentKind: parentKind,
+          navigationTitleText: title,
+          onSelectMedia: { path.wrappedValue.append(CatalogRoute.media($0)) },
+          onOpenContainer: { item in
+            path.wrappedValue.append(
+              CatalogRoute.sourceBrowse(
+                source: source,
+                parentID: item.remoteItemID,
+                title: item.title,
+                parentKind: item.kind
+              )
             )
-          )
-        }
-      )
-    case .sources:
-      SourcesManagementView(onBrowseSource: { source in
-        path.wrappedValue.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
-      })
+          }
+        )
+      case .sources:
+        SourcesManagementView(onBrowseSource: { source in
+          path.wrappedValue.append(CatalogRoute.sourceBrowse(source: source, parentID: nil, title: source.displayName))
+        })
+      }
     }
+    .toolbarVisibility(.hidden, for: .tabBar)
   }
 }
 #endif

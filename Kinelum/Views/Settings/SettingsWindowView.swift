@@ -890,6 +890,7 @@ struct SettingsWindowView: View {
               }
               .navigationTitle(category.title)
               .navigationBarTitleDisplayMode(.inline)
+              .toolbarVisibility(.hidden, for: .tabBar)
             } label: {
               iosCategoryRow(
                 title: category.title,
