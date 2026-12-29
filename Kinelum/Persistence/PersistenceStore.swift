@@ -8,6 +8,7 @@ enum PersistenceStore {
       WatchProgressRecord.self,
       WatchlistRecord.self,
       SourcePlayableIndexRecord.self,
+      DanmakuBindingRecord.self,
     ])
   }
 

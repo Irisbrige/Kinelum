@@ -52,6 +52,7 @@ final class TheaterPlaybackSession {
   let id = UUID()
   let engine: any PlaybackEngine
   let launchRequest: PlaybackLaunchRequest
+  let danmaku: DanmakuSessionController
 
   var currentSeasonNumber: Int?
   var currentEpisodeNumber: Int?
@@ -108,6 +109,7 @@ final class TheaterPlaybackSession {
   private var isEpisodeSidebarOpen: Bool = false
   private var isSubtitleSettingsOpen: Bool = false
   private var isSubtitleMenuOpen: Bool = false
+  private var isDanmakuMenuOpen: Bool = false
 
   var availableSeasons: [SeasonSummary] {
     launchRequest.media.seasons
@@ -252,6 +254,10 @@ final class TheaterPlaybackSession {
     self.availableStreams = launchRequest.availableStreams
     self.container = container
     self.engine = engine ?? HybridPlaybackEngine()
+    self.danmaku = DanmakuSessionController(
+      coordinator: container.danmakuCoordinator,
+      store: container.store
+    )
     if let s = launchRequest.seasonNumber, !launchRequest.seasonEpisodes.isEmpty {
       self.loadedSeasonsByNumber[s] = launchRequest.seasonEpisodes
     }
@@ -358,6 +364,7 @@ final class TheaterPlaybackSession {
     lastSelectedSecondaryEmbeddedSubtitleID = nil
     lastSelectedSecondaryExternalSubtitleID = nil
     lastPersistedTime = -100
+    danmaku.resetForEpisodeSwitch()
 
     let saved = try? container.store.progress(
       for: launchRequest.media.canonicalID,
@@ -436,6 +443,7 @@ final class TheaterPlaybackSession {
 
   func seek(to time: TimeInterval, precise: Bool = false) async {
     let clamped = duration > 0 ? min(max(time, 0), duration) : max(time, 0)
+    danmaku.beginSeek(to: clamped)
     await engine.seek(to: clamped, precise: precise)
     updateSubtitleCues(at: clamped)
     persistProgress(force: true)
@@ -464,6 +472,7 @@ final class TheaterPlaybackSession {
     let clamped = min(max(rate, 0.25), 4.0)
     playbackRate = clamped
     engine.setRate(clamped)
+    danmaku.syncPlaybackState(time: currentTime, isPlaying: state == .playing, rate: clamped, force: true)
     container.nowPlayingBridge.update(for: self, force: true)
     showOSD(systemImage: "gauge.with.dots.needle.67percent", text: String(format: "%.2gx", clamped))
     notifyUserActivity()
@@ -959,9 +968,29 @@ final class TheaterPlaybackSession {
     }
   }
 
+  func setDanmakuMenuOpen(_ open: Bool) {
+    isDanmakuMenuOpen = open
+    if open {
+      isChromeVisible = true
+      chromeHideTask?.cancel()
+      chromeHideTask = nil
+    } else {
+      scheduleChromeAutoHide(after: isPointerInsideWindow ? 1.6 : 0.22)
+    }
+  }
+
+  func toggleDanmaku() {
+    let enabled = danmaku.toggleEnabled()
+    showOSD(
+      systemImage: enabled ? "text.bubble.fill" : "text.bubble",
+      text: enabled ? L10n.t("Danmaku On") : L10n.t("Danmaku Off")
+    )
+    notifyUserActivity()
+  }
+
   /// iOS 单击画面时切换控制层显隐：播放中已显示则立即收起，否则唤出并开启自动隐藏
   func toggleChromeVisibility() {
-    if state == .playing, isChromeVisible, !isInteractingWithControls, !isEpisodeSidebarOpen, !isSubtitleSettingsOpen, !isSubtitleMenuOpen {
+    if state == .playing, isChromeVisible, !isInteractingWithControls, !isEpisodeSidebarOpen, !isSubtitleSettingsOpen, !isSubtitleMenuOpen, !isDanmakuMenuOpen {
       chromeHideTask?.cancel()
       chromeHideTask = nil
       isChromeVisible = false
@@ -1020,7 +1049,8 @@ final class TheaterPlaybackSession {
           !isInteractingWithControls,
           !isEpisodeSidebarOpen,
           !isSubtitleSettingsOpen,
-          !isSubtitleMenuOpen
+          !isSubtitleMenuOpen,
+          !isDanmakuMenuOpen
     else { return }
     chromeHideTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(Int((delay * 1000).rounded())))
@@ -1031,7 +1061,8 @@ final class TheaterPlaybackSession {
             !self.isInteractingWithControls,
             !self.isEpisodeSidebarOpen,
             !self.isSubtitleSettingsOpen,
-            !self.isSubtitleMenuOpen
+            !self.isSubtitleMenuOpen,
+            !self.isDanmakuMenuOpen
       else { return }
       self.isChromeVisible = false
     }
@@ -1045,6 +1076,7 @@ final class TheaterPlaybackSession {
     osdHideTask?.cancel()
     crossSeasonProbeTask?.cancel()
     osdMessage = nil
+    danmaku.shutdown()
     shutdownThumbnailGenerator()
     container.sleepAssertionManager.removeSession(id)
     container.nowPlayingBridge.clear(for: id)
@@ -1189,6 +1221,12 @@ final class TheaterPlaybackSession {
       }
 
       await applySavedTrackPreferences()
+      danmaku.attachContext(
+        makeDanmakuLookupContext(for: stream),
+        currentTime: startTime ?? 0,
+        isPlaying: autoPlay,
+        rate: playbackRate
+      )
 
       if autoPlay {
         engine.play()
@@ -1362,6 +1400,12 @@ final class TheaterPlaybackSession {
         self.chromeHideTask = nil
         self.isChromeVisible = true
       }
+      self.danmaku.syncPlaybackState(
+        time: self.currentTime,
+        isPlaying: newState == .playing,
+        rate: self.playbackRate,
+        force: true
+      )
     }
     engine.onPiPStateChange = { [weak self] active in
       guard let self else { return }
@@ -1375,6 +1419,11 @@ final class TheaterPlaybackSession {
     engine.onTimeUpdate = { [weak self] time in
       guard let self else { return }
       self.currentTime = time
+      self.danmaku.syncPlaybackState(
+        time: time,
+        isPlaying: self.state == .playing,
+        rate: self.playbackRate
+      )
       self.updateSubtitleCues(at: time)
       self.persistProgress(force: false)
       self.evaluateUpNextTrigger(at: time)
@@ -1385,7 +1434,9 @@ final class TheaterPlaybackSession {
       }
     }
     engine.onDurationUpdate = { [weak self] dur in
-      self?.duration = dur
+      guard let self else { return }
+      self.duration = dur
+      self.danmaku.updatePlaybackDuration(dur)
     }
     engine.onBufferedTimeUpdate = { [weak self] buffered in
       self?.bufferedTime = buffered
@@ -1536,6 +1587,22 @@ final class TheaterPlaybackSession {
       event: event
     )
     await provider.reportPlaybackProgress(report, config: config, secret: secret)
+  }
+
+  private func makeDanmakuLookupContext(for stream: ResolvedStream) -> DanmakuLookupContext {
+    DanmakuLookupContext(
+      canonicalID: launchRequest.isCatalogBacked ? launchRequest.media.canonicalID : nil,
+      sourceItemKey: "source:\(stream.sourceID.uuidString):\(stream.remoteItemID)",
+      title: launchRequest.media.title,
+      originalTitle: launchRequest.media.originalTitle,
+      releaseYear: launchRequest.media.releaseYear,
+      seasonNumber: currentSeasonNumber,
+      episodeNumber: currentEpisodeNumber,
+      episodeTitle: currentEpisodeTitle,
+      fileName: stream.fileName,
+      fileSizeBytes: stream.fileSizeBytes,
+      durationSeconds: duration > 0 ? duration : nil
+    )
   }
 
   private func downloadAndParseSubtitle(_ option: ExternalSubtitleOption) async {

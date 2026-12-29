@@ -21,8 +21,11 @@ struct TheaterPlayerView: View {
   @State private var showVideoInfo = false
   @State private var showSubtitleMenu = false
   @State private var showSubtitleSettings = false
+  @State private var showDanmakuMenu = false
+  @State private var isDanmakuTextInputFocused = false
   @State private var showSubtitleImporter = false
   @State private var subtitleStore = SubtitleAppearanceStore.shared
+  @State private var danmakuStore = DanmakuAppearanceStore.shared
   #if os(macOS)
   @State private var isMacFullScreen = false
   @State private var isDraggingVolume = false
@@ -116,7 +119,7 @@ struct TheaterPlayerView: View {
       #if os(iOS)
       TheaterVideoSurface(
         session: session,
-        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo && !showSubtitleSettings && !showSubtitleMenu,
+        isVerticalGestureEnabled: !showEpisodeSidebar && !showVideoInfo && !showSubtitleSettings && !showSubtitleMenu && !showDanmakuMenu,
         onVerticalGestureHUDChange: { hud in
           withAnimation(.easeOut(duration: 0.14)) {
             verticalGestureHUD = hud
@@ -155,6 +158,18 @@ struct TheaterPlayerView: View {
         .frame(width: 0, height: 0)
         .allowsHitTesting(false)
       #endif
+
+      TheaterDanmakuOverlayView(
+        engine: session.danmaku.renderEngine,
+        isEnabled: session.danmaku.isEnabled,
+        isPlaying: session.state == .playing,
+        hasComments: session.danmaku.hasComments,
+        playbackRate: session.playbackRate,
+        timelineVersion: session.danmaku.timelineVersion,
+        opacity: danmakuStore.configuration.opacity,
+        shouldShowChrome: shouldShowChrome,
+        isLandscapePhone: isLandscapePhone
+      )
 
       if !session.activeSubtitleCues.isEmpty || !session.activeSecondarySubtitleCues.isEmpty {
         TheaterPlayerOverlays.subtitleOverlay(
@@ -230,6 +245,25 @@ struct TheaterPlayerView: View {
           }
         )
         .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+      }
+
+      if showDanmakuMenu {
+        TheaterDanmakuMenuPanel(
+          session: session,
+          store: danmakuStore,
+          isTextInputFocused: $isDanmakuTextInputFocused,
+          isNarrowPortrait: isNarrowPortrait,
+          isLandscapePhone: isLandscapePhone,
+          chromeHorizontalPadding: chromeHorizontalPadding,
+          chromeTopPadding: chromeTopPadding,
+          chromeBottomPadding: chromeBottomPadding,
+          onClose: {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+              showDanmakuMenu = false
+            }
+          }
+        )
+        .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
       }
 
       if showSubtitleMenu {
@@ -328,6 +362,7 @@ struct TheaterPlayerView: View {
     .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showVideoInfo)
     .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleMenu)
     .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showSubtitleSettings)
+    .animation(.spring(response: 0.26, dampingFraction: 0.86), value: showDanmakuMenu)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.activeSkipIntroTarget != nil)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: session.upNextEpisode?.id)
     .animation(.easeOut(duration: 0.16), value: session.osdMessage?.id)
@@ -336,17 +371,44 @@ struct TheaterPlayerView: View {
     }
     .onChange(of: showEpisodeSidebar) { _, isOpen in
       session.setEpisodeSidebarOpen(isOpen)
-      if isOpen { showSubtitleMenu = false }
+      if isOpen {
+        showSubtitleMenu = false
+        showDanmakuMenu = false
+      }
     }
     .onChange(of: showVideoInfo) { _, isOpen in
-      if isOpen { showSubtitleMenu = false }
+      if isOpen {
+        showSubtitleMenu = false
+        showDanmakuMenu = false
+      }
     }
     .onChange(of: showSubtitleSettings) { _, isOpen in
       session.setSubtitleSettingsOpen(isOpen)
-      if isOpen { showSubtitleMenu = false }
+      if isOpen {
+        showSubtitleMenu = false
+        showDanmakuMenu = false
+      }
     }
     .onChange(of: showSubtitleMenu) { _, isOpen in
       session.setSubtitleMenuOpen(isOpen)
+      if isOpen { showDanmakuMenu = false }
+    }
+    .onChange(of: showDanmakuMenu) { _, isOpen in
+      session.setDanmakuMenuOpen(isOpen)
+      if isOpen {
+        showSubtitleMenu = false
+        showSubtitleSettings = false
+        showVideoInfo = false
+        showEpisodeSidebar = false
+      }
+    }
+    .onChange(of: danmakuStore.configuration) { _, newConfig in
+      session.danmaku.applyAppearanceConfiguration(newConfig)
+    }
+    .onChange(of: danmakuStore.isEnabled) { _, newValue in
+      if session.danmaku.isEnabled != newValue {
+        session.danmaku.setEnabled(newValue)
+      }
     }
     .onChange(of: subtitleStore.configuration) { _, newConfig in
       session.applySubtitleStyle(newConfig.engineStyle)
@@ -438,6 +500,7 @@ struct TheaterPlayerView: View {
       showVideoInfo: $showVideoInfo,
       showSubtitleMenu: $showSubtitleMenu,
       showSubtitleSettings: $showSubtitleSettings,
+      showDanmakuMenu: $showDanmakuMenu,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -463,6 +526,7 @@ struct TheaterPlayerView: View {
       showVideoInfo: $showVideoInfo,
       showSubtitleMenu: $showSubtitleMenu,
       showSubtitleSettings: $showSubtitleSettings,
+      showDanmakuMenu: $showDanmakuMenu,
       isNarrowPortrait: isNarrowPortrait,
       isLandscapePhone: isLandscapePhone,
       isShowingCenterOverlay: isShowingCenterOverlay,
@@ -490,6 +554,17 @@ struct TheaterPlayerView: View {
   private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
     let hasCommand = press.modifiers.contains(.command)
     let hasShift = press.modifiers.contains(.shift)
+
+    // 弹幕搜索框/屏蔽词输入框聚焦时，仅保留 Escape 关闭面板，避免触发播放器热键
+    if isDanmakuTextInputFocused {
+      if press.key == .escape {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+          showDanmakuMenu = false
+        }
+        return .handled
+      }
+      return .ignored
+    }
 
     switch press.key {
     case .space:
@@ -538,6 +613,12 @@ struct TheaterPlayerView: View {
         return .handled
       }
       #endif
+      if showDanmakuMenu {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+          showDanmakuMenu = false
+        }
+        return .handled
+      }
       if showSubtitleMenu {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
           showSubtitleMenu = false
@@ -594,6 +675,9 @@ struct TheaterPlayerView: View {
         return .handled
       case "c":
         session.toggleSubtitles()
+        return .handled
+      case "d":
+        session.toggleDanmaku()
         return .handled
       case "z":
         if session.isExternalSubtitleSelected {

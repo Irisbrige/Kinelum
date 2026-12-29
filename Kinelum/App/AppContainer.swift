@@ -16,6 +16,9 @@ final class AppContainer {
   let nowPlayingBridge: NowPlayingBridge
   let relayConfiguration: RelayConfiguration
   let relayClient: RelayCatalogClient
+  let danmakuDiskCache: DanmakuDiskCache
+  let danmakuProvider: any DanmakuProvider
+  let danmakuCoordinator: DanmakuCoordinator
   let catalogProvider: any CatalogProvider
   let imageLoader: PosterImageLoader
   let relayImageCache: ImageCache
@@ -77,6 +80,11 @@ final class AppContainer {
     self.relayConfiguration = relayConfiguration
     let client = RelayCatalogClient(configuration: relayConfiguration)
     self.relayClient = client
+    let dmCache = DanmakuDiskCache()
+    self.danmakuDiskCache = dmCache
+    let dmProvider = RelayDanmakuProvider(client: client, diskCache: dmCache)
+    self.danmakuProvider = dmProvider
+    self.danmakuCoordinator = DanmakuCoordinator(provider: dmProvider)
     self.catalogProvider = catalogProvider ?? RelayCatalogProvider(client: client)
     self.imageLoader = PosterImageLoader(client: client)
     let relayCache = ImageCache(name: "Kinelum.Relay")
@@ -103,9 +111,10 @@ final class AppContainer {
   func totalDiskCacheBytes() async -> Int64 {
     async let imgBytes = imageLoader.diskCacheSizeBytes()
     async let jsonBytes = relayClient.diskCacheSizeBytes()
+    async let dmBytes = danmakuDiskCache.diskSizeBytes()
     let kfBytes = Int64((try? await relayImageCache.diskStorageSize) ?? 0)
     let homeBytes = homeSnapshotStore.diskCacheSizeBytes()
-    return await (imgBytes + jsonBytes) + kfBytes + homeBytes
+    return await (imgBytes + jsonBytes + dmBytes) + kfBytes + homeBytes
   }
 
   func clearAllDiskCaches() async {
@@ -113,6 +122,7 @@ final class AppContainer {
     await relayImageCache.clearCache()
     sourceImageCache.clearMemoryCache()
     await relayClient.clearDiskCache()
+    await danmakuDiskCache.clear()
     homeSnapshotStore.clear()
   }
 

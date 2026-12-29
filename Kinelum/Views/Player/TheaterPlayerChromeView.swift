@@ -11,6 +11,7 @@ struct TheaterPlayerChromeView: View {
   @Binding var showVideoInfo: Bool
   @Binding var showSubtitleMenu: Bool
   @Binding var showSubtitleSettings: Bool
+  @Binding var showDanmakuMenu: Bool
   let isNarrowPortrait: Bool
   let isLandscapePhone: Bool
   let isShowingCenterOverlay: Bool
@@ -185,6 +186,7 @@ struct TheaterPlayerChromeView: View {
             showVideoInfo = false
             showSubtitleMenu = false
             showSubtitleSettings = false
+            showDanmakuMenu = false
             showEpisodeSidebar.toggle()
           }
         } label: {
@@ -271,6 +273,7 @@ struct TheaterPlayerChromeView: View {
           showEpisodeSidebar = false
           showVideoInfo = false
           showSubtitleMenu = false
+          showDanmakuMenu = false
           showSubtitleSettings.toggle()
         }
       } label: {
@@ -286,6 +289,7 @@ struct TheaterPlayerChromeView: View {
           showEpisodeSidebar = false
           showSubtitleMenu = false
           showSubtitleSettings = false
+          showDanmakuMenu = false
           showVideoInfo.toggle()
         }
       } label: {
@@ -455,6 +459,25 @@ struct TheaterPlayerChromeView: View {
           showEpisodeSidebar = false
           showVideoInfo = false
           showSubtitleSettings = false
+          showSubtitleMenu = false
+          showDanmakuMenu.toggle()
+        }
+      } label: {
+        Image(systemName: (session.danmaku.isEnabled || showDanmakuMenu) ? "text.bubble.fill" : "text.bubble")
+          .font(.system(size: 14.5, weight: .semibold))
+          .foregroundStyle((session.danmaku.isEnabled || showDanmakuMenu) ? theaterAccent : .white)
+          .frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(L10n.t("Danmaku"))
+
+      Button {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+          showEpisodeSidebar = false
+          showVideoInfo = false
+          showSubtitleSettings = false
+          showDanmakuMenu = false
           showSubtitleMenu.toggle()
         }
       } label: {

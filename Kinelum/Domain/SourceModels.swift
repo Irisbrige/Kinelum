@@ -219,6 +219,45 @@ nonisolated struct ResolvedStream: Identifiable, Hashable, Sendable {
   let bitRate: Int64?
   let fileSizeBytes: Int64?
   let latencyMs: Int?
+  let fileName: String?
+
+  init(
+    id: String,
+    sourceID: UUID,
+    sourceName: String,
+    sourceKind: MediaSourceKind,
+    remoteItemID: String,
+    mediaSourceID: String,
+    displayLabel: String,
+    container: String?,
+    width: Int?,
+    height: Int?,
+    videoCodec: String?,
+    hdrFormat: String?,
+    audioSummary: String?,
+    bitRate: Int64?,
+    fileSizeBytes: Int64?,
+    latencyMs: Int?,
+    fileName: String? = nil
+  ) {
+    self.id = id
+    self.sourceID = sourceID
+    self.sourceName = sourceName
+    self.sourceKind = sourceKind
+    self.remoteItemID = remoteItemID
+    self.mediaSourceID = mediaSourceID
+    self.displayLabel = displayLabel
+    self.container = container
+    self.width = width
+    self.height = height
+    self.videoCodec = videoCodec
+    self.hdrFormat = hdrFormat
+    self.audioSummary = audioSummary
+    self.bitRate = bitRate
+    self.fileSizeBytes = fileSizeBytes
+    self.latencyMs = latencyMs
+    self.fileName = fileName
+  }
 
   var resolutionRank: Int {
     let maxSide = max(width ?? 0, height ?? 0)

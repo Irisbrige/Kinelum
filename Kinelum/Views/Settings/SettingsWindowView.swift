@@ -62,6 +62,7 @@ struct SettingsWindowView: View {
   #endif
 
   @State private var subtitleStore = SubtitleAppearanceStore.shared
+  @State private var danmakuStore = DanmakuAppearanceStore.shared
   @State private var selectedCategory: SettingsCategory = .appearance
   @State private var relayHealthStatus: String?
   @State private var relayHealthOK = false
@@ -361,6 +362,140 @@ struct SettingsWindowView: View {
       .gallerySculptedSurface(cornerRadius: 14)
 
       macSubtitleAppearanceSection
+
+      macDanmakuSettingsSection
+    }
+  }
+
+  private var macDanmakuSettingsSection: some View {
+    VStack(spacing: 12) {
+      HStack {
+        Text(L10n.t("Danmaku"))
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(TheaterTheme.textPrimary)
+        Spacer()
+        if danmakuStore.configuration != .default {
+          Button(L10n.t("Reset")) {
+            withAnimation(.easeOut(duration: 0.16)) {
+              danmakuStore.resetAppearanceToDefaults()
+            }
+          }
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theaterAccent)
+          .buttonStyle(.plain)
+        }
+      }
+
+      VStack(spacing: 0) {
+        macSettingRow(
+          title: L10n.t("Enable Danmaku"),
+          subtitle: L10n.t("Off by default. Remembers your last toggle across sessions.")
+        ) {
+          Toggle("", isOn: $danmakuStore.isEnabled)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theaterAccent)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Display Area")
+        ) {
+          HStack(spacing: 12) {
+            ForEach([25, 50, 75, 100], id: \.self) { percent in
+              GalleryTextTabButton(
+                title: percent == 100 ? L10n.t("Full") : "\(percent)%",
+                isActive: danmakuStore.configuration.displayAreaPercent == percent
+              ) {
+                danmakuStore.configuration.displayAreaPercent = percent
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Opacity"),
+          subtitle: "\(Int((danmakuStore.configuration.opacity * 100).rounded()))%"
+        ) {
+          Slider(value: $danmakuStore.configuration.opacity, in: 0.20...1.00, step: 0.05)
+            .controlSize(.small)
+            .tint(theaterAccent)
+            .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Font Size"),
+          subtitle: "\(Int(danmakuStore.configuration.fontSizePoints.rounded())) pt"
+        ) {
+          Slider(value: $danmakuStore.configuration.fontSizePoints, in: 14...32, step: 1)
+            .controlSize(.small)
+            .tint(theaterAccent)
+            .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(
+          title: L10n.t("Speed"),
+          subtitle: String(format: "%.1fx", danmakuStore.configuration.speedMultiplier)
+        ) {
+          Slider(value: $danmakuStore.configuration.speedMultiplier, in: 0.5...2.0, step: 0.1)
+            .controlSize(.small)
+            .tint(theaterAccent)
+            .frame(width: 180)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Density Limit")) {
+          HStack(spacing: 12) {
+            ForEach([(20, "20"), (60, "60"), (120, "120"), (0, L10n.t("Unlimited"))], id: \.0) { value, label in
+              GalleryTextTabButton(
+                title: label,
+                isActive: danmakuStore.configuration.maxOnScreenCount == value
+              ) {
+                danmakuStore.configuration.maxOnScreenCount = value
+              }
+            }
+          }
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Allow Overlap")) {
+          Toggle("", isOn: $danmakuStore.configuration.allowOverlap)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(theaterAccent)
+        }
+
+        GalleryHairline().padding(.horizontal, 18)
+
+        macSettingRow(title: L10n.t("Types & Color")) {
+          HStack(spacing: 12) {
+            GalleryTextTabButton(title: L10n.t("Scroll"), isActive: danmakuStore.configuration.showScroll) {
+              danmakuStore.configuration.showScroll.toggle()
+            }
+            GalleryTextTabButton(title: L10n.t("Top"), isActive: danmakuStore.configuration.showTop) {
+              danmakuStore.configuration.showTop.toggle()
+            }
+            GalleryTextTabButton(title: L10n.t("Bottom"), isActive: danmakuStore.configuration.showBottom) {
+              danmakuStore.configuration.showBottom.toggle()
+            }
+            GalleryTextTabButton(title: L10n.t("Color"), isActive: danmakuStore.configuration.showColored) {
+              danmakuStore.configuration.showColored.toggle()
+            }
+          }
+        }
+      }
+      .gallerySculptedSurface(cornerRadius: 14)
     }
   }
 
@@ -1112,6 +1247,75 @@ struct SettingsWindowView: View {
       }
 
       iosSettingsCard(
+        title: L10n.t("Danmaku"),
+        subtitle: L10n.t("Off by default. Remembers your last toggle across sessions.")
+      ) {
+        VStack(alignment: .leading, spacing: 14) {
+          Toggle(L10n.t("Enable Danmaku"), isOn: $danmakuStore.isEnabled)
+            .tint(theaterAccent)
+
+          iosSliderRow(
+            title: L10n.t("Opacity"),
+            valueText: "\(Int((danmakuStore.configuration.opacity * 100).rounded()))%",
+            value: $danmakuStore.configuration.opacity,
+            range: 0.20...1.00,
+            step: 0.05
+          )
+
+          iosSliderRow(
+            title: L10n.t("Font Size"),
+            valueText: "\(Int(danmakuStore.configuration.fontSizePoints.rounded())) pt",
+            value: $danmakuStore.configuration.fontSizePoints,
+            range: 14...32,
+            step: 1
+          )
+
+          iosSliderRow(
+            title: L10n.t("Speed"),
+            valueText: String(format: "%.1fx", danmakuStore.configuration.speedMultiplier),
+            value: $danmakuStore.configuration.speedMultiplier,
+            range: 0.5...2.0,
+            step: 0.1
+          )
+
+          HStack(spacing: 8) {
+            ForEach([25, 50, 75, 100], id: \.self) { percent in
+              let active = danmakuStore.configuration.displayAreaPercent == percent
+              Button {
+                danmakuStore.configuration.displayAreaPercent = percent
+              } label: {
+                Text(percent == 100 ? L10n.t("Full") : "\(percent)%")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(active ? .white : TheaterTheme.textPrimary)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 6)
+                  .background(Capsule().fill(active ? theaterAccent : TheaterTheme.surfacePlaceholder))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+
+          Toggle(L10n.t("Allow Overlap"), isOn: $danmakuStore.configuration.allowOverlap)
+            .tint(theaterAccent)
+
+          HStack(spacing: 8) {
+            iosFilterChip(L10n.t("Scroll"), isOn: $danmakuStore.configuration.showScroll)
+            iosFilterChip(L10n.t("Top"), isOn: $danmakuStore.configuration.showTop)
+            iosFilterChip(L10n.t("Bottom"), isOn: $danmakuStore.configuration.showBottom)
+            iosFilterChip(L10n.t("Color"), isOn: $danmakuStore.configuration.showColored)
+          }
+
+          if danmakuStore.configuration != .default {
+            Button(L10n.t("Reset")) {
+              danmakuStore.resetAppearanceToDefaults()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(theaterAccent)
+          }
+        }
+      }
+
+      iosSettingsCard(
         title: L10n.t("Subtitle Appearance"),
         subtitle: L10n.t("Customize text size and backdrop contrast for overlay subtitles.")
       ) {
@@ -1426,6 +1630,20 @@ struct SettingsWindowView: View {
     }
   }
 
+  private func iosFilterChip(_ title: String, isOn: Binding<Bool>) -> some View {
+    Button {
+      isOn.wrappedValue.toggle()
+    } label: {
+      Text(title)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(isOn.wrappedValue ? .white : TheaterTheme.textSecondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(isOn.wrappedValue ? theaterAccent : TheaterTheme.surfacePlaceholder))
+    }
+    .buttonStyle(.plain)
+  }
+
   private func iosSettingsCard<Content: View>(
     title: String,
     subtitle: String?,
@@ -1490,10 +1708,17 @@ struct SettingsWindowView: View {
     defer { isCheckingHealth = false }
     let start = Date.now
     do {
-      _ = try await container.relayClient.checkHealth()
+      let status = try await container.relayClient.checkHealthStatus()
       let ms = max(Int(Date.now.timeIntervalSince(start) * 1000), 1)
       relayHealthOK = true
-      relayHealthStatus = "OK · \(ms) ms"
+      if let danmu = status.danmu {
+        let danmuSummary = danmu.enabled
+          ? L10n.format("Danmaku Ready (%lld)", danmu.upstreams)
+          : L10n.t("Danmaku Off")
+        relayHealthStatus = "OK · \(ms) ms · \(danmuSummary)"
+      } else {
+        relayHealthStatus = "OK · \(ms) ms"
+      }
     } catch {
       relayHealthOK = false
       relayHealthStatus = L10n.format("Failed: %@", error.localizedDescription)

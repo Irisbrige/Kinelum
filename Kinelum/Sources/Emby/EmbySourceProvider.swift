@@ -1016,8 +1016,23 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
         audioSummary: audioSummary,
         bitRate: ms.bitrate,
         fileSizeBytes: ms.size,
-        latencyMs: latencyMs
+        latencyMs: latencyMs,
+        fileName: Self.extractFileName(from: ms.path)
       )
     }
+  }
+
+  private nonisolated static func extractFileName(from path: String?) -> String? {
+    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    let lower = raw.lowercased()
+    if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("rtsp://") {
+      return nil
+    }
+    let normalized = raw.replacingOccurrences(of: "\\", with: "/")
+    let last = normalized.split(separator: "/").last.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let last, !last.isEmpty else { return nil }
+    return last
   }
 }

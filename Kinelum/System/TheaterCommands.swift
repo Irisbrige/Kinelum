@@ -169,6 +169,13 @@ struct TheaterCommands: Commands {
         session?.resetRate()
       }
       .disabled(session == nil)
+
+      Divider()
+
+      Button(L10n.t(session?.danmaku.isEnabled == true ? "Hide Danmaku" : "Show Danmaku")) {
+        session?.toggleDanmaku()
+      }
+      .disabled(session == nil)
     }
 
     CommandMenu(L10n.t("Audio")) {

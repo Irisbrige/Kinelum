@@ -548,4 +548,88 @@ final class TheaterStore {
     }
     try modelContext.save()
   }
+
+  // MARK: - Danmaku Bindings
+
+  func danmakuBinding(forKey key: String) throws -> DanmakuBinding? {
+    let targetKey = key
+    var descriptor = FetchDescriptor<DanmakuBindingRecord>(
+      predicate: #Predicate { $0.bindingKey == targetKey }
+    )
+    descriptor.fetchLimit = 1
+    return try modelContext.fetch(descriptor).first?.toValue()
+  }
+
+  func upsertDanmakuBinding(_ binding: DanmakuBinding) throws {
+    let targetKey = binding.bindingKey
+    var descriptor = FetchDescriptor<DanmakuBindingRecord>(
+      predicate: #Predicate { $0.bindingKey == targetKey }
+    )
+    descriptor.fetchLimit = 1
+
+    if let existing = try modelContext.fetch(descriptor).first {
+      existing.scopeRaw = binding.scope.rawValue
+      existing.canonicalKey = binding.canonicalKey
+      existing.animeID = binding.animeID
+      existing.animeTitle = binding.animeTitle
+      existing.episodeID = binding.episodeID
+      existing.episodeTitle = binding.episodeTitle
+      existing.sourceTag = binding.sourceTag
+      existing.timeOffsetSeconds = binding.timeOffsetSeconds
+      existing.episodeNumberOffset = binding.episodeNumberOffset
+      existing.isManualOverride = binding.isManualOverride
+      existing.updatedAt = .now
+    } else {
+      let record = DanmakuBindingRecord(
+        bindingKey: binding.bindingKey,
+        scope: binding.scope,
+        canonicalKey: binding.canonicalKey,
+        animeID: binding.animeID,
+        animeTitle: binding.animeTitle,
+        episodeID: binding.episodeID,
+        episodeTitle: binding.episodeTitle,
+        sourceTag: binding.sourceTag,
+        timeOffsetSeconds: binding.timeOffsetSeconds,
+        episodeNumberOffset: binding.episodeNumberOffset,
+        isManualOverride: binding.isManualOverride,
+        updatedAt: binding.updatedAt
+      )
+      modelContext.insert(record)
+    }
+    try modelContext.save()
+  }
+
+  func updateDanmakuTimeOffset(forKey key: String, offsetSeconds: Double) throws {
+    let targetKey = key
+    var descriptor = FetchDescriptor<DanmakuBindingRecord>(
+      predicate: #Predicate { $0.bindingKey == targetKey }
+    )
+    descriptor.fetchLimit = 1
+    guard let existing = try modelContext.fetch(descriptor).first else { return }
+    existing.timeOffsetSeconds = offsetSeconds
+    existing.updatedAt = .now
+    try modelContext.save()
+  }
+
+  func deleteDanmakuBinding(forKey key: String) throws {
+    let targetKey = key
+    let descriptor = FetchDescriptor<DanmakuBindingRecord>(
+      predicate: #Predicate { $0.bindingKey == targetKey }
+    )
+    for existing in try modelContext.fetch(descriptor) {
+      modelContext.delete(existing)
+    }
+    try modelContext.save()
+  }
+
+  func deleteDanmakuBindings(forCanonicalKey key: String) throws {
+    let targetKey: String? = key
+    let descriptor = FetchDescriptor<DanmakuBindingRecord>(
+      predicate: #Predicate { $0.canonicalKey == targetKey }
+    )
+    for existing in try modelContext.fetch(descriptor) {
+      modelContext.delete(existing)
+    }
+    try modelContext.save()
+  }
 }

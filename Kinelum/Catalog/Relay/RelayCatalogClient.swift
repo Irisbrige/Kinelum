@@ -12,6 +12,8 @@ nonisolated enum RelayClientError: Error, LocalizedError, Equatable, Sendable {
   case pathNotAllowed
   case rateLimited(retryAfterSeconds: Int?)
   case imdbUnavailable(retryAfterSeconds: Int?)
+  case danmuUnavailable(retryAfterSeconds: Int?)
+  case badRequest(String)
   case upstreamUnavailable(statusCode: Int, message: String)
   case decodingFailed(String)
   case networkFailure(String)
@@ -40,6 +42,14 @@ nonisolated enum RelayClientError: Error, LocalizedError, Equatable, Sendable {
       } else {
         "IMDb ratings dataset is unavailable on Relay."
       }
+    case let .danmuUnavailable(retryAfter):
+      if let retryAfter {
+        "Danmaku relay is unavailable. Please retry after \(retryAfter)s."
+      } else {
+        "Danmaku relay is not configured or unavailable."
+      }
+    case let .badRequest(message):
+      "Bad request to Relay: \(message)"
     case let .upstreamUnavailable(statusCode, message):
       "Relay upstream error (\(statusCode)): \(message)"
     case let .decodingFailed(detail):
@@ -82,10 +92,16 @@ nonisolated struct RelayIMDbDatasetStatus: Decodable, Equatable, Sendable {
   let updatedAt: TimeInterval
 }
 
+nonisolated struct RelayDanmuStatus: Decodable, Equatable, Sendable {
+  let enabled: Bool
+  let upstreams: Int
+}
+
 nonisolated struct RelayHealthStatus: Decodable, Equatable, Sendable {
   let status: String
   let ts: TimeInterval
   let imdb: RelayIMDbDatasetStatus?
+  let danmu: RelayDanmuStatus?
 }
 
 private nonisolated struct IMDbBatchRatingsResponseDTO: Decodable, Sendable {
@@ -412,6 +428,77 @@ actor RelayCatalogClient {
     return results
   }
 
+  /// 弹幕中继 GET 请求（超时默认 35s，不修改 TMDB 目录离线降级状态）
+  func getDanmuData(
+    path: String,
+    queryItems: [URLQueryItem] = [],
+    timeoutInterval: TimeInterval = 35
+  ) async throws -> Data {
+    guard configuration.isConfigured else {
+      throw RelayClientError.missingSigningSecret
+    }
+    guard path.hasPrefix("/v1/danmu/") else {
+      throw RelayClientError.pathNotAllowed
+    }
+    guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false) else {
+      throw RelayClientError.invalidURL
+    }
+    components.path = path
+    if !queryItems.isEmpty {
+      components.queryItems = queryItems
+    }
+    guard let url = components.url else {
+      throw RelayClientError.invalidURL
+    }
+    return try await performSignedRequest(
+      url: url,
+      method: "GET",
+      body: nil,
+      contentType: nil,
+      timeoutInterval: timeoutInterval,
+      allowClockRetry: true,
+      logNotFoundAsDebug: true
+    )
+  }
+
+  /// 弹幕中继 POST JSON 请求（请求体不参与签名，限制 1 MiB，不修改 TMDB 目录离线降级状态）
+  func postDanmuJSON<Body: Encodable & Sendable>(
+    path: String,
+    queryItems: [URLQueryItem] = [],
+    body: Body,
+    timeoutInterval: TimeInterval = 35
+  ) async throws -> Data {
+    guard configuration.isConfigured else {
+      throw RelayClientError.missingSigningSecret
+    }
+    guard path.hasPrefix("/v1/danmu/") else {
+      throw RelayClientError.pathNotAllowed
+    }
+    let bodyData = try encoder.encode(body)
+    guard bodyData.count <= 1_048_576 else {
+      throw RelayClientError.badRequest("Request body exceeds 1 MiB limit")
+    }
+    guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false) else {
+      throw RelayClientError.invalidURL
+    }
+    components.path = path
+    if !queryItems.isEmpty {
+      components.queryItems = queryItems
+    }
+    guard let url = components.url else {
+      throw RelayClientError.invalidURL
+    }
+    return try await performSignedRequest(
+      url: url,
+      method: "POST",
+      body: bodyData,
+      contentType: "application/json",
+      timeoutInterval: timeoutInterval,
+      allowClockRetry: true,
+      logNotFoundAsDebug: true
+    )
+  }
+
   /// 检查 Relay 健康状态并返回服务端 Unix 时间戳
   func checkHealth() async throws -> TimeInterval {
     try await checkHealthStatus().ts
@@ -539,13 +626,22 @@ actor RelayCatalogClient {
 
   private func performSignedRequest(
     url: URL,
+    method: String = "GET",
+    body: Data? = nil,
+    contentType: String? = nil,
+    timeoutInterval: TimeInterval = 15,
     allowClockRetry: Bool,
     logNotFoundAsDebug: Bool = false
   ) async throws -> Data {
+    let upperMethod = method.uppercased()
     var request = URLRequest(url: url)
-    request.httpMethod = "GET"
-    request.timeoutInterval = 15
+    request.httpMethod = upperMethod
+    request.timeoutInterval = timeoutInterval
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let body {
+      request.httpBody = body
+      request.setValue(contentType ?? "application/json", forHTTPHeaderField: "Content-Type")
+    }
     RelayRequestSigner.sign(
       request: &request,
       configuration: configuration,
@@ -561,7 +657,7 @@ actor RelayCatalogClient {
 
     if (200..<300).contains(http.statusCode) {
       let cacheStatus = http.value(forHTTPHeaderField: "X-Kinelum-Cache") ?? "unknown"
-      relayClientLogger.debug("GET \(url.path, privacy: .public) -> \(http.statusCode) [cache=\(cacheStatus, privacy: .public)]")
+      relayClientLogger.debug("\(upperMethod, privacy: .public) \(url.path, privacy: .public) -> \(http.statusCode) [cache=\(cacheStatus, privacy: .public)]")
       return data
     }
 
@@ -571,11 +667,11 @@ actor RelayCatalogClient {
     let reqID = http.value(forHTTPHeaderField: "X-Kinelum-Request-Id") ?? "-"
     if logNotFoundAsDebug && http.statusCode == 404 {
       relayClientLogger.debug(
-        "GET \(url.path, privacy: .public) -> 404 [code=\(code ?? "none", privacy: .public), requestId=\(reqID, privacy: .public)]"
+        "\(upperMethod, privacy: .public) \(url.path, privacy: .public) -> 404 [code=\(code ?? "none", privacy: .public), requestId=\(reqID, privacy: .public)]"
       )
     } else {
       relayClientLogger.error(
-        "GET \(url.path, privacy: .public) failed: status=\(http.statusCode), code=\(code ?? "none", privacy: .public), message=\(message, privacy: .public), requestId=\(reqID, privacy: .public)"
+        "\(upperMethod, privacy: .public) \(url.path, privacy: .public) failed: status=\(http.statusCode), code=\(code ?? "none", privacy: .public), message=\(message, privacy: .public), requestId=\(reqID, privacy: .public)"
       )
     }
 
@@ -585,6 +681,10 @@ actor RelayCatalogClient {
         clockOffsetSeconds = serverTime - Date.now.timeIntervalSince1970
         return try await performSignedRequest(
           url: url,
+          method: upperMethod,
+          body: body,
+          contentType: contentType,
+          timeoutInterval: timeoutInterval,
           allowClockRetry: false,
           logNotFoundAsDebug: logNotFoundAsDebug
         )
@@ -592,6 +692,8 @@ actor RelayCatalogClient {
     }
 
     switch (http.statusCode, code) {
+    case (400, _):
+      throw RelayClientError.badRequest(message)
     case (401, "ERR_NONCE_REPLAYED"):
       throw RelayClientError.nonceReplayed
     case (401, _):
@@ -604,6 +706,9 @@ actor RelayCatalogClient {
     case (503, "ERR_IMDB_UNAVAILABLE"):
       let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
       throw RelayClientError.imdbUnavailable(retryAfterSeconds: retryAfter)
+    case (503, "ERR_DANMU_UNAVAILABLE"):
+      let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+      throw RelayClientError.danmuUnavailable(retryAfterSeconds: retryAfter)
     default:
       throw RelayClientError.upstreamUnavailable(statusCode: http.statusCode, message: message)
     }
