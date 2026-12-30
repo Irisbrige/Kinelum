@@ -343,7 +343,7 @@ struct SourceBrowseView: View {
   private var macFilterControls: some View {
     HStack(spacing: 16) {
       Menu {
-        ForEach(SourceBrowseSort.allCases) { option in
+        ForEach(source.kind.supportedBrowseSorts) { option in
           Button {
             filter.sort = option
           } label: {
@@ -402,48 +402,52 @@ struct SourceBrowseView: View {
         .fixedSize()
       }
 
-      if isLibraryOrFolder {
-        Menu {
-          ForEach(SourceBrowseEraFilter.allCases) { era in
-            Button {
-              filter.era = era
-            } label: {
-              if filter.era == era {
-                Label(era.title, systemImage: "checkmark")
-              } else {
-                Text(era.title)
+      if isLibraryOrFolder && (source.kind.supportsBrowseEraFilter || source.kind.supportsBrowseRatingFilter) {
+        if source.kind.supportsBrowseEraFilter {
+          Menu {
+            ForEach(SourceBrowseEraFilter.allCases) { era in
+              Button {
+                filter.era = era
+              } label: {
+                if filter.era == era {
+                  Label(era.title, systemImage: "checkmark")
+                } else {
+                  Text(era.title)
+                }
               }
             }
+          } label: {
+            GalleryInlineMenuLabel(
+              title: filter.era.title,
+              isActive: filter.era != .all
+            )
           }
-        } label: {
-          GalleryInlineMenuLabel(
-            title: filter.era.title,
-            isActive: filter.era != .all
-          )
+          .menuStyle(.borderlessButton)
+          .fixedSize()
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
 
-        Menu {
-          ForEach(SourceBrowseRatingFilter.allCases) { rating in
-            Button {
-              filter.rating = rating
-            } label: {
-              if filter.rating == rating {
-                Label(rating.title, systemImage: "checkmark")
-              } else {
-                Text(rating.title)
+        if source.kind.supportsBrowseRatingFilter {
+          Menu {
+            ForEach(SourceBrowseRatingFilter.allCases) { rating in
+              Button {
+                filter.rating = rating
+              } label: {
+                if filter.rating == rating {
+                  Label(rating.title, systemImage: "checkmark")
+                } else {
+                  Text(rating.title)
+                }
               }
             }
+          } label: {
+            GalleryInlineMenuLabel(
+              title: filter.rating.title,
+              isActive: filter.rating != .all
+            )
           }
-        } label: {
-          GalleryInlineMenuLabel(
-            title: filter.rating.title,
-            isActive: filter.rating != .all
-          )
+          .menuStyle(.borderlessButton)
+          .fixedSize()
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
       }
 
       Menu {
@@ -485,7 +489,7 @@ struct SourceBrowseView: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
         Menu {
-          ForEach(SourceBrowseSort.allCases) { option in
+          ForEach(source.kind.supportedBrowseSorts) { option in
             Button {
               filter.sort = option
             } label: {
@@ -559,48 +563,52 @@ struct SourceBrowseView: View {
           .buttonStyle(.plain)
         }
 
-        if isLibraryOrFolder {
-          Menu {
-            ForEach(SourceBrowseEraFilter.allCases) { era in
-              Button {
-                filter.era = era
-              } label: {
-                if filter.era == era {
-                  Label(era.title, systemImage: "checkmark")
-                } else {
-                  Text(era.title)
+        if isLibraryOrFolder && (source.kind.supportsBrowseEraFilter || source.kind.supportsBrowseRatingFilter) {
+          if source.kind.supportsBrowseEraFilter {
+            Menu {
+              ForEach(SourceBrowseEraFilter.allCases) { era in
+                Button {
+                  filter.era = era
+                } label: {
+                  if filter.era == era {
+                    Label(era.title, systemImage: "checkmark")
+                  } else {
+                    Text(era.title)
+                  }
                 }
               }
+            } label: {
+              browseFilterPill(
+                icon: "calendar",
+                title: filter.era.title,
+                isActive: filter.era != .all
+              )
             }
-          } label: {
-            browseFilterPill(
-              icon: "calendar",
-              title: filter.era.title,
-              isActive: filter.era != .all
-            )
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
 
-          Menu {
-            ForEach(SourceBrowseRatingFilter.allCases) { rating in
-              Button {
-                filter.rating = rating
-              } label: {
-                if filter.rating == rating {
-                  Label(rating.title, systemImage: "checkmark")
-                } else {
-                  Text(rating.title)
+          if source.kind.supportsBrowseRatingFilter {
+            Menu {
+              ForEach(SourceBrowseRatingFilter.allCases) { rating in
+                Button {
+                  filter.rating = rating
+                } label: {
+                  if filter.rating == rating {
+                    Label(rating.title, systemImage: "checkmark")
+                  } else {
+                    Text(rating.title)
+                  }
                 }
               }
+            } label: {
+              browseFilterPill(
+                icon: "star",
+                title: filter.rating.title,
+                isActive: filter.rating != .all
+              )
             }
-          } label: {
-            browseFilterPill(
-              icon: "star",
-              title: filter.rating.title,
-              isActive: filter.rating != .all
-            )
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
         }
 
         if filter.hasActiveFilters {

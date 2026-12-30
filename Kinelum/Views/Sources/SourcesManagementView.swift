@@ -17,7 +17,7 @@ struct SourcesManagementView: View {
 
   @State private var sources: [MediaSourceConfig] = []
   @State private var connectionStatuses: [UUID: ConnectionBanner] = [:]
-  @State private var editorMode: EmbySourceEditorSheet.Mode?
+  @State private var editorMode: MediaSourceEditorSheet.Mode?
   @State private var errorMessage: String?
 
   private var appearanceMode: AppearanceMode {
@@ -47,11 +47,18 @@ struct SourcesManagementView: View {
               ? nil
               : L10n.format("%lld of %lld enabled", sources.filter(\.isEnabled).count, sources.count)
           ) {
-            Button {
-              editorMode = .add(nextPriority: sources.count)
+            Menu {
+              ForEach(MediaSourceKind.allCases, id: \.self) { kind in
+                Button {
+                  editorMode = .add(kind: kind, nextPriority: sources.count)
+                } label: {
+                  Label(kind.displayName, systemImage: kind == .drivemby ? "cloud" : "server.rack")
+                }
+              }
             } label: {
-              Label(L10n.t("Add Emby Source"), systemImage: "plus")
+              Label(L10n.t("Add Source"), systemImage: "plus")
             }
+            .menuStyle(.borderlessButton)
             .buttonStyle(CinemaGlassButtonStyle(compact: true))
             .padding(.trailing, 40)
           }
@@ -99,8 +106,14 @@ struct SourcesManagementView: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem {
-        Button {
-          editorMode = .add(nextPriority: sources.count)
+        Menu {
+          ForEach(MediaSourceKind.allCases, id: \.self) { kind in
+            Button {
+              editorMode = .add(kind: kind, nextPriority: sources.count)
+            } label: {
+              Label(kind.displayName, systemImage: kind == .drivemby ? "cloud" : "server.rack")
+            }
+          }
         } label: {
           Label(L10n.t("Add Source"), systemImage: "plus")
         }
@@ -108,7 +121,7 @@ struct SourcesManagementView: View {
     }
     #endif
     .sheet(item: $editorMode) { mode in
-      EmbySourceEditorSheet(mode: mode) {
+      MediaSourceEditorSheet(mode: mode) {
         if let id = mode.editingConfig?.id {
           connectionStatuses.removeValue(forKey: id)
         }
@@ -132,18 +145,18 @@ struct SourcesManagementView: View {
       Image(systemName: "server.rack")
         .font(.system(size: 32, weight: .ultraLight))
         .foregroundStyle(TheaterTheme.textTertiary)
-      Text(L10n.t("Connect Your Emby Servers"))
+      Text(L10n.t("Connect Your Media Sources"))
         .font(.system(size: 17, weight: .medium))
         .foregroundStyle(TheaterTheme.textPrimary)
-      Text(L10n.t("Add one or more Emby servers to unlock Direct Play streaming and live multi-source selection across the entire catalog."))
+      Text(L10n.t("Add one or more Emby or Drivemby sources to unlock Direct Play streaming and live multi-source selection across the entire catalog."))
         .font(.system(size: 13))
         .foregroundStyle(TheaterTheme.textSecondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: 400)
       Button {
-        editorMode = .add(nextPriority: sources.count)
+        editorMode = .add(kind: .emby, nextPriority: sources.count)
       } label: {
-        Label(L10n.t("Add Emby Source"), systemImage: "plus")
+        Label(L10n.t("Add Source"), systemImage: "plus")
       }
       .buttonStyle(CinemaPrimaryButtonStyle(compact: true))
       .padding(.top, 6)
@@ -188,6 +201,13 @@ struct SourcesManagementView: View {
           Text(source.displayName)
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(TheaterTheme.textPrimary)
+
+          Text(source.kind.displayName)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(TheaterTheme.textSecondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(TheaterTheme.surfacePlaceholder, in: Capsule())
 
           Text(source.baseURL.host ?? source.baseURL.absoluteString)
             .font(.system(size: 11.5))
@@ -309,9 +329,17 @@ struct SourcesManagementView: View {
     return VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
-          Text(source.displayName)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(TheaterTheme.textPrimary)
+          HStack(spacing: 6) {
+            Text(source.displayName)
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(TheaterTheme.textPrimary)
+            Text(source.kind.displayName)
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(TheaterTheme.textSecondary)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 1.5)
+              .background(TheaterTheme.surfacePlaceholder, in: Capsule())
+          }
           Text(source.baseURL.absoluteString)
             .font(.caption)
             .foregroundStyle(TheaterTheme.textTertiary)
@@ -399,7 +427,11 @@ struct SourcesManagementView: View {
       HStack(spacing: 6) {
         Text(source.enablePlayableIndex ? L10n.format("%lld indexed", indexedCount) : L10n.t("On Demand"))
         Text("·")
-        Text(source.syncWatchProgress ? L10n.t("Progress sync on") : L10n.t("Progress sync off"))
+        if source.kind.supportsWatchProgressSync {
+          Text(source.syncWatchProgress ? L10n.t("Progress sync on") : L10n.t("Progress sync off"))
+        } else {
+          Text(L10n.t("Read-only"))
+        }
         if let lastConnected = source.lastConnectedAt {
           Text("·")
           Text(lastConnected.formatted(.relative(presentation: .named)))

@@ -8,6 +8,7 @@ nonisolated enum EmbyAPIError: Error, LocalizedError, Equatable, Sendable, Media
   case missingUserID
   case unauthorized
   case httpFailure(statusCode: Int, message: String)
+  case structuredFailure(statusCode: Int, code: String?, message: String, retryAfterSeconds: Int?)
   case networkFailure(String)
   case decodingFailure(String)
 
@@ -25,6 +26,12 @@ nonisolated enum EmbyAPIError: Error, LocalizedError, Equatable, Sendable, Media
       "Emby authentication failed or token expired (401)."
     case let .httpFailure(code, message):
       "Emby server returned HTTP \(code): \(message)"
+    case let .structuredFailure(statusCode, code, message, _):
+      if let code, !code.isEmpty {
+        "Server returned HTTP \(statusCode) (\(code)): \(message)"
+      } else {
+        "Server returned HTTP \(statusCode): \(message)"
+      }
     case let .networkFailure(detail):
       "Unable to reach Emby server: \(detail)"
     case let .decodingFailure(detail):
@@ -102,20 +109,54 @@ actor EmbyAPIClient {
     return try decode([EmbyUserDTO].self, from: data)
   }
 
+  func fetchUser(
+    baseURL: URL,
+    userID: String,
+    secret: MediaSourceSecret
+  ) async throws -> EmbyUserDTO {
+    let url = try buildURL(baseURL: baseURL, path: "/emby/Users/\(userID)")
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyUserDTO.self, from: data)
+  }
+
+  func fetchServerDomains(
+    baseURL: URL,
+    secret: MediaSourceSecret
+  ) async throws -> [EmbyServerDomainDTO] {
+    let url = try buildURL(baseURL: baseURL, path: "/emby/System/Ext/ServerDomains")
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyServerDomainsResponseDTO.self, from: data).data ?? []
+  }
+
   func fetchItemDetail(
     baseURL: URL,
     userID: String,
     itemID: String,
-    secret: MediaSourceSecret
+    secret: MediaSourceSecret,
+    includeChaptersField: Bool = true
   ) async throws -> EmbyItemDTO {
+    let queryItems = includeChaptersField ? [URLQueryItem(name: "Fields", value: "Chapters")] : []
     let url = try buildURL(
       baseURL: baseURL,
       path: "/emby/Users/\(userID)/Items/\(itemID)",
-      queryItems: [URLQueryItem(name: "Fields", value: "Chapters")]
+      queryItems: queryItems
     )
     let request = makeAuthorizedRequest(url: url, secret: secret)
     let data = try await execute(request)
     return try decode(EmbyItemDTO.self, from: data)
+  }
+
+  func fetchSeasons(
+    baseURL: URL,
+    seriesID: String,
+    secret: MediaSourceSecret
+  ) async throws -> [EmbyItemDTO] {
+    let url = try buildURL(baseURL: baseURL, path: "/emby/Shows/\(seriesID)/Seasons")
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemsResponseDTO.self, from: data).items
   }
 
   func fetchUserViews(
@@ -148,6 +189,25 @@ actor EmbyAPIClient {
     let request = makeAuthorizedRequest(url: url, secret: secret)
     let data = try await execute(request)
     return try decode(EmbyItemsResponseDTO.self, from: data).items
+  }
+
+  func fetchGenresPage(
+    baseURL: URL,
+    secret: MediaSourceSecret,
+    startIndex: Int = 0,
+    limit: Int = 200
+  ) async throws -> EmbyItemsResponseDTO {
+    let url = try buildURL(
+      baseURL: baseURL,
+      path: "/emby/Genres",
+      queryItems: [
+        URLQueryItem(name: "StartIndex", value: String(max(startIndex, 0))),
+        URLQueryItem(name: "Limit", value: String(min(max(limit, 1), 200))),
+      ]
+    )
+    let request = makeAuthorizedRequest(url: url, secret: secret)
+    let data = try await execute(request)
+    return try decode(EmbyItemsResponseDTO.self, from: data)
   }
 
   func fetchItemsPage(
@@ -194,52 +254,114 @@ actor EmbyAPIClient {
     seriesID: String,
     season: Int,
     userID: String,
-    secret: MediaSourceSecret
+    secret: MediaSourceSecret,
+    startIndex: Int? = nil,
+    limit: Int? = nil
   ) async throws -> [EmbyItemDTO] {
+    try await fetchEpisodesPage(
+      baseURL: baseURL,
+      seriesID: seriesID,
+      season: season,
+      userID: userID,
+      secret: secret,
+      startIndex: startIndex,
+      limit: limit
+    ).items
+  }
+
+  func fetchEpisodesPage(
+    baseURL: URL,
+    seriesID: String,
+    season: Int,
+    userID: String,
+    secret: MediaSourceSecret,
+    startIndex: Int? = nil,
+    limit: Int? = nil
+  ) async throws -> EmbyItemsResponseDTO {
+    var queryItems = [
+      URLQueryItem(name: "Season", value: String(season)),
+      URLQueryItem(name: "UserId", value: userID),
+      URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,UserData,Chapters"),
+    ]
+    if let startIndex {
+      queryItems.append(URLQueryItem(name: "StartIndex", value: String(max(startIndex, 0))))
+    }
+    if let limit {
+      queryItems.append(URLQueryItem(name: "Limit", value: String(max(limit, 1))))
+    }
     let url = try buildURL(
       baseURL: baseURL,
       path: "/emby/Shows/\(seriesID)/Episodes",
-      queryItems: [
-        URLQueryItem(name: "Season", value: String(season)),
-        URLQueryItem(name: "UserId", value: userID),
-        URLQueryItem(name: "Fields", value: "MediaSources,ProviderIds,UserData,Chapters"),
-      ]
+      queryItems: queryItems
     )
     let request = makeAuthorizedRequest(url: url, secret: secret)
     let data = try await execute(request)
-    return try decode(EmbyItemsResponseDTO.self, from: data).items
+    return try decode(EmbyItemsResponseDTO.self, from: data)
   }
 
   func fetchPlaybackInfo(
     baseURL: URL,
     itemID: String,
     userID: String,
-    mediaSourceID: String,
-    secret: MediaSourceSecret
+    mediaSourceID: String?,
+    secret: MediaSourceSecret,
+    playbackUserAgent: String? = nil,
+    useMinimalBody: Bool = false
   ) async throws -> EmbyPlaybackInfoResponseDTO {
-    let url = try buildURL(
-      baseURL: baseURL,
-      path: "/emby/Items/\(itemID)/PlaybackInfo",
-      queryItems: [
+    let trimmedSourceID = mediaSourceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedSourceID = (trimmedSourceID?.isEmpty == false) ? trimmedSourceID : nil
+
+    let queryItems: [URLQueryItem]
+    let payload: [String: Any]
+    if useMinimalBody {
+      // Drivemby POST 从 JSON body 读取参数，避免与 query string 重复校验冲突
+      queryItems = []
+      var body: [String: Any] = ["UserId": userID]
+      if let normalizedSourceID {
+        body["MediaSourceId"] = normalizedSourceID
+      }
+      if let playbackUserAgent, !playbackUserAgent.isEmpty {
+        body["PlaybackUserAgent"] = playbackUserAgent
+      }
+      payload = body
+    } else {
+      var items = [
         URLQueryItem(name: "UserId", value: userID),
-        URLQueryItem(name: "MediaSourceId", value: mediaSourceID),
         URLQueryItem(name: "IsPlayback", value: "true"),
         URLQueryItem(name: "AutoOpenLiveStream", value: "true"),
       ]
+      if let normalizedSourceID {
+        items.append(URLQueryItem(name: "MediaSourceId", value: normalizedSourceID))
+      }
+      if let playbackUserAgent, !playbackUserAgent.isEmpty {
+        items.append(URLQueryItem(name: "PlaybackUserAgent", value: playbackUserAgent))
+      }
+      queryItems = items
+
+      var body: [String: Any] = [
+        "DeviceProfile": [
+          "Name": "Kinelum",
+          "MaxStreamingBitrate": 140_000_000,
+          "DirectPlayProfiles": [
+            ["Type": "Video"],
+            ["Type": "Audio"],
+          ],
+        ],
+      ]
+      if let playbackUserAgent, !playbackUserAgent.isEmpty {
+        body["PlaybackUserAgent"] = playbackUserAgent
+      }
+      payload = body
+    }
+
+    let url = try buildURL(
+      baseURL: baseURL,
+      path: "/emby/Items/\(itemID)/PlaybackInfo",
+      queryItems: queryItems
     )
     var request = makeAuthorizedRequest(url: url, secret: secret, method: "POST")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    let profilePayload: [String: Any] = [
-      "DeviceProfile": [
-        "Name": "Kinelum",
-        "MaxStreamingBitrate": 140_000_000,
-        "DirectPlayProfiles": [
-          ["Type": "Video"],
-          ["Type": "Audio"],
-        ],
-      ],
-    ]
-    request.httpBody = try JSONSerialization.data(withJSONObject: profilePayload)
+    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
     let data = try await execute(request)
     return try decode(EmbyPlaybackInfoResponseDTO.self, from: data)
   }
@@ -306,20 +428,25 @@ actor EmbyAPIClient {
   func directPlayURL(
     baseURL: URL,
     itemID: String,
-    mediaSourceID: String,
+    mediaSourceID: String?,
     token: String,
     containerExtension: String? = nil
   ) throws -> URL {
     let suffix = containerExtension.map { ".\($0)" } ?? ""
+    var queryItems = [
+      URLQueryItem(name: "Static", value: "true"),
+      URLQueryItem(name: "DeviceId", value: deviceID),
+      URLQueryItem(name: "api_key", value: token),
+    ]
+    if let mediaSourceID = mediaSourceID?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !mediaSourceID.isEmpty
+    {
+      queryItems.append(URLQueryItem(name: "MediaSourceId", value: mediaSourceID))
+    }
     return try buildURL(
       baseURL: baseURL,
       path: "/emby/Videos/\(itemID)/stream\(suffix)",
-      queryItems: [
-        URLQueryItem(name: "Static", value: "true"),
-        URLQueryItem(name: "MediaSourceId", value: mediaSourceID),
-        URLQueryItem(name: "DeviceId", value: deviceID),
-        URLQueryItem(name: "api_key", value: token),
-      ]
+      queryItems: queryItems
     )
   }
 
@@ -344,6 +471,46 @@ actor EmbyAPIClient {
     )
   }
 
+  /// 判断目标 URL 与服务器 baseURL 是否同源（scheme + host + effective port）
+  nonisolated static func isSameOrigin(_ url: URL, as baseURL: URL) -> Bool {
+    guard let lhsScheme = url.scheme?.lowercased(),
+          let rhsScheme = baseURL.scheme?.lowercased(),
+          lhsScheme == rhsScheme,
+          let lhsHost = url.host?.lowercased(),
+          let rhsHost = baseURL.host?.lowercased(),
+          lhsHost == rhsHost
+    else { return false }
+    let lhsPort = url.port ?? (lhsScheme == "https" ? 443 : 80)
+    let rhsPort = baseURL.port ?? (rhsScheme == "https" ? 443 : 80)
+    return lhsPort == rhsPort
+  }
+
+  /// 合并播放请求头：仅在目标 URL 与服务器同源时附加服务器鉴权头，避免向第三方 CDN 泄漏 Token。
+  nonisolated static func mergedPlaybackHeaders(
+    targetURL: URL,
+    baseURL: URL,
+    requiredHeaders: [String: String]?,
+    authHeaders: [String: String],
+    defaultUserAgent: String? = nil
+  ) -> [String: String] {
+    var headers: [String: String] = isSameOrigin(targetURL, as: baseURL) ? authHeaders : [:]
+    if let requiredHeaders {
+      for (key, value) in requiredHeaders {
+        // 以 requiredHeaders 覆盖同键（大小写不敏感）
+        if let existingKey = headers.keys.first(where: { $0.caseInsensitiveCompare(key) == .orderedSame }) {
+          headers.removeValue(forKey: existingKey)
+        }
+        headers[key] = value
+      }
+    }
+    if let defaultUserAgent,
+       !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame })
+    {
+      headers["User-Agent"] = defaultUserAgent
+    }
+    return headers
+  }
+
   // MARK: - Private
 
   private func buildURL(
@@ -355,7 +522,10 @@ actor EmbyAPIClient {
       throw EmbyAPIError.invalidURL
     }
     let basePath = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
-    let cleanSubpath = path.hasPrefix("/") ? path : "/\(path)"
+    var cleanSubpath = path.hasPrefix("/") ? path : "/\(path)"
+    if basePath.lowercased().hasSuffix("/emby"), cleanSubpath.lowercased().hasPrefix("/emby/") {
+      cleanSubpath = String(cleanSubpath.dropFirst("/emby".count))
+    }
     components.path = basePath + cleanSubpath
     if !queryItems.isEmpty {
       components.queryItems = queryItems
@@ -398,6 +568,25 @@ actor EmbyAPIClient {
       throw EmbyAPIError.unauthorized
     }
     guard (200..<300).contains(http.statusCode) else {
+      let method = request.httpMethod ?? "GET"
+      let path = request.url?.path ?? ""
+      let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+      if let envelope = try? decoder.decode(EmbyStructuredErrorEnvelopeDTO.self, from: data),
+         let detail = envelope.error,
+         let message = detail.message?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !message.isEmpty
+      {
+        embyLogger.error(
+          "API error \(method, privacy: .public) \(path, privacy: .public) -> HTTP \(http.statusCode, privacy: .public) code=\(detail.code ?? "-", privacy: .public)"
+        )
+        throw EmbyAPIError.structuredFailure(
+          statusCode: http.statusCode,
+          code: detail.code,
+          message: message,
+          retryAfterSeconds: retryAfter
+        )
+      }
+      embyLogger.error("API error \(method, privacy: .public) \(path, privacy: .public) -> HTTP \(http.statusCode, privacy: .public)")
       let msg = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
       throw EmbyAPIError.httpFailure(statusCode: http.statusCode, message: msg)
     }

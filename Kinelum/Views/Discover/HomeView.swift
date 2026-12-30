@@ -333,7 +333,7 @@ struct HomeView: View {
     }
     .sheet(isPresented: $showingAddSourceSheet) {
       let existingCount = (try? container.store.fetchSources().count) ?? 0
-      EmbySourceEditorSheet(mode: .add(nextPriority: existingCount)) {
+      MediaSourceEditorSheet(mode: .add(kind: .emby, nextPriority: existingCount)) {
         refreshLocalSourceAndWatchlistState()
         refreshContinueWatchingFromCache()
         scheduleContinueWatchingRefresh(force: true)

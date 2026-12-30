@@ -482,7 +482,7 @@ struct SourcePickerSection: View {
           .foregroundStyle(TheaterTheme.textTertiary)
         Text(
           snapshot.sourceStates.isEmpty
-            ? L10n.t("No enabled Emby sources. Add a server in Sources to start streaming.")
+            ? L10n.t("No enabled media sources. Add a server in Sources to start streaming.")
             : L10n.format("No matching stream found across %lld enabled source(s).", snapshot.sourceStates.count)
         )
         .font(.system(size: 13))
@@ -707,6 +707,10 @@ struct SourcePickerSection: View {
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
               CinemaSpecBadge(text: stream.sourceName, tint: theaterAccent)
+
+              if let origin = stream.originLabel, !origin.isEmpty {
+                CinemaSpecBadge(text: origin, tint: TheaterTheme.textSecondary)
+              }
 
               if let res = stream.resolutionBadge {
                 CinemaSpecBadge(text: res, tint: res == "4K" ? TheaterTheme.cinemaGold : TheaterTheme.textSecondary)
@@ -1011,6 +1015,7 @@ private struct MacCuratedStreamCard: View {
 
   private var humanSummaryLine: String {
     var parts: [String] = []
+    if let origin = stream.originLabel, !origin.isEmpty { parts.append(origin) }
     if let hdr = stream.hdrFormat { parts.append(hdr) }
     if let audio = stream.audioSummary, !audio.isEmpty { parts.append(audio) }
     if let size = stream.fileSizeBytes, size > 0 {
@@ -1163,6 +1168,7 @@ private struct MacCuratedStreamRow: View {
 
   private var humanSummaryLine: String {
     var parts: [String] = []
+    if let origin = stream.originLabel, !origin.isEmpty { parts.append(origin) }
     if let res = stream.resolutionBadge { parts.append(res) }
     if let hdr = stream.hdrFormat { parts.append(hdr) }
     if let audio = stream.audioSummary, !audio.isEmpty { parts.append(audio) }
@@ -1332,6 +1338,7 @@ private struct IOSCompactStreamCard: View {
 
   private var specSummary: String {
     [
+      stream.originLabel,
       stream.hdrFormat,
       stream.videoCodec,
       stream.container,

@@ -12,6 +12,7 @@ final class AppContainer {
   let sourceRegistry: MediaSourceRegistry
   let sourceAggregator: SourceAggregator
   let embyProvider: EmbySourceProvider
+  let drivembyProvider: DrivembySourceProvider
   let sleepAssertionManager: SleepAssertionManager
   let nowPlayingBridge: NowPlayingBridge
   let relayConfiguration: RelayConfiguration
@@ -63,6 +64,7 @@ final class AppContainer {
     modelContainer: ModelContainer,
     vault: CredentialVault = CredentialVault(),
     embyProvider: EmbySourceProvider = EmbySourceProvider(),
+    drivembyProvider: DrivembySourceProvider = DrivembySourceProvider(),
     sourceRegistry: MediaSourceRegistry? = nil,
     relayConfiguration: RelayConfiguration = .fromBundle(),
     catalogProvider: (any CatalogProvider)? = nil,
@@ -72,7 +74,8 @@ final class AppContainer {
     self.vault = vault
     self.store = TheaterStore(modelContext: modelContainer.mainContext, vault: vault)
     self.embyProvider = embyProvider
-    let resolvedRegistry = sourceRegistry ?? MediaSourceRegistry(providers: [embyProvider])
+    self.drivembyProvider = drivembyProvider
+    let resolvedRegistry = sourceRegistry ?? MediaSourceRegistry(providers: [embyProvider, drivembyProvider])
     self.sourceRegistry = resolvedRegistry
     self.sourceAggregator = SourceAggregator(registry: resolvedRegistry)
     self.sleepAssertionManager = SleepAssertionManager()
@@ -246,7 +249,7 @@ final class AppContainer {
           let secret = try await store.loadSecret(for: sourceID),
           let provider = sourceRegistry.provider(for: config.kind)
     else {
-      throw EmbyAPIError.unauthorized
+      throw MediaSourceLookupError.missingCredentials
     }
 
     let keys = try await provider.fetchPlayableCanonicalKeys(config: config, secret: secret)

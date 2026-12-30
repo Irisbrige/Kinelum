@@ -1,9 +1,75 @@
 import Foundation
 import KineModel
 
-/// 播放源协议类型（V1.0 聚焦 Emby，预留后续多协议扩展）
+/// 播放源协议类型（Emby 与 Drivemby 为同级一等公民）
 nonisolated enum MediaSourceKind: String, Codable, CaseIterable, Sendable {
   case emby
+  case drivemby
+
+  var displayName: String {
+    switch self {
+    case .emby: "Emby"
+    case .drivemby: "Drivemby"
+    }
+  }
+
+  var defaultServerURLString: String {
+    switch self {
+    case .emby: "https://"
+    case .drivemby: "https://drivemby.com"
+    }
+  }
+
+  var supportsWatchProgressSync: Bool {
+    switch self {
+    case .emby: true
+    case .drivemby: false
+    }
+  }
+
+  var supportsAPIKeyAuth: Bool {
+    switch self {
+    case .emby: true
+    case .drivemby: false
+    }
+  }
+
+  var supportedBrowseSorts: [SourceBrowseSort] {
+    switch self {
+    case .emby: SourceBrowseSort.allCases
+    case .drivemby: [.defaultOrder, .recentlyAdded, .newest, .name]
+    }
+  }
+
+  var supportsBrowseEraFilter: Bool {
+    switch self {
+    case .emby: true
+    case .drivemby: false
+    }
+  }
+
+  var supportsBrowseRatingFilter: Bool {
+    switch self {
+    case .emby: true
+    case .drivemby: false
+    }
+  }
+}
+
+/// 协议无关的源查寻/凭据错误
+nonisolated enum MediaSourceLookupError: Error, LocalizedError, Equatable, Sendable, MediaSourceAuthClassifiable {
+  case missingCredentials
+
+  var isAuthenticationExpired: Bool {
+    true
+  }
+
+  var errorDescription: String? {
+    switch self {
+    case .missingCredentials:
+      "Missing credentials for this media source. Please sign in again."
+    }
+  }
 }
 
 /// 供不同播放源协议实现认证过期（如 HTTP 401）分类，避免聚合层依赖具体协议错误类型
@@ -220,6 +286,7 @@ nonisolated struct ResolvedStream: Identifiable, Hashable, Sendable {
   let fileSizeBytes: Int64?
   let latencyMs: Int?
   let fileName: String?
+  let originLabel: String?
 
   init(
     id: String,
@@ -238,7 +305,8 @@ nonisolated struct ResolvedStream: Identifiable, Hashable, Sendable {
     bitRate: Int64?,
     fileSizeBytes: Int64?,
     latencyMs: Int?,
-    fileName: String? = nil
+    fileName: String? = nil,
+    originLabel: String? = nil
   ) {
     self.id = id
     self.sourceID = sourceID
@@ -257,6 +325,7 @@ nonisolated struct ResolvedStream: Identifiable, Hashable, Sendable {
     self.fileSizeBytes = fileSizeBytes
     self.latencyMs = latencyMs
     self.fileName = fileName
+    self.originLabel = originLabel
   }
 
   var resolutionRank: Int {

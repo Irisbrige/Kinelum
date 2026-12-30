@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// 新增或编辑 Emby 播放源（支持保留 UUID 编辑配置、401 快捷重登、媒体库白名单勾选与可播索引开关）
-struct EmbySourceEditorSheet: View {
+/// 新增或编辑播放源（Emby / Drivemby 同级；支持保留 UUID 编辑配置、401 快捷重登、媒体库白名单勾选与可播索引开关）
+typealias EmbySourceEditorSheet = MediaSourceEditorSheet
+
+struct MediaSourceEditorSheet: View {
   enum Mode: Identifiable {
-    case add(nextPriority: Int)
+    case add(kind: MediaSourceKind = .emby, nextPriority: Int)
     case edit(MediaSourceConfig, focusReauth: Bool = false)
 
     var id: String {
       switch self {
-      case let .add(priority): "add-\(priority)"
+      case let .add(kind, priority): "add-\(kind.rawValue)-\(priority)"
       case let .edit(config, focusReauth): "edit-\(config.id.uuidString)-\(focusReauth)"
       }
     }
@@ -23,6 +25,13 @@ struct EmbySourceEditorSheet: View {
     var shouldFocusReauth: Bool {
       if case let .edit(_, focusReauth) = self { return focusReauth }
       return false
+    }
+
+    var initialKind: MediaSourceKind {
+      switch self {
+      case let .add(kind, _): kind
+      case let .edit(config, _): config.kind
+      }
     }
   }
 
@@ -41,6 +50,7 @@ struct EmbySourceEditorSheet: View {
   let mode: Mode
   let onSaved: () -> Void
 
+  @State private var selectedKind: MediaSourceKind = .emby
   @State private var displayName = ""
   @State private var serverURLString = "https://"
   @State private var authMode: AuthMode = .credentials
@@ -54,6 +64,7 @@ struct EmbySourceEditorSheet: View {
   @State private var enablePlayableIndex = false
   @State private var selectedLibraryIDs: Set<String> = []
   @State private var availableLibraries: [SourceLibrary] = []
+  @State private var serverDomains: [EmbyServerDomainDTO] = []
   @State private var isLoadingLibraries = false
 
   @State private var isTesting = false
@@ -66,42 +77,92 @@ struct EmbySourceEditorSheet: View {
 
     NavigationStack {
       Form {
+        if !mode.isEditing {
+          Section(L10n.t("Source Type")) {
+            Picker(L10n.t("Source Type"), selection: $selectedKind) {
+              ForEach(MediaSourceKind.allCases, id: \.self) { kind in
+                Text(kind.displayName).tag(kind)
+              }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+          }
+        }
+
         if mode.shouldFocusReauth {
           Section {
             HStack(spacing: 10) {
               Image(systemName: "lock.trianglebadge.exclamationmark.fill")
                 .foregroundStyle(TheaterTheme.hdrAmber)
-              Text(L10n.t("This source's token expired (401). Sign in again or enter a new API key to resume streaming without losing source pins."))
-                .font(.caption)
-                .foregroundStyle(TheaterTheme.textSecondary)
+              Text(
+                selectedKind == .drivemby
+                  ? L10n.t("This source's connection password expired (401). Sign in again to resume streaming without losing source pins.")
+                  : L10n.t("This source's token expired (401). Sign in again or enter a new API key to resume streaming without losing source pins.")
+              )
+              .font(.caption)
+              .foregroundStyle(TheaterTheme.textSecondary)
             }
           }
         }
 
         Section(L10n.t("Server")) {
           TextField(L10n.t("Display Name (optional)"), text: $displayName)
-          TextField(L10n.t("Server URL (e.g. https://emby.example.com:8920)"), text: $serverURLString)
-            .autocorrectionDisabled()
+          TextField(
+            selectedKind == .drivemby
+              ? L10n.t("Server URL (e.g. https://drivemby.com)")
+              : L10n.t("Server URL (e.g. https://emby.example.com:8920)"),
+            text: $serverURLString
+          )
+          .autocorrectionDisabled()
+
+          if selectedKind == .drivemby, serverDomains.count > 1 {
+            Menu {
+              ForEach(serverDomains, id: \.url) { domain in
+                Button {
+                  serverURLString = domain.url
+                } label: {
+                  Text("\(domain.name) · \(domain.url)")
+                }
+              }
+            } label: {
+              HStack {
+                Text(L10n.t("Switch Server Node"))
+                  .foregroundStyle(TheaterTheme.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                  .font(.caption)
+                  .foregroundStyle(TheaterTheme.textTertiary)
+              }
+            }
+          }
         }
 
-        Section(L10n.t("Authentication")) {
+        Section {
           if mode.isEditing && !mode.shouldFocusReauth {
             Toggle(L10n.t("Update Credentials / Re-Login"), isOn: $wantsCredentialUpdate)
               .tint(theaterAccent)
           }
 
           if wantsCredentialUpdate {
-            Picker(L10n.t("Method"), selection: $authMode) {
-              ForEach(AuthMode.allCases) { option in
-                Text(option.displayName).tag(option)
+            if selectedKind.supportsAPIKeyAuth {
+              Picker(L10n.t("Method"), selection: $authMode) {
+                ForEach(AuthMode.allCases) { option in
+                  Text(option.displayName).tag(option)
+                }
               }
+              .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
 
-            if authMode == .credentials {
-              TextField(L10n.t("Username"), text: $username)
-                .autocorrectionDisabled()
-              SecureField(L10n.t("Password"), text: $password)
+            if authMode == .credentials || !selectedKind.supportsAPIKeyAuth {
+              TextField(
+                selectedKind == .drivemby ? L10n.t("Email") : L10n.t("Username"),
+                text: $username
+              )
+              .autocorrectionDisabled()
+              SecureField(
+                selectedKind == .drivemby ? L10n.t("Connection Password") : L10n.t("Password"),
+                text: $password
+              )
             } else {
               SecureField(L10n.t("Access Token / API Key"), text: $apiToken)
             }
@@ -116,6 +177,12 @@ struct EmbySourceEditorSheet: View {
               .font(.caption)
               .foregroundStyle(TheaterTheme.textSecondary)
             }
+          }
+        } header: {
+          Text(L10n.t("Authentication"))
+        } footer: {
+          if selectedKind == .drivemby {
+            Text(L10n.t("Create a connection password in Drivemby Console -> Player Connections. Kinelum treats Drivemby as strictly read-only."))
           }
         }
 
@@ -190,8 +257,19 @@ struct EmbySourceEditorSheet: View {
         }
 
         Section(L10n.t("Options")) {
-          Toggle(L10n.t("Sync Watch Progress with Server"), isOn: $syncWatchProgress)
-            .tint(theaterAccent)
+          if selectedKind.supportsWatchProgressSync {
+            Toggle(L10n.t("Sync Watch Progress with Server"), isOn: $syncWatchProgress)
+              .tint(theaterAccent)
+          } else {
+            HStack(spacing: 8) {
+              Image(systemName: "lock.open.fill")
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textTertiary)
+              Text(L10n.t("Read-only source: watch progress stays local in Kinelum."))
+                .font(.caption)
+                .foregroundStyle(TheaterTheme.textSecondary)
+            }
+          }
 
           Toggle(isOn: $enablePlayableIndex) {
             VStack(alignment: .leading, spacing: 2) {
@@ -221,7 +299,7 @@ struct EmbySourceEditorSheet: View {
         }
       }
       .formStyle(.grouped)
-      .navigationTitle(mode.isEditing ? L10n.t("Edit Emby Source") : L10n.t("Add Emby Source"))
+      .navigationTitle(navigationTitle)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(L10n.t("Cancel")) { dismiss() }
@@ -241,13 +319,34 @@ struct EmbySourceEditorSheet: View {
           }
         }
       }
+      .onChange(of: selectedKind) { oldKind, newKind in
+        guard !mode.isEditing else { return }
+        let trimmed = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == oldKind.defaultServerURLString {
+          serverURLString = newKind.defaultServerURLString
+        }
+        authMode = .credentials
+        syncWatchProgress = newKind.supportsWatchProgressSync
+        availableLibraries = []
+        selectedLibraryIDs.removeAll()
+        serverDomains = []
+        statusMessage = nil
+        errorMessage = nil
+      }
       .task {
         await hydrateInitialState()
       }
     }
     #if os(macOS)
-    .frame(minWidth: 500, minHeight: 500)
+    .frame(minWidth: 500, minHeight: 520)
     #endif
+  }
+
+  private var navigationTitle: String {
+    if mode.isEditing {
+      return selectedKind == .drivemby ? L10n.t("Edit Drivemby Source") : L10n.t("Edit Emby Source")
+    }
+    return L10n.t("Add Media Source")
   }
 
   private var canSubmit: Bool {
@@ -255,12 +354,10 @@ struct EmbySourceEditorSheet: View {
     if !wantsCredentialUpdate {
       return existingSecret != nil
     }
-    switch authMode {
-    case .credentials:
+    if !selectedKind.supportsAPIKeyAuth || authMode == .credentials {
       return !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    case .apiKey:
-      return !apiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    return !apiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var parsedURL: URL? {
@@ -274,13 +371,16 @@ struct EmbySourceEditorSheet: View {
   }
 
   private func hydrateInitialState() async {
+    selectedKind = mode.initialKind
     guard case let .edit(config, focusReauth) = mode else {
+      serverURLString = selectedKind.defaultServerURLString
+      syncWatchProgress = selectedKind.supportsWatchProgressSync
       wantsCredentialUpdate = true
       return
     }
     displayName = config.displayName
     serverURLString = config.baseURL.absoluteString
-    syncWatchProgress = config.syncWatchProgress
+    syncWatchProgress = config.kind.supportsWatchProgressSync ? config.syncWatchProgress : false
     enablePlayableIndex = config.enablePlayableIndex
     selectedLibraryIDs = Set(config.includedLibraryIDs)
     wantsCredentialUpdate = focusReauth
@@ -302,30 +402,44 @@ struct EmbySourceEditorSheet: View {
     if !wantsCredentialUpdate, let existingSecret {
       return (existingSecret, existingSecret.username)
     }
-    switch authMode {
-    case .credentials:
-      let auth = try await container.embyProvider.apiClient.authenticateByName(
+    switch selectedKind {
+    case .drivemby:
+      let secret = try await container.drivembyProvider.authenticate(
         baseURL: url,
-        username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-        password: password
+        email: username,
+        connectionPassword: password
       )
-      let secret = MediaSourceSecret(
-        accessToken: auth.accessToken,
-        userID: auth.user.id,
-        username: auth.user.name
-      )
-      return (secret, auth.user.name)
-    case .apiKey:
-      let token = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
-      let tempSecret = MediaSourceSecret(accessToken: token)
-      let users = try? await container.embyProvider.apiClient.fetchUsers(baseURL: url, secret: tempSecret)
-      let secret = MediaSourceSecret(
-        accessToken: token,
-        userID: users?.first?.id,
-        username: users?.first?.name
-      )
-      return (secret, users?.first?.name)
+      return (secret, secret.username)
+    case .emby:
+      switch authMode {
+      case .credentials:
+        let auth = try await container.embyProvider.apiClient.authenticateByName(
+          baseURL: url,
+          username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+          password: password
+        )
+        let secret = MediaSourceSecret(
+          accessToken: auth.accessToken,
+          userID: auth.user.id,
+          username: auth.user.name
+        )
+        return (secret, auth.user.name)
+      case .apiKey:
+        let token = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tempSecret = MediaSourceSecret(accessToken: token)
+        let users = try? await container.embyProvider.apiClient.fetchUsers(baseURL: url, secret: tempSecret)
+        let secret = MediaSourceSecret(
+          accessToken: token,
+          userID: users?.first?.id,
+          username: users?.first?.name
+        )
+        return (secret, users?.first?.name)
+      }
     }
+  }
+
+  private func activeProvider() -> any MediaSourceProvider {
+    container.sourceRegistry.provider(for: selectedKind) ?? container.embyProvider
   }
 
   private func loadLibraries() async {
@@ -334,9 +448,20 @@ struct EmbySourceEditorSheet: View {
     defer { isLoadingLibraries = false }
     do {
       let (secret, _) = try await resolveSecret(for: url)
-      let tempConfig = makeConfig(id: mode.editingConfig?.id ?? UUID(), url: url, name: displayName.isEmpty ? "Emby" : displayName, lastConnectedAt: nil)
-      let libraries = try await container.embyProvider.fetchLibraries(config: tempConfig, secret: secret)
+      let provider = activeProvider()
+      let tempConfig = makeConfig(
+        id: mode.editingConfig?.id ?? UUID(),
+        url: url,
+        name: displayName.isEmpty ? selectedKind.displayName : displayName,
+        lastConnectedAt: nil
+      )
+      let libraries = try await provider.fetchLibraries(config: tempConfig, secret: secret)
       availableLibraries = libraries
+      if selectedKind == .drivemby,
+         let domains = try? await container.drivembyProvider.fetchServerDomains(baseURL: url, secret: secret)
+      {
+        serverDomains = domains
+      }
     } catch {
       if availableLibraries.isEmpty {
         errorMessage = error.localizedDescription
@@ -353,18 +478,24 @@ struct EmbySourceEditorSheet: View {
 
     do {
       let (secret, userName) = try await resolveSecret(for: url)
+      let provider = activeProvider()
       let tempConfig = makeConfig(
         id: mode.editingConfig?.id ?? UUID(),
         url: url,
-        name: displayName.isEmpty ? (url.host ?? "Emby") : displayName,
+        name: displayName.isEmpty ? (url.host ?? selectedKind.displayName) : displayName,
         lastConnectedAt: nil
       )
-      let info = try await container.embyProvider.testConnection(config: tempConfig, secret: secret)
+      let info = try await provider.testConnection(config: tempConfig, secret: secret)
       if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         displayName = info.serverName
       }
-      if let libs = try? await container.embyProvider.fetchLibraries(config: tempConfig, secret: secret) {
+      if let libs = try? await provider.fetchLibraries(config: tempConfig, secret: secret) {
         availableLibraries = libs
+      }
+      if selectedKind == .drivemby,
+         let domains = try? await container.drivembyProvider.fetchServerDomains(baseURL: url, secret: secret)
+      {
+        serverDomains = domains
       }
       let userText = (userName ?? info.userDisplayName).map { " (\($0))" } ?? ""
       statusMessage = L10n.format("Connected to %@ · %lld ms", "\(info.serverName)\(userText)", info.latencyMs)
@@ -381,13 +512,14 @@ struct EmbySourceEditorSheet: View {
 
     do {
       let (secret, _) = try await resolveSecret(for: url)
+      let provider = activeProvider()
       let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-      var finalName = trimmedName.isEmpty ? (url.host ?? "Emby") : trimmedName
+      var finalName = trimmedName.isEmpty ? (url.host ?? selectedKind.displayName) : trimmedName
       let sourceID = mode.editingConfig?.id ?? UUID()
 
       let tempConfig = makeConfig(id: sourceID, url: url, name: finalName, lastConnectedAt: .now)
       if trimmedName.isEmpty,
-         let info = try? await container.embyProvider.testConnection(config: tempConfig, secret: secret)
+         let info = try? await provider.testConnection(config: tempConfig, secret: secret)
       {
         finalName = info.serverName
       }
@@ -420,7 +552,7 @@ struct EmbySourceEditorSheet: View {
     let priority: Int
     let isEnabled: Bool
     switch mode {
-    case let .add(nextPriority):
+    case let .add(_, nextPriority):
       priority = nextPriority
       isEnabled = true
     case let .edit(existing, _):
@@ -429,12 +561,12 @@ struct EmbySourceEditorSheet: View {
     }
     return MediaSourceConfig(
       id: id,
-      kind: .emby,
+      kind: selectedKind,
       displayName: name,
       baseURL: url,
       isEnabled: isEnabled,
       priority: priority,
-      syncWatchProgress: syncWatchProgress,
+      syncWatchProgress: selectedKind.supportsWatchProgressSync ? syncWatchProgress : false,
       enablePlayableIndex: enablePlayableIndex,
       includedLibraryIDs: Array(selectedLibraryIDs).sorted(),
       lastConnectedAt: lastConnectedAt ?? mode.editingConfig?.lastConnectedAt

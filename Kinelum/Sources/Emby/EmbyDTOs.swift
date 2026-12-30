@@ -2,14 +2,35 @@ import Foundation
 
 nonisolated struct EmbySystemInfoDTO: Decodable, Sendable {
   let serverName: String?
+  let productName: String?
   let version: String?
   let id: String?
 
   private enum CodingKeys: String, CodingKey {
     case serverName = "ServerName"
+    case productName = "ProductName"
     case version = "Version"
     case id = "Id"
   }
+}
+
+nonisolated struct EmbyServerDomainDTO: Decodable, Equatable, Sendable {
+  let name: String
+  let url: String
+}
+
+nonisolated struct EmbyServerDomainsResponseDTO: Decodable, Sendable {
+  let ok: Bool?
+  let data: [EmbyServerDomainDTO]?
+}
+
+nonisolated struct EmbyStructuredErrorEnvelopeDTO: Decodable, Sendable {
+  nonisolated struct Detail: Decodable, Sendable {
+    let code: String?
+    let message: String?
+  }
+
+  let error: Detail?
 }
 
 nonisolated struct EmbyUserDTO: Decodable, Sendable {
@@ -84,6 +105,18 @@ nonisolated struct EmbyItemDTO: Decodable, Sendable {
   }
 }
 
+nonisolated struct EmbyMediaSourceOriginDTO: Decodable, Equatable, Sendable {
+  let drive: String?
+  let directory: String?
+  let fileName: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case drive = "Drive"
+    case directory = "Directory"
+    case fileName = "FileName"
+  }
+}
+
 nonisolated struct EmbyMediaSourceDTO: Decodable, Sendable {
   let id: String
   let name: String?
@@ -93,8 +126,10 @@ nonisolated struct EmbyMediaSourceDTO: Decodable, Sendable {
   let size: Int64?
   let bitrate: Int64?
   let directStreamUrl: String?
+  let requiredHttpHeaders: [String: String]?
   let supportsDirectPlay: Bool?
   let mediaStreams: [EmbyMediaStreamDTO]?
+  let origin: EmbyMediaSourceOriginDTO?
 
   private enum CodingKeys: String, CodingKey {
     case id = "Id"
@@ -105,8 +140,10 @@ nonisolated struct EmbyMediaSourceDTO: Decodable, Sendable {
     case size = "Size"
     case bitrate = "Bitrate"
     case directStreamUrl = "DirectStreamUrl"
+    case requiredHttpHeaders = "RequiredHttpHeaders"
     case supportsDirectPlay = "SupportsDirectPlay"
     case mediaStreams = "MediaStreams"
+    case origin = "Origin"
   }
 }
 

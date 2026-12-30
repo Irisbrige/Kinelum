@@ -1203,7 +1203,7 @@ final class TheaterPlaybackSession {
       guard let config = allConfigs.first(where: { $0.id == stream.sourceID }),
             let secret = try await container.store.loadSecret(for: stream.sourceID)
       else {
-        throw EmbyAPIError.unauthorized
+        throw MediaSourceLookupError.missingCredentials
       }
 
       let ticket = try await provider.buildPlaybackTicket(for: stream, config: config, secret: secret)

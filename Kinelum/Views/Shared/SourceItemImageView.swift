@@ -3,13 +3,54 @@ import Foundation
 import Kingfisher
 import SwiftUI
 
+/// 跨 Host 302 重定向时剥离敏感鉴权头，防止将 `X-Emby-Token` 等泄漏给第三方图床或 CDN。
+nonisolated final class RedirectHeaderStrippingDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+  private static let sensitiveHeaderNames = [
+    "X-Emby-Token",
+    "X-Emby-Authorization",
+    "Authorization",
+  ]
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    guard let originalHost = task.originalRequest?.url?.host?.lowercased(),
+          let targetHost = request.url?.host?.lowercased(),
+          originalHost != targetHost
+    else {
+      completionHandler(request)
+      return
+    }
+
+    var sanitized = request
+    for header in Self.sensitiveHeaderNames {
+      if let existing = sanitized.allHTTPHeaderFields?.keys.first(where: {
+        $0.caseInsensitiveCompare(header) == .orderedSame
+      }) {
+        sanitized.setValue(nil, forHTTPHeaderField: existing)
+      }
+    }
+    completionHandler(sanitized)
+  }
+}
+
 /// 协议无关的源端认证缩略图数据提供者（配合 memory-only 缓存，不与 Relay 签名缓存混用）
 nonisolated struct SourceImageDataProvider: ImageDataProvider, Sendable {
+  static let defaultSession: URLSession = {
+    let config = URLSessionConfiguration.default
+    config.timeoutIntervalForRequest = 10
+    return URLSession(configuration: config, delegate: RedirectHeaderStrippingDelegate(), delegateQueue: nil)
+  }()
+
   let url: URL
   let headers: [String: String]
   let session: URLSession
 
-  init(url: URL, headers: [String: String], session: URLSession = .shared) {
+  init(url: URL, headers: [String: String], session: URLSession = Self.defaultSession) {
     self.url = url
     self.headers = headers
     self.session = session

@@ -17,7 +17,11 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     let start = Date.now
     let info = try await apiClient.fetchSystemInfo(baseURL: config.baseURL, secret: secret)
     var userDisplayName: String?
-    if let users = try? await apiClient.fetchUsers(baseURL: config.baseURL, secret: secret) {
+    if let userID = secret.userID, !userID.isEmpty,
+       let user = try? await apiClient.fetchUser(baseURL: config.baseURL, userID: userID, secret: secret)
+    {
+      userDisplayName = user.name
+    } else if let users = try? await apiClient.fetchUsers(baseURL: config.baseURL, secret: secret) {
       if let userID = secret.userID, let match = users.first(where: { $0.id == userID }) {
         userDisplayName = match.name
       } else {
@@ -186,7 +190,6 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
     )
     let mediaSource = info.mediaSources?.first(where: { $0.id == stream.mediaSourceID })
       ?? info.mediaSources?.first
-    let headers = await apiClient.authHeaders(secret: secret)
 
     let containerExt = Self.normalizedContainerExtension(mediaSource?.container ?? stream.container)
     let playURL: URL
@@ -209,6 +212,14 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       )
     }
 
+    let authHeaders = await apiClient.authHeaders(secret: secret)
+    let playbackHeaders = EmbyAPIClient.mergedPlaybackHeaders(
+      targetURL: playURL,
+      baseURL: config.baseURL,
+      requiredHeaders: mediaSource?.requiredHttpHeaders,
+      authHeaders: authHeaders
+    )
+
     var externalSubtitles: [ExternalSubtitleOption] = []
     for sub in (mediaSource?.mediaStreams ?? []) where sub.type == "Subtitle" && sub.isExternal == true {
       let format = (sub.codec ?? "srt").lowercased()
@@ -220,13 +231,14 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
         codec: format,
         deliveryPath: sub.deliveryUrl
       ) {
+        let subHeaders = EmbyAPIClient.isSameOrigin(subURL, as: config.baseURL) ? authHeaders : [:]
         externalSubtitles.append(
           ExternalSubtitleOption(
             id: "\(stream.mediaSourceID)-sub-\(sub.index)",
             title: sub.displayTitle ?? sub.language?.uppercased() ?? "Subtitle \(sub.index)",
             languageCode: sub.language,
             url: subURL,
-            httpHeaders: headers,
+            httpHeaders: subHeaders,
             format: format
           )
         )
@@ -243,7 +255,7 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
 
     return PlaybackTicket(
       stream: stream,
-      playbackSource: PlaybackSource(url: playURL, httpHeaders: headers),
+      playbackSource: PlaybackSource(url: playURL, httpHeaders: playbackHeaders),
       externalSubtitles: externalSubtitles,
       introRange: markers.introRange,
       creditsStart: markers.creditsStart,
@@ -584,7 +596,7 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       ? [nil]
       : config.includedLibraryIDs.map { Optional($0) }
 
-    let pageSize = 500
+    let pageSize = 200
     let maxTotalItems = 20_000
     var scannedTotal = 0
     var canonicalKeys = Set<String>()
@@ -596,6 +608,7 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
         var query = [
           URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
           URLQueryItem(name: "Recursive", value: "true"),
+          URLQueryItem(name: "GroupItemsIntoCollections", value: "false"),
           URLQueryItem(name: "Fields", value: "ProviderIds"),
           URLQueryItem(name: "StartIndex", value: String(startIndex)),
           URLQueryItem(name: "Limit", value: String(pageSize)),
@@ -794,9 +807,9 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
   }
 
   private static func providerIDQuery(for context: MediaLookupContext) -> String {
-    var ids = ["tmdb.\(context.canonicalID.tmdbID)"]
+    var ids = ["Tmdb.\(context.canonicalID.tmdbID)"]
     if let imdbID = context.imdbID, !imdbID.isEmpty {
-      ids.append("imdb.\(imdbID)")
+      ids.append("Imdb.\(imdbID)")
     }
     return ids.joined(separator: ",")
   }
@@ -1000,6 +1013,9 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
       }()
 
       let label = ms.name?.isEmpty == false ? ms.name! : item.name
+      let trimmedDrive = ms.origin?.drive?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let originLabel = (trimmedDrive?.isEmpty == false) ? trimmedDrive : nil
+
       return ResolvedStream(
         id: "\(config.id.uuidString):\(item.id):\(ms.id)",
         sourceID: config.id,
@@ -1017,7 +1033,8 @@ nonisolated final class EmbySourceProvider: MediaSourceProvider {
         bitRate: ms.bitrate,
         fileSizeBytes: ms.size,
         latencyMs: latencyMs,
-        fileName: Self.extractFileName(from: ms.path)
+        fileName: Self.extractFileName(from: ms.path) ?? ms.origin?.fileName ?? ms.name,
+        originLabel: originLabel
       )
     }
   }
