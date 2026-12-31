@@ -29,6 +29,21 @@ struct TheaterVideoSurface: NSViewRepresentable {
     )
   }
 
+  static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+    clearCallbacks(on: nsView)
+  }
+
+  static func clearCallbacks(on view: NSView) {
+    guard let interactive = view as? any PlaybackInteractiveView else { return }
+    interactive.onSingleClick = nil
+    interactive.onDoubleClick = nil
+    interactive.onMouseActivity = nil
+    interactive.onMouseExited = nil
+    interactive.onScrollVolume = nil
+    interactive.onScrollSeek = nil
+    interactive.onPinchFullScreen = nil
+  }
+
   static func applyCallbacks(
     on view: NSView,
     session: TheaterPlaybackSession?,
@@ -88,6 +103,10 @@ struct TheaterVideoSurface: UIViewRepresentable {
 
   static func dismantleUIView(_ uiView: UIView, coordinator: IOSPlayerVerticalGestureCoordinator) {
     coordinator.detach()
+    if let interactive = uiView as? any PlaybackInteractiveView {
+      interactive.onSingleClick = nil
+      interactive.onDoubleClick = nil
+    }
   }
 
   private func bindCallbacks(on view: UIView, coordinator: IOSPlayerVerticalGestureCoordinator) {

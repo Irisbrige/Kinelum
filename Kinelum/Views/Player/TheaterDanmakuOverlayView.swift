@@ -152,9 +152,14 @@ final class DanmakuLayerHostController {
   func detach(removeContainerFromSuperlayer: Bool) {
     stopTimer()
     removeAllActiveLayers()
+    layerPool.removeAll()
     if removeContainerFromSuperlayer {
       containerLayer.removeFromSuperlayer()
     }
+  }
+
+  isolated deinit {
+    stopTimer()
   }
 
   // MARK: - Timer & Step

@@ -92,7 +92,7 @@ struct KinelumApp: App {
     .defaultSize(width: 1320, height: 860)
     .defaultLaunchBehavior(.presented)
     .commands {
-      TheaterCommands()
+      TheaterCommands(container: container)
     }
 
     WindowGroup("Player", id: TheaterWindowID.player, for: UUID.self) { $requestID in

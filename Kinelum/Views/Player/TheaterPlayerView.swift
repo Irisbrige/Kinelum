@@ -5,6 +5,14 @@ import KineModel
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(macOS)
+/// 弱引用持有播放窗口，避免 SwiftUI @State 与 NSWindow 形成强引用环
+@MainActor
+private final class WeakNSWindowBox {
+  weak var window: NSWindow?
+}
+#endif
+
 /// 沉浸式影院播放界面（macOS 独立无边框影院窗 / iOS 全屏播放）
 struct TheaterPlayerView: View {
   @Environment(\.dismiss) private var dismiss
@@ -17,7 +25,8 @@ struct TheaterPlayerView: View {
   @State private var verticalGestureHUD: IOSVerticalGestureHUDState?
   @State private var seekGestureHUD: IOSSeekGestureHUDState?
   #endif
-  @State private var session: TheaterPlaybackSession
+  private let container: AppContainer
+  private let session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
   @State private var popupState = TheaterPlayerPopupState()
@@ -29,14 +38,15 @@ struct TheaterPlayerView: View {
   #if os(macOS)
   @State private var isMacFullScreen = false
   @State private var isDraggingVolume = false
-  @State private var hostedWindow: NSWindow?
+  @State private var windowBox = WeakNSWindowBox()
   @AppStorage(TheaterSettingsKey.clickToTogglePlayPause) private var clickToTogglePlayPause = TheaterSettingsDefaults.clickToTogglePlayPause
   #endif
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
   init(launchRequest: PlaybackLaunchRequest, container: AppContainer) {
-    _session = State(initialValue: TheaterPlaybackSession(launchRequest: launchRequest, container: container))
+    self.container = container
+    self.session = container.playbackSession(for: launchRequest)
   }
 
   private var subtitleAllowedTypes: [UTType] {
@@ -133,11 +143,12 @@ struct TheaterPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
       #else
+      let box = windowBox
       TheaterVideoSurface(
         session: session,
         clickToTogglePlayPause: clickToTogglePlayPause,
-        onToggleFullScreen: {
-          toggleMacFullScreen()
+        onToggleFullScreen: { [weak box] in
+          (box?.window ?? NSApp.keyWindow)?.toggleFullScreen(nil)
         }
       )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,13 +156,18 @@ struct TheaterPlayerView: View {
       #endif
 
       #if os(macOS)
+      let weakSession = session
+      let observerWindowBox = windowBox
       MacPlayerWindowObserver(
         isFullScreen: $isMacFullScreen,
-        onApplicationWillTerminate: {
-          session.close()
+        onApplicationWillTerminate: { [weak weakSession] in
+          weakSession?.close()
         },
-        onWindowAttached: { window in
-          hostedWindow = window
+        onWindowAttached: { [weak observerWindowBox] window in
+          observerWindowBox?.window = window
+        },
+        onBecomeKeyWindow: { [weak weakSession] in
+          weakSession?.onBecomeKeyWindow?()
         }
       )
         .frame(width: 0, height: 0)
@@ -445,45 +461,52 @@ struct TheaterPlayerView: View {
       await session.start()
     }
     #if os(macOS)
-    .focusedSceneValue(\.activeTheaterSession, session)
-    .focusedSceneValue(
-      \.theaterPlayerWindowActions,
-      TheaterPlayerWindowActions(
-        isFullScreen: isMacFullScreen,
-        toggleFullScreen: { toggleMacFullScreen() },
-        toggleVideoInfo: {
-          session.refreshDecodingInfo()
-          withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-            popupState.showEpisodeSidebar = false
-            popupState.showSubtitleMenu = false
-            popupState.showSubtitleSettings = false
-            popupState.showVideoInfo.toggle()
-          }
-        },
-        toggleEpisodeSidebar: {
-          guard !session.seasonEpisodes.isEmpty || !session.availableSeasons.isEmpty else { return }
-          withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            popupState.showVideoInfo = false
-            popupState.showSubtitleMenu = false
-            popupState.showSubtitleSettings = false
-            popupState.showEpisodeSidebar.toggle()
-          }
-        },
-        toggleSubtitleSettings: {
-          withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-            popupState.showVideoInfo = false
-            popupState.showEpisodeSidebar = false
-            popupState.showSubtitleMenu = false
-            popupState.showSubtitleSettings.toggle()
-          }
-        },
-        presentSubtitleImporter: {
-          showSubtitleImporter = true
-        }
-      )
-    )
+    .onChange(of: isMacFullScreen, initial: true) { _, fullScreen in
+      session.isWindowFullScreen = fullScreen
+    }
+    .onChange(of: session.toggleVideoInfoTrigger) { _, _ in
+      session.refreshDecodingInfo()
+      withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+        popupState.showEpisodeSidebar = false
+        popupState.showSubtitleMenu = false
+        popupState.showSubtitleSettings = false
+        popupState.showVideoInfo.toggle()
+      }
+    }
+    .onChange(of: session.toggleEpisodeSidebarTrigger) { _, _ in
+      guard !session.seasonEpisodes.isEmpty || !session.availableSeasons.isEmpty else { return }
+      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        popupState.showVideoInfo = false
+        popupState.showSubtitleMenu = false
+        popupState.showSubtitleSettings = false
+        popupState.showEpisodeSidebar.toggle()
+      }
+    }
+    .onChange(of: session.toggleSubtitleSettingsTrigger) { _, _ in
+      withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+        popupState.showVideoInfo = false
+        popupState.showEpisodeSidebar = false
+        popupState.showSubtitleMenu = false
+        popupState.showSubtitleSettings.toggle()
+      }
+    }
+    .onChange(of: session.presentSubtitleImporterTrigger) { _, _ in
+      showSubtitleImporter = true
+    }
+    .onAppear {
+      let targetContainer = container
+      let requestID = session.launchRequest.id
+      let box = windowBox
+      session.onBecomeKeyWindow = { [weak targetContainer] in
+        targetContainer?.setActivePlaybackRequest(id: requestID)
+      }
+      session.onRequestToggleFullScreen = { [weak box] in
+        (box?.window ?? NSApp.keyWindow)?.toggleFullScreen(nil)
+      }
+    }
     .onDisappear {
-      session.close()
+      windowBox.window = nil
+      container.releasePlaybackSession(for: session.launchRequest.id)
     }
     .frame(minWidth: 880, minHeight: 500)
     #elseif os(iOS)
@@ -498,7 +521,7 @@ struct TheaterPlayerView: View {
       TheaterOrientationManager.shared.beginPlayback()
     }
     .onDisappear {
-      session.close()
+      container.releasePlaybackSession(for: session.launchRequest.id)
       TheaterOrientationManager.shared.endPlayback()
     }
     #endif
@@ -565,8 +588,9 @@ struct TheaterPlayerView: View {
     #if os(iOS)
     session.pendingScreenshotShareItem = nil
     #endif
-    session.close()
+    container.releasePlaybackSession(for: session.launchRequest.id)
     #if os(macOS)
+    windowBox.window = nil
     dismissWindow(id: TheaterWindowID.player, value: session.launchRequest.id)
     #endif
     dismiss()
@@ -574,7 +598,7 @@ struct TheaterPlayerView: View {
 
   #if os(macOS)
   private func toggleMacFullScreen() {
-    (hostedWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil)
+    (windowBox.window ?? NSApp.keyWindow)?.toggleFullScreen(nil)
   }
   #endif
 

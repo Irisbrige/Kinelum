@@ -2,15 +2,6 @@
 import KineModel
 import SwiftUI
 
-struct TheaterPlayerWindowActions {
-  let isFullScreen: Bool
-  let toggleFullScreen: () -> Void
-  let toggleVideoInfo: () -> Void
-  let toggleEpisodeSidebar: () -> Void
-  let toggleSubtitleSettings: () -> Void
-  let presentSubtitleImporter: () -> Void
-}
-
 struct TheaterBrowseActions {
   let selectSection: (SidebarSection) -> Void
   let focusSearch: () -> Void
@@ -19,20 +10,22 @@ struct TheaterBrowseActions {
 }
 
 extension FocusedValues {
-  @Entry var activeTheaterSession: TheaterPlaybackSession?
-  @Entry var theaterPlayerWindowActions: TheaterPlayerWindowActions?
   @Entry var theaterBrowseActions: TheaterBrowseActions?
 }
 
 struct TheaterCommands: Commands {
-  @FocusedValue(\.activeTheaterSession) private var session
-  @FocusedValue(\.theaterPlayerWindowActions) private var playerActions
+  let container: AppContainer
   @FocusedValue(\.theaterBrowseActions) private var browseActions
   @AppStorage(TheaterSettingsKey.skipIntervalSeconds) private var skipIntervalSeconds = TheaterSettingsDefaults.skipIntervalSeconds
   @AppStorage(TheaterSettingsKey.appLanguage) private var appLanguageRaw = TheaterSettingsDefaults.appLanguage
 
+  private var session: TheaterPlaybackSession? {
+    container.activePlaybackSession
+  }
+
   var body: some Commands {
     let _ = appLanguageRaw
+    let _ = container.playbackCommandsRevision
 
     CommandGroup(replacing: .newItem) {
       Button(L10n.t("Add Source")) {
@@ -102,105 +95,105 @@ struct TheaterCommands: Commands {
 
     CommandMenu(L10n.t("Playback")) {
       Button(L10n.t(session?.state == .playing ? "Pause" : "Play")) {
-        session?.togglePlayPause()
+        container.activePlaybackSession?.togglePlayPause()
       }
       .disabled(session == nil)
 
       Divider()
 
       Button(L10n.t("Previous Episode")) {
-        guard let session else { return }
-        Task { await session.playPreviousEpisode() }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.playPreviousEpisode() }
       }
       .keyboardShortcut(.leftArrow, modifiers: .command)
       .disabled(session?.previousEpisode == nil)
 
       Button(L10n.t("Next Episode")) {
-        guard let session else { return }
-        Task { await session.playNextEpisode() }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.playNextEpisode() }
       }
       .keyboardShortcut(.rightArrow, modifiers: .command)
       .disabled(session?.nextEpisode == nil)
 
       if session?.activeSkipIntroTarget != nil {
         Button(L10n.t("Skip Intro")) {
-          guard let session else { return }
-          Task { await session.skipIntro() }
+          guard let active = container.activePlaybackSession else { return }
+          Task { await active.skipIntro() }
         }
       }
 
       Divider()
 
       Button(L10n.t("Skip Forward")) {
-        guard let session else { return }
-        Task { await session.skip(by: skipIntervalSeconds) }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.skip(by: skipIntervalSeconds) }
       }
       .disabled(session == nil)
 
       Button(L10n.t("Skip Backward")) {
-        guard let session else { return }
-        Task { await session.skip(by: -skipIntervalSeconds) }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.skip(by: -skipIntervalSeconds) }
       }
       .disabled(session == nil)
 
       Button(L10n.t("Next Frame")) {
-        session?.stepFrame(forward: true)
+        container.activePlaybackSession?.stepFrame(forward: true)
       }
       .disabled(session == nil)
 
       Button(L10n.t("Previous Frame")) {
-        session?.stepFrame(forward: false)
+        container.activePlaybackSession?.stepFrame(forward: false)
       }
       .disabled(session == nil)
 
       Divider()
 
       Button(L10n.t("Increase Speed")) {
-        session?.adjustRate(by: 0.25)
+        container.activePlaybackSession?.adjustRate(by: 0.25)
       }
       .disabled(session == nil)
 
       Button(L10n.t("Decrease Speed")) {
-        session?.adjustRate(by: -0.25)
+        container.activePlaybackSession?.adjustRate(by: -0.25)
       }
       .disabled(session == nil)
 
       Button(L10n.t("Reset Speed (1.0x)")) {
-        session?.resetRate()
+        container.activePlaybackSession?.resetRate()
       }
       .disabled(session == nil)
 
       Divider()
 
       Button(L10n.t(session?.danmaku.isEnabled == true ? "Hide Danmaku" : "Show Danmaku")) {
-        session?.toggleDanmaku()
+        container.activePlaybackSession?.toggleDanmaku()
       }
       .disabled(session == nil)
     }
 
     CommandMenu(L10n.t("Audio")) {
       Button(L10n.t("Increase Volume")) {
-        session?.adjustVolume(by: 0.05)
+        container.activePlaybackSession?.adjustVolume(by: 0.05)
       }
       .disabled(session == nil)
 
       Button(L10n.t("Decrease Volume")) {
-        session?.adjustVolume(by: -0.05)
+        container.activePlaybackSession?.adjustVolume(by: -0.05)
       }
       .disabled(session == nil)
 
       Button(L10n.t(session?.isMuted == true ? "Unmute" : "Mute")) {
-        session?.toggleMute()
+        container.activePlaybackSession?.toggleMute()
       }
       .disabled(session == nil)
 
-      if let session, !session.audioTracks.isEmpty {
+      if let currentSession = session, !currentSession.audioTracks.isEmpty {
         Divider()
-        ForEach(session.audioTracks) { track in
+        ForEach(currentSession.audioTracks) { track in
           Button {
-            session.selectAudioTrack(id: track.id)
+            container.activePlaybackSession?.selectAudioTrack(id: track.id)
           } label: {
-            if session.selectedAudioTrackID == track.id {
+            if container.activePlaybackSession?.selectedAudioTrackID == track.id {
               Label(track.title, systemImage: "checkmark")
             } else {
               Text(track.title)
@@ -213,24 +206,22 @@ struct TheaterCommands: Commands {
     CommandMenu(L10n.t("Video")) {
       if session != nil {
         Button(L10n.t("Rotate Clockwise 90°")) {
-          session?.rotateClockwise()
+          container.activePlaybackSession?.rotateClockwise()
         }
         .keyboardShortcut("r", modifiers: .command)
       } else {
-        Button(L10n.t("Rotate Clockwise 90°")) {
-          session?.rotateClockwise()
-        }
-        .disabled(true)
+        Button(L10n.t("Rotate Clockwise 90°")) {}
+          .disabled(true)
       }
 
       Button(L10n.t("Rotate Counterclockwise 90°")) {
-        session?.rotateCounterClockwise()
+        container.activePlaybackSession?.rotateCounterClockwise()
       }
       .keyboardShortcut("r", modifiers: [.command, .shift])
       .disabled(session == nil)
 
       Button(L10n.t("Reset Rotation (0°)")) {
-        session?.resetRotation()
+        container.activePlaybackSession?.resetRotation()
       }
       .keyboardShortcut("r", modifiers: [.command, .option])
       .disabled(session == nil)
@@ -242,7 +233,7 @@ struct TheaterCommands: Commands {
             : "Horizontal Mirror"
         )
       ) {
-        session?.toggleHorizontalMirror()
+        container.activePlaybackSession?.toggleHorizontalMirror()
       }
       .keyboardShortcut("m", modifiers: [.command, .shift])
       .disabled(session == nil)
@@ -250,41 +241,39 @@ struct TheaterCommands: Commands {
       Divider()
 
       Button(L10n.t(session?.fillsContainer == true ? "Fit to Window" : "Fill Screen")) {
-        session?.toggleFillMode()
+        container.activePlaybackSession?.toggleFillMode()
       }
       .disabled(session == nil)
 
       if session != nil {
-        Button(L10n.t(playerActions?.isFullScreen == true ? "Exit Full Screen" : "Enter Full Screen")) {
-          playerActions?.toggleFullScreen()
+        Button(L10n.t(session?.isWindowFullScreen == true ? "Exit Full Screen" : "Enter Full Screen")) {
+          container.activePlaybackSession?.requestToggleFullScreen()
         }
         .keyboardShortcut("f", modifiers: .command)
-        .disabled(playerActions == nil)
+        .disabled(session == nil)
       } else {
-        Button(L10n.t("Enter Full Screen")) {
-          playerActions?.toggleFullScreen()
-        }
-        .disabled(true)
+        Button(L10n.t("Enter Full Screen")) {}
+          .disabled(true)
       }
 
       Divider()
 
       Button(L10n.t("Capture Screenshot")) {
-        guard let session else { return }
-        Task { await session.captureScreenshot(copyToClipboard: false) }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.captureScreenshot(copyToClipboard: false) }
       }
       .keyboardShortcut("s", modifiers: .command)
       .disabled(session == nil)
 
       Button(L10n.t("Copy Screenshot")) {
-        guard let session else { return }
-        Task { await session.captureScreenshot(copyToClipboard: true) }
+        guard let active = container.activePlaybackSession else { return }
+        Task { await active.captureScreenshot(copyToClipboard: true) }
       }
       .keyboardShortcut("s", modifiers: [.command, .shift])
       .disabled(session == nil)
 
       Button(L10n.t(session?.isPictureInPictureActive == true ? "Exit Picture in Picture" : "Picture in Picture")) {
-        session?.togglePictureInPicture()
+        container.activePlaybackSession?.togglePictureInPicture()
       }
       .keyboardShortcut("p", modifiers: .command)
       .disabled(session == nil || session?.isPictureInPictureSupported != true)
@@ -292,100 +281,139 @@ struct TheaterCommands: Commands {
 
     CommandMenu(L10n.t("Subtitles")) {
       Button(L10n.t(session?.hasAnyActiveSubtitle == true ? "Hide Subtitles" : "Show Subtitles")) {
-        session?.toggleSubtitles()
+        container.activePlaybackSession?.toggleSubtitles()
       }
       .disabled(session == nil)
 
       Button(L10n.t("Load External Subtitle…")) {
-        playerActions?.presentSubtitleImporter()
+        container.activePlaybackSession?.requestPresentSubtitleImporter()
       }
-      .disabled(playerActions == nil)
+      .disabled(session == nil)
 
       Button(L10n.t("Subtitle Appearance")) {
-        playerActions?.toggleSubtitleSettings()
+        container.activePlaybackSession?.requestToggleSubtitleSettings()
       }
-      .disabled(playerActions == nil)
+      .disabled(session == nil)
 
       Divider()
 
       Button(L10n.t("Earlier (-0.1s)")) {
-        session?.adjustSubtitleOffset(by: -0.1)
+        container.activePlaybackSession?.adjustSubtitleOffset(by: -0.1)
       }
       .disabled(session?.isExternalSubtitleSelected != true)
 
       Button(L10n.t("Later (+0.1s)")) {
-        session?.adjustSubtitleOffset(by: 0.1)
+        container.activePlaybackSession?.adjustSubtitleOffset(by: 0.1)
       }
       .disabled(session?.isExternalSubtitleSelected != true)
 
       Button(L10n.t("Reset Subtitle Offset")) {
-        session?.resetSubtitleOffset()
+        container.activePlaybackSession?.resetSubtitleOffset()
       }
       .disabled(session?.isExternalSubtitleSelected != true || abs(session?.subtitleOffsetSeconds ?? 0) < 0.05)
 
-      if let session, (!session.embeddedSubtitleTracks.isEmpty || !session.externalSubtitles.isEmpty) {
+      if let currentSession = session,
+         (!currentSession.embeddedSubtitleTracks.isEmpty || !currentSession.externalSubtitles.isEmpty)
+      {
         Divider()
 
         Section(L10n.t("Primary Subtitle")) {
           Toggle(
             L10n.t("Off"),
             isOn: Binding(
-              get: { !session.isSubtitleVisible || (session.selectedEmbeddedSubtitleTrackID == nil && session.selectedExternalSubtitleID == nil) },
-              set: { if $0 { session.disableSubtitles(persistPreference: true) } }
+              get: {
+                guard let active = container.activePlaybackSession else { return true }
+                return !active.isSubtitleVisible
+                  || (active.selectedEmbeddedSubtitleTrackID == nil && active.selectedExternalSubtitleID == nil)
+              },
+              set: {
+                if $0 {
+                  container.activePlaybackSession?.disableSubtitles(persistPreference: true)
+                }
+              }
             )
           )
 
-          ForEach(session.embeddedSubtitleTracks) { track in
+          ForEach(currentSession.embeddedSubtitleTracks) { track in
             Toggle(
               track.title,
               isOn: Binding(
-                get: { session.isSubtitleVisible && session.selectedEmbeddedSubtitleTrackID == track.id },
-                set: { _ in session.selectEmbeddedSubtitle(id: track.id) }
+                get: {
+                  guard let active = container.activePlaybackSession else { return false }
+                  return active.isSubtitleVisible && active.selectedEmbeddedSubtitleTrackID == track.id
+                },
+                set: { _ in
+                  container.activePlaybackSession?.selectEmbeddedSubtitle(id: track.id)
+                }
               )
             )
           }
 
-          ForEach(session.externalSubtitles) { sub in
+          ForEach(currentSession.externalSubtitles) { sub in
             Toggle(
               sub.title,
               isOn: Binding(
-                get: { session.isSubtitleVisible && session.selectedExternalSubtitleID == sub.id },
-                set: { _ in Task { await session.selectExternalSubtitle(sub) } }
+                get: {
+                  guard let active = container.activePlaybackSession else { return false }
+                  return active.isSubtitleVisible && active.selectedExternalSubtitleID == sub.id
+                },
+                set: { _ in
+                  guard let active = container.activePlaybackSession else { return }
+                  Task { await active.selectExternalSubtitle(sub) }
+                }
               )
             )
           }
         }
 
-        if session.hasSelectableSecondarySubtitles {
+        if currentSession.hasSelectableSecondarySubtitles {
           Divider()
 
           Menu(L10n.t("Secondary Subtitle")) {
             Toggle(
               L10n.t("Off"),
               isOn: Binding(
-                get: { !session.hasAnyActiveSecondarySubtitle },
-                set: { if $0 { session.disableSecondarySubtitles() } }
+                get: {
+                  guard let active = container.activePlaybackSession else { return true }
+                  return !active.hasAnyActiveSecondarySubtitle
+                },
+                set: {
+                  if $0 {
+                    container.activePlaybackSession?.disableSecondarySubtitles()
+                  }
+                }
               )
             )
 
-            if session.canSelectSecondaryEmbeddedSubtitle {
-              ForEach(session.availableSecondaryEmbeddedTracks) { track in
+            if currentSession.canSelectSecondaryEmbeddedSubtitle {
+              ForEach(currentSession.availableSecondaryEmbeddedTracks) { track in
                 Toggle(
                   track.title,
                   isOn: Binding(
-                    get: { session.isSubtitleVisible && session.selectedSecondaryEmbeddedSubtitleTrackID == track.id },
-                    set: { _ in session.selectSecondaryEmbeddedSubtitle(id: track.id) }
+                    get: {
+                      guard let active = container.activePlaybackSession else { return false }
+                      return active.isSubtitleVisible && active.selectedSecondaryEmbeddedSubtitleTrackID == track.id
+                    },
+                    set: { _ in
+                      container.activePlaybackSession?.selectSecondaryEmbeddedSubtitle(id: track.id)
+                    }
                   )
                 )
               }
             }
 
-            ForEach(session.availableSecondaryServerSubtitles + session.availableSecondaryLocalSubtitles) { sub in
+            ForEach(currentSession.availableSecondaryServerSubtitles + currentSession.availableSecondaryLocalSubtitles) { sub in
               Toggle(
                 sub.title,
                 isOn: Binding(
-                  get: { session.isSubtitleVisible && session.selectedSecondaryExternalSubtitleID == sub.id },
-                  set: { _ in Task { await session.selectSecondaryExternalSubtitle(sub) } }
+                  get: {
+                    guard let active = container.activePlaybackSession else { return false }
+                    return active.isSubtitleVisible && active.selectedSecondaryExternalSubtitleID == sub.id
+                  },
+                  set: { _ in
+                    guard let active = container.activePlaybackSession else { return }
+                    Task { await active.selectSecondaryExternalSubtitle(sub) }
+                  }
                 )
               )
             }
@@ -396,17 +424,17 @@ struct TheaterCommands: Commands {
 
     CommandGroup(after: .windowArrangement) {
       Button(L10n.t("Video Info")) {
-        playerActions?.toggleVideoInfo()
+        container.activePlaybackSession?.requestToggleVideoInfo()
       }
       .keyboardShortcut("i", modifiers: .command)
-      .disabled(playerActions == nil)
+      .disabled(session == nil)
 
       Button(L10n.t("Episodes")) {
-        playerActions?.toggleEpisodeSidebar()
+        container.activePlaybackSession?.requestToggleEpisodeSidebar()
       }
       .keyboardShortcut("l", modifiers: .command)
       .disabled(
-        playerActions == nil
+        session == nil
           || ((session?.seasonEpisodes.isEmpty ?? true) && (session?.availableSeasons.isEmpty ?? true))
       )
     }

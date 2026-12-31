@@ -100,9 +100,36 @@ final class TheaterPlaybackSession {
   var osdMessage: TheaterOSDMessage?
   var errorMessage: String?
   var shouldDismissAfterPlaybackEnd: Bool = false
+  var isWindowFullScreen: Bool = false
+  var toggleVideoInfoTrigger: Int = 0
+  var toggleEpisodeSidebarTrigger: Int = 0
+  var toggleSubtitleSettingsTrigger: Int = 0
+  var presentSubtitleImporterTrigger: Int = 0
+  @ObservationIgnored var onRequestToggleFullScreen: (() -> Void)?
+  @ObservationIgnored var onBecomeKeyWindow: (() -> Void)?
   #if os(iOS)
   var pendingScreenshotShareItem: ScreenshotShareItem?
   #endif
+
+  func requestToggleFullScreen() {
+    onRequestToggleFullScreen?()
+  }
+
+  func requestToggleVideoInfo() {
+    toggleVideoInfoTrigger &+= 1
+  }
+
+  func requestToggleEpisodeSidebar() {
+    toggleEpisodeSidebarTrigger &+= 1
+  }
+
+  func requestToggleSubtitleSettings() {
+    toggleSubtitleSettingsTrigger &+= 1
+  }
+
+  func requestPresentSubtitleImporter() {
+    presentSubtitleImporterTrigger &+= 1
+  }
 
   private var isPointerInsideWindow: Bool = true
   private var isHoveringControls: Bool = false
@@ -332,6 +359,7 @@ final class TheaterPlaybackSession {
       latestStreams = snap.streams
       if snap.isFinished { break }
     }
+    guard !isClosed, !Task.isCancelled else { return }
 
     guard let targetStream = latestStreams.first else {
       errorMessage = L10n.format("No matching stream found for S%lld·E%lld.", episode.seasonNumber, episode.episodeNumber)
@@ -345,9 +373,11 @@ final class TheaterPlaybackSession {
         tvID: launchRequest.media.canonicalID.tmdbID,
         seasonNumber: episode.seasonNumber
       ) {
+        guard !isClosed, !Task.isCancelled else { return }
         loadedSeasonsByNumber[episode.seasonNumber] = detail.episodes
         seasonEpisodes = detail.episodes
       } else {
+        guard !isClosed, !Task.isCancelled else { return }
         seasonEpisodes = [episode]
       }
       displayedSeasonNumber = episode.seasonNumber
@@ -414,8 +444,10 @@ final class TheaterPlaybackSession {
       didReportStoppedForCurrentPlayback = true
       await reportRemoteProgress(event: .stopped, isPaused: true)
     }
+    guard !isClosed, !Task.isCancelled else { return }
     activeStream = newStream
     await loadStream(newStream, startTime: resumePosition, autoPlay: wasPlaying)
+    guard !isClosed, !Task.isCancelled else { return }
     showOSD(systemImage: "server.rack", text: newStream.sourceName)
   }
 
@@ -1087,17 +1119,59 @@ final class TheaterPlaybackSession {
     guard !isClosed else { return }
     isClosed = true
     chromeHideTask?.cancel()
+    chromeHideTask = nil
     upNextTask?.cancel()
+    upNextTask = nil
     osdHideTask?.cancel()
+    osdHideTask = nil
     crossSeasonProbeTask?.cancel()
+    crossSeasonProbeTask = nil
     osdMessage = nil
-    danmaku.shutdown()
-    shutdownThumbnailGenerator()
-    container.sleepAssertionManager.removeSession(id)
-    container.nowPlayingBridge.clear(for: id)
+
     persistProgress(force: true)
     reportStoppedForCurrentPlaybackDetached()
+
+    clearWindowCallbacks()
+    clearEngineCallbacks()
+    #if canImport(AppKit)
+    TheaterVideoSurface.clearCallbacks(on: engine.makeVideoHostView())
+    #endif
     engine.stopAndUnload()
+
+    danmaku.shutdown()
+    shutdownThumbnailGenerator()
+    subtitleTimelines.removeAll()
+    loadedSeasonsByNumber.removeAll()
+    importedLocalSubtitles.removeAll()
+    directEmbeddedSubtitleCues.removeAll()
+    directSecondaryEmbeddedSubtitleCues.removeAll()
+    activeSubtitleCues.removeAll()
+    activeSecondarySubtitleCues.removeAll()
+    activeTicket = nil
+    activeSourceConfig = nil
+    activeSourceSecret = nil
+    container.sleepAssertionManager.removeSession(id)
+    container.nowPlayingBridge.clear(for: id)
+  }
+
+  private func clearWindowCallbacks() {
+    onRequestToggleFullScreen = nil
+    onBecomeKeyWindow = nil
+  }
+
+  private func clearEngineCallbacks() {
+    engine.onStateChange = nil
+    engine.onTimeUpdate = nil
+    engine.onDurationUpdate = nil
+    engine.onBufferedTimeUpdate = nil
+    engine.onNetworkSpeedUpdate = nil
+    engine.onTracksUpdate = nil
+    engine.onEnded = nil
+    engine.onPiPStateChange = nil
+    engine.onVideoRectChange = nil
+    engine.onVideoDisplaySizeUpdate = nil
+    engine.onEmbeddedSubtitleCuesUpdate = nil
+    engine.onSecondaryEmbeddedSubtitleCuesUpdate = nil
   }
 
   private func reportStoppedForCurrentPlaybackDetached() {
@@ -1207,6 +1281,7 @@ final class TheaterPlaybackSession {
       }
 
       let ticket = try await provider.buildPlaybackTicket(for: stream, config: config, secret: secret)
+      guard !isClosed, !Task.isCancelled else { return }
       activeTicket = ticket
       activeSourceConfig = config
       activeSourceSecret = secret
@@ -1222,6 +1297,10 @@ final class TheaterPlaybackSession {
         initialRotation: rotation,
         startTime: startTime
       )
+      guard !isClosed, !Task.isCancelled else {
+        engine.stopAndUnload()
+        return
+      }
       engine.applySubtitleStyle(SubtitleAppearanceStore.shared.configuration.engineStyle)
       metadata = loadedMeta
       decodingInfo = engine.decodingInfo
@@ -1238,6 +1317,7 @@ final class TheaterPlaybackSession {
       }
 
       await applySavedTrackPreferences()
+      guard !isClosed, !Task.isCancelled else { return }
       danmaku.attachContext(
         makeDanmakuLookupContext(for: stream),
         currentTime: startTime ?? 0,
@@ -1249,6 +1329,7 @@ final class TheaterPlaybackSession {
         engine.play()
         await reportRemoteProgress(event: .started, isPaused: false)
       }
+      guard !isClosed, !Task.isCancelled else { return }
       container.nowPlayingBridge.update(for: self, force: true)
       notifyUserActivity()
 
@@ -1390,7 +1471,7 @@ final class TheaterPlaybackSession {
 
   private func bindEngineCallbacks() {
     engine.onStateChange = { [weak self] newState in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.state = newState
       self.container.sleepAssertionManager.setSession(self.id, isPlaying: newState.isActivePlayback)
       self.container.nowPlayingBridge.update(for: self, force: true)
@@ -1425,16 +1506,16 @@ final class TheaterPlaybackSession {
       )
     }
     engine.onPiPStateChange = { [weak self] active in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.isPictureInPictureActive = active
       self.isPictureInPictureSupported = self.engine.isPictureInPictureSupported
     }
     engine.onVideoDisplaySizeUpdate = { [weak self] _ in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.decodingInfo = self.engine.decodingInfo
     }
     engine.onTimeUpdate = { [weak self] time in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.currentTime = time
       self.danmaku.syncPlaybackState(
         time: time,
@@ -1451,25 +1532,27 @@ final class TheaterPlaybackSession {
       }
     }
     engine.onDurationUpdate = { [weak self] dur in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.duration = dur
       self.danmaku.updatePlaybackDuration(dur)
     }
     engine.onBufferedTimeUpdate = { [weak self] buffered in
-      self?.bufferedTime = buffered
+      guard let self, !self.isClosed else { return }
+      self.bufferedTime = buffered
     }
     engine.onNetworkSpeedUpdate = { [weak self] bytesPerSecond in
-      self?.networkDownloadBytesPerSecond = bytesPerSecond
+      guard let self, !self.isClosed else { return }
+      self.networkDownloadBytesPerSecond = bytesPerSecond
     }
     engine.onEmbeddedSubtitleCuesUpdate = { [weak self] cues in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.directEmbeddedSubtitleCues = cues
       if self.isSubtitleVisible, self.selectedExternalSubtitleID == nil {
         self.activeSubtitleCues = cues
       }
     }
     engine.onSecondaryEmbeddedSubtitleCuesUpdate = { [weak self] cues in
-      guard let self else { return }
+      guard let self, !self.isClosed else { return }
       self.directSecondaryEmbeddedSubtitleCues = cues
       if self.isSubtitleVisible, self.selectedSecondaryExternalSubtitleID == nil {
         self.activeSecondarySubtitleCues = cues

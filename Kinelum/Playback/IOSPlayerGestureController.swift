@@ -376,7 +376,15 @@ final class IOSPlayerVerticalGestureCoordinator: NSObject, UIGestureRecognizerDe
     pendingMode = nil
     activeMode = nil
     activeTarget = nil
+    onHUDUpdate?(nil)
     onSeekHUDUpdate?(nil)
+    onHUDUpdate = nil
+    onVolumeRaised = nil
+    onSeekHUDUpdate = nil
+    onSeekCommit = nil
+    currentTimeProvider = nil
+    currentDurationProvider = nil
+    driver.onExternalVolumeChange = nil
     if let panRecognizer, let attachedView {
       attachedView.removeGestureRecognizer(panRecognizer)
     }

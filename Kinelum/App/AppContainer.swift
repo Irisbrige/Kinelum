@@ -31,6 +31,9 @@ final class AppContainer {
   /// 菜单命令触发计数器（添加播放源 / 手动刷新目录与多源）
   var addSourceTrigger: Int = 0
   var catalogRefreshRevision: Int = 0
+  /// macOS 活跃播放会话标识与菜单刷新版本号（供 Commands 动态读取，避免 FocusedValue 强持有已关闭会话）
+  var activePlaybackRequestID: UUID?
+  var playbackCommandsRevision: Int = 0
   /// O(1) 内存可播索引集合（来自已启用且开启 enablePlayableIndex 的播放源）
   var playableCanonicalKeys: Set<String> = []
   var playableIndexCounts: [UUID: Int] = [:]
@@ -40,6 +43,8 @@ final class AppContainer {
 
   /// macOS 独立播放窗口启动请求注册表（不参与 SwiftUI 响应式追踪，避免关闭或新开窗口时触发已有窗口重算）
   @ObservationIgnored private var playbackLaunchRequests: [UUID: PlaybackLaunchRequest] = [:]
+  /// 活跃播放会话注册表（以 launchRequest.id 为键，避免父视图重算时重复构造播放引擎）
+  @ObservationIgnored private var playbackSessions: [UUID: TheaterPlaybackSession] = [:]
   /// 跨页面共享的「继续观看」内存缓存（用于首页、片单与分类列表零延迟首屏展示，避免切页重复闪烁）
   private static let continueWatchingRefreshCooldown: TimeInterval = 60
   @ObservationIgnored private var cachedRemoteProgressBySource: [UUID: [RemoteProgressItem]] = [:]
@@ -259,6 +264,45 @@ final class AppContainer {
     return keys.count
   }
 
+  var activePlaybackSession: TheaterPlaybackSession? {
+    guard let id = activePlaybackRequestID else { return nil }
+    return playbackSessions[id]
+  }
+
+  var activePlaybackSessionCount: Int {
+    playbackSessions.count
+  }
+
+  func playbackSession(for request: PlaybackLaunchRequest) -> TheaterPlaybackSession {
+    if let existing = playbackSessions[request.id] {
+      return existing
+    }
+    let session = TheaterPlaybackSession(launchRequest: request, container: self)
+    playbackSessions[request.id] = session
+    #if os(macOS)
+    activePlaybackRequestID = request.id
+    playbackCommandsRevision &+= 1
+    #endif
+    return session
+  }
+
+  func setActivePlaybackRequest(id: UUID) {
+    guard playbackSessions[id] != nil else { return }
+    if activePlaybackRequestID != id {
+      activePlaybackRequestID = id
+      playbackCommandsRevision &+= 1
+    }
+  }
+
+  func releasePlaybackSession(for requestID: UUID) {
+    guard let session = playbackSessions.removeValue(forKey: requestID) else { return }
+    session.close()
+    if activePlaybackRequestID == requestID {
+      activePlaybackRequestID = playbackSessions.keys.first
+    }
+    playbackCommandsRevision &+= 1
+  }
+
   func registerPlaybackRequest(_ request: PlaybackLaunchRequest) -> UUID {
     playbackLaunchRequests[request.id] = request
     return request.id
@@ -270,6 +314,7 @@ final class AppContainer {
 
   func releasePlaybackRequest(id: UUID) {
     playbackLaunchRequests.removeValue(forKey: id)
+    releasePlaybackSession(for: id)
   }
 
   /// 加载所有已启用的播放源及其解密凭据，供 SourceAggregator 并发解析使用

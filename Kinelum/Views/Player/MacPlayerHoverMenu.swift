@@ -442,9 +442,23 @@ struct MacPlayerWindowObserver: NSViewRepresentable {
   @Binding var isFullScreen: Bool
   var onApplicationWillTerminate: (() -> Void)?
   var onWindowAttached: ((NSWindow) -> Void)?
+  var onBecomeKeyWindow: (() -> Void)?
 
   func makeNSView(context: Context) -> ObserverView {
     let view = ObserverView()
+    applyCallbacks(to: view)
+    return view
+  }
+
+  func updateNSView(_ nsView: ObserverView, context: Context) {
+    applyCallbacks(to: nsView)
+  }
+
+  static func dismantleNSView(_ nsView: ObserverView, coordinator: ()) {
+    nsView.teardown()
+  }
+
+  private func applyCallbacks(to view: ObserverView) {
     view.onFullScreenChange = { fullScreen in
       if isFullScreen != fullScreen {
         isFullScreen = fullScreen
@@ -452,23 +466,14 @@ struct MacPlayerWindowObserver: NSViewRepresentable {
     }
     view.onApplicationWillTerminate = onApplicationWillTerminate
     view.onWindowAttached = onWindowAttached
-    return view
-  }
-
-  func updateNSView(_ nsView: ObserverView, context: Context) {
-    nsView.onFullScreenChange = { fullScreen in
-      if isFullScreen != fullScreen {
-        isFullScreen = fullScreen
-      }
-    }
-    nsView.onApplicationWillTerminate = onApplicationWillTerminate
-    nsView.onWindowAttached = onWindowAttached
+    view.onBecomeKeyWindow = onBecomeKeyWindow
   }
 
   final class ObserverView: NSView {
     var onFullScreenChange: ((Bool) -> Void)?
     var onApplicationWillTerminate: (() -> Void)?
     var onWindowAttached: ((NSWindow) -> Void)?
+    var onBecomeKeyWindow: (() -> Void)?
     private var tokens: [NSObjectProtocol] = []
 
     override func viewDidMoveToWindow() {
@@ -503,10 +508,23 @@ struct MacPlayerWindowObserver: NSViewRepresentable {
         }
       )
       tokens.append(
+        center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.onBecomeKeyWindow?() }
+        }
+      )
+      tokens.append(
         center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
           MainActor.assumeIsolated { self?.onApplicationWillTerminate?() }
         }
       )
+    }
+
+    func teardown() {
+      clearObservers()
+      onFullScreenChange = nil
+      onApplicationWillTerminate = nil
+      onWindowAttached = nil
+      onBecomeKeyWindow = nil
     }
 
     private func clearObservers() {
@@ -517,7 +535,7 @@ struct MacPlayerWindowObserver: NSViewRepresentable {
     }
 
     isolated deinit {
-      clearObservers()
+      teardown()
     }
   }
 }
