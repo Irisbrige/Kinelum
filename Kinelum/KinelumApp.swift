@@ -60,6 +60,10 @@ struct KinelumApp: App {
     }
     self.container = AppContainer(modelContainer: modelContainer)
     TheaterAppearanceController.applyStored()
+
+    #if os(macOS)
+    ShiftWheelHorizontalScrollController.shared.install()
+    #endif
   }
 
   private var mainRootView: some View {
