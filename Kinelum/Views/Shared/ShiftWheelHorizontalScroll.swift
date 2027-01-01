@@ -182,9 +182,10 @@ final class ShiftWheelHorizontalScrollController {
   }
 
   /// 在窗口视图层级中按光标位置查找最内层的可横向滚动 `NSScrollView`。
+  /// 按子视图从前到后（上层优先）遍历，避免命中路由切换后残留在底层的旧页面滚动容器；
   /// 不依赖 hitTest 响应链，避免轮播箭头、渐变遮罩等覆盖视图挡住查找。
   static func horizontalScrollView(at point: NSPoint, in root: NSView) -> NSScrollView? {
-    for subview in root.subviews {
+    for subview in root.subviews.reversed() {
       if let match = horizontalScrollView(at: point, in: subview) {
         return match
       }
@@ -192,6 +193,7 @@ final class ShiftWheelHorizontalScrollController {
 
     guard let scrollView = root as? NSScrollView,
           !scrollView.isHiddenOrHasHiddenAncestor,
+          scrollView.alphaValue > 0.01,
           scrollView.window != nil
     else {
       return nil

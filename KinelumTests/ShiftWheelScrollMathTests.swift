@@ -158,6 +158,30 @@ struct ShiftWheelHorizontalScrollControllerTests {
     #expect(found == nil)
   }
 
+  @Test func prefersTopmostOverlappingHorizontalScrollView() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.borderless],
+      backing: .buffered,
+      defer: false
+    )
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    let frame = NSRect(x: 20, y: 100, width: 300, height: 120)
+    let stale = NSScrollView(frame: frame)
+    stale.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 120))
+    container.addSubview(stale)
+    let active = NSScrollView(frame: frame)
+    active.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 120))
+    container.addSubview(active)
+    window.contentView = container
+
+    let found = ShiftWheelHorizontalScrollController.horizontalScrollView(
+      at: NSPoint(x: 100, y: 150),
+      in: container
+    )
+    #expect(found === active)
+  }
+
   @Test func lockAncestorsRevertsOuterVerticalScroll() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
