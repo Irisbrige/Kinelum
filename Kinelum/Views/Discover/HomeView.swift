@@ -302,9 +302,6 @@ struct HomeView: View {
           isNavBarOverHero = overHero
         }
       }
-      .refreshable {
-        await refreshHomeAndContinueWatching(forceCatalog: true, forceContinueWatching: true)
-      }
     }
     #if os(iOS)
     .navigationTitle("")
