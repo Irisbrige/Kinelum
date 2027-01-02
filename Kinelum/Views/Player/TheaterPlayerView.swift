@@ -26,7 +26,7 @@ struct TheaterPlayerView: View {
   @State private var seekGestureHUD: IOSSeekGestureHUDState?
   #endif
   private let container: AppContainer
-  private let session: TheaterPlaybackSession
+  @Bindable private var session: TheaterPlaybackSession
   @State private var isScrubbing = false
   @State private var scrubTime: TimeInterval = 0
   @State private var popupState = TheaterPlayerPopupState()
